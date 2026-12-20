@@ -1,0 +1,43 @@
+name: Bug report
+description: Something in opi-mcp does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not attach `hub.log` or session files unless a maintainer asks for them. Never attach the key files (`operator.token`, `access.key`, `hub-identity.key`) or any folder or archive that holds them.
+  - type: textarea
+    id: call
+    attributes:
+      label: What the agent called
+      description: The tool and its arguments.
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened instead
+      description: What you expected, and what you saw.
+    validations:
+      required: true
+  - type: input
+    id: mcp-version
+    attributes:
+      label: opi-mcp version
+      description: From the release you installed, or from the server info your MCP client shows.
+    validations:
+      required: true
+  - type: input
+    id: hub-version
+    attributes:
+      label: opi-hub version
+      description: Run `opi-hub --version`.
+    validations:
+      required: true
+  - type: dropdown
+    id: host-os
+    attributes:
+      label: Host operating system
+      options:
+        - Linux x86_64
+        - Other (not supported in 0.9.0)

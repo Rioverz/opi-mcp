@@ -1,0 +1,537 @@
+{
+  "breakpoint_clear": {
+    "cases": [
+      "one"
+    ],
+    "result": {
+      "ok": "boolean",
+      "operation_id": "number"
+    }
+  },
+  "breakpoint_set": {
+    "cases": [
+      "one"
+    ],
+    "result": {
+      "ok": "boolean",
+      "operation_id": "number"
+    }
+  },
+  "debug_halt": {
+    "cases": [
+      "one"
+    ],
+    "result": {
+      "ok": "boolean",
+      "operation_id": "number"
+    }
+  },
+  "debug_reset": {
+    "cases": [
+      "halted",
+      "verified",
+      "unverified"
+    ],
+    "result": {
+      "board": {
+        "identity_warning?": "string",
+        "probe": "string",
+        "serial": "string",
+        "target": "string"
+      },
+      "ok": "boolean",
+      "operation_id": "number"
+    }
+  },
+  "debug_run": {
+    "cases": [
+      "step",
+      "one"
+    ],
+    "result": {
+      "ok": "boolean",
+      "operation_id": "number"
+    }
+  },
+  "debug_run_to": {
+    "cases": [
+      "timeout",
+      "reached"
+    ],
+    "result": {
+      "function?": "string",
+      "halted": "boolean",
+      "offset?": "string",
+      "pc?": "string",
+      "reached": "boolean",
+      "stop_reason": "null|string",
+      "summary": "string"
+    }
+  },
+  "debug_run_to_text": {
+    "cases": [
+      "found, halted",
+      "found, running",
+      "stop first"
+    ],
+    "result": {
+      "attached": "boolean",
+      "epoch": "number",
+      "found": "boolean",
+      "halt_ms?": "number",
+      "halted?": "boolean",
+      "lost": "number",
+      "next": "number",
+      "pc?": "string",
+      "skipped": "number",
+      "stop_reason?": "string",
+      "summary": "string",
+      "text": "string"
+    }
+  },
+  "debug_run_until": {
+    "cases": [
+      "timeout",
+      "met",
+      "detail"
+    ],
+    "result": {
+      "halted": "boolean",
+      "hits": "number",
+      "met": "boolean",
+      "overshot": "boolean",
+      "status": {
+        "controller": {
+          "client_id": "string",
+          "connection_id?": "number",
+          "kind?": "string",
+          "role": "string"
+        },
+        "detached_reason?": "null",
+        "flash_step_ms?": "number",
+        "gdb_address": "string",
+        "gdb_port_fallback?": "boolean",
+        "observers?": "number",
+        "probe": {
+          "connection_state?": "string",
+          "kind?": "string",
+          "selector": "string",
+          "serial?": "string"
+        },
+        "run_state": "string",
+        "session_id": "string",
+        "stop_reason?": "null|string",
+        "target": {
+          "identity_confidence?": "string",
+          "probe_rs_target": "string",
+          "provenance?": "string",
+          "transport?": "string"
+        },
+        "target_epoch?": "number"
+      },
+      "word": "null|string"
+    }
+  },
+  "debug_stop_reason": {
+    "cases": [
+      "running",
+      "elf",
+      "no elf",
+      "registers",
+      "alias",
+      "no symbol"
+    ],
+    "result": {
+      "aliases?": [
+        "string"
+      ],
+      "function?": "null|string",
+      "halted": "boolean",
+      "offset?": "string",
+      "pc?": "string",
+      "registers?": {
+        "pc": "string",
+        "sp": "string"
+      },
+      "stop_reason": "null|string",
+      "summary": "string"
+    }
+  },
+  "debug_wait_halt": {
+    "cases": [
+      "timeout",
+      "halt",
+      "detail"
+    ],
+    "result": {
+      "halted": "boolean",
+      "status": {
+        "controller": {
+          "client_id": "string",
+          "connection_id?": "number",
+          "kind?": "string",
+          "role": "string"
+        },
+        "detached_reason?": "null",
+        "flash_step_ms?": "number",
+        "gdb_address": "string",
+        "gdb_port_fallback?": "boolean",
+        "observers?": "number",
+        "probe": {
+          "connection_state?": "string",
+          "kind?": "string",
+          "selector": "string",
+          "serial?": "string"
+        },
+        "run_state": "string",
+        "session_id": "string",
+        "stop_reason?": "string",
+        "target": {
+          "identity_confidence?": "string",
+          "probe_rs_target": "string",
+          "provenance?": "string",
+          "transport?": "string"
+        },
+        "target_epoch?": "number"
+      }
+    }
+  },
+  "elf_symbols": {
+    "cases": [
+      "by name",
+      "by address"
+    ],
+    "result": {
+      "symbols": [
+        {
+          "address": "string",
+          "kind": "string",
+          "name": "string",
+          "offset?": "string",
+          "size": "number"
+        }
+      ]
+    }
+  },
+  "events_read": {
+    "cases": [
+      "attach and write"
+    ],
+    "events": {
+      "session.control_changed": {
+        "method": "string",
+        "params": {
+          "event_seq": "number",
+          "from": "null",
+          "how": "string",
+          "reason": "null",
+          "session_id": "string",
+          "time_ms": "number",
+          "to": {
+            "client_id": "string",
+            "connection_id": "number",
+            "kind": "string",
+            "role": "string"
+          }
+        }
+      },
+      "session.operation": {
+        "method": "string",
+        "params": {
+          "duration_ms?": "number",
+          "event_seq": "number",
+          "operation": {
+            "kind": "string",
+            "operation_id": "number"
+          },
+          "origin": {
+            "client_id": "string",
+            "connection_id": "number",
+            "kind": "string"
+          },
+          "phase": "string",
+          "session_id": "string",
+          "summary?": {
+            "address?": "number",
+            "data?": "string",
+            "length?": "number",
+            "register?": "string",
+            "value?": "number"
+          },
+          "time_ms": "number"
+        }
+      }
+    },
+    "result": {
+      "events": [],
+      "lost": "number",
+      "lost_unknown": "boolean"
+    }
+  },
+  "flash_and_run": {
+    "cases": [
+      "idle_ms",
+      "text"
+    ],
+    "result": {
+      "attached": "boolean",
+      "epoch": "number",
+      "flash": {
+        "affected_address": "string",
+        "affected_region": "string",
+        "board": {
+          "probe": "string",
+          "serial": "string",
+          "target": "string"
+        },
+        "bytes_written": "number",
+        "operation_id": "number",
+        "outcome": "string"
+      },
+      "found?": "boolean",
+      "lost": "number",
+      "next": "number",
+      "skipped": "number",
+      "stopped?": "string",
+      "summary": "string",
+      "text": "string"
+    }
+  },
+  "flash_program": {
+    "cases": [
+      "raw",
+      "erased",
+      "unverified",
+      "outside boot flash"
+    ],
+    "result": {
+      "affected_address": "string",
+      "affected_region": "string",
+      "board": {
+        "identity_warning?": "string",
+        "probe": "string",
+        "serial": "string",
+        "target": "string"
+      },
+      "bytes_written": "number",
+      "erased?": "boolean",
+      "operation_id": "number",
+      "outcome": "string",
+      "warnings?": [
+        "string"
+      ]
+    }
+  },
+  "hub_status": {
+    "cases": [
+      "short",
+      "detail"
+    ],
+    "result": {
+      "api_version": "string",
+      "discovery_path?": "string",
+      "endpoint": "string",
+      "hub_version": "string",
+      "log_dir?": "string",
+      "pid?": "number",
+      "uptime_ms?": "number"
+    }
+  },
+  "memory_read": {
+    "cases": [
+      "words",
+      "tail byte"
+    ],
+    "result": {
+      "address": "string",
+      "data": "string",
+      "truncated": "boolean",
+      "words": [
+        "string"
+      ]
+    }
+  },
+  "memory_write": {
+    "cases": [
+      "verified",
+      "unverified"
+    ],
+    "result": {
+      "board": {
+        "identity_warning?": "string",
+        "probe": "string",
+        "serial": "string",
+        "target": "string"
+      },
+      "ok": "boolean",
+      "operation_id": "number"
+    }
+  },
+  "probe_list": {
+    "cases": [
+      "short",
+      "detail"
+    ],
+    "result": {
+      "probes": [
+        {
+          "board_revision?": "null",
+          "capabilities?": [
+            "string"
+          ],
+          "connection_state": "string",
+          "firmware_version?": "string",
+          "kind": "string",
+          "selector": "string",
+          "serial": "string",
+          "target_voltage_mv?": "null"
+        }
+      ]
+    }
+  },
+  "register_read": {
+    "cases": [
+      "pc"
+    ],
+    "result": {
+      "available": "boolean",
+      "name": "string",
+      "value": "string"
+    }
+  },
+  "rtt_read": {
+    "cases": [
+      "text",
+      "busy"
+    ],
+    "result": {
+      "attached": "boolean",
+      "busy?": "boolean",
+      "epoch": "number",
+      "lost": "number",
+      "next": "number",
+      "stopped": "string",
+      "text": "string"
+    }
+  },
+  "session_acquire": {
+    "cases": [
+      "one"
+    ],
+    "result": {
+      "client_id": "string",
+      "connection_id": "number",
+      "kind": "string",
+      "role": "string"
+    }
+  },
+  "session_attach": {
+    "cases": [
+      "short",
+      "detail"
+    ],
+    "result": {
+      "operation_id?": "number",
+      "status": {
+        "controller": {
+          "client_id": "string",
+          "connection_id?": "number",
+          "kind?": "string",
+          "role": "string"
+        },
+        "detached_reason?": "null",
+        "flash_step_ms?": "number",
+        "gdb_address": "string",
+        "gdb_port_fallback?": "boolean",
+        "observers?": "number",
+        "probe": {
+          "connection_state?": "string",
+          "kind?": "string",
+          "selector": "string",
+          "serial?": "string"
+        },
+        "run_state": "string",
+        "session_id": "string",
+        "stop_reason?": "null",
+        "target": {
+          "identity_confidence?": "string",
+          "probe_rs_target": "string",
+          "provenance?": "string",
+          "transport?": "string"
+        },
+        "target_epoch?": "number"
+      }
+    }
+  },
+  "session_detach": {
+    "cases": [
+      "one"
+    ],
+    "result": {
+      "initial_state": "string",
+      "ok": "boolean",
+      "operation_id": "number",
+      "outcome": "string",
+      "reason": "string",
+      "resulting_state": "string",
+      "target_state_uncertain": "boolean"
+    }
+  },
+  "session_list": {
+    "cases": [
+      "short",
+      "detail"
+    ],
+    "result": {
+      "sessions": [
+        {
+          "controller": {
+            "client_id": "string",
+            "connection_id?": "number",
+            "kind?": "string",
+            "role": "string"
+          },
+          "detached_reason?": "null",
+          "flash_step_ms?": "number",
+          "gdb_address": "string",
+          "gdb_port_fallback?": "boolean",
+          "observers?": "number",
+          "probe": {
+            "connection_state?": "string",
+            "kind?": "string",
+            "selector": "string",
+            "serial?": "string"
+          },
+          "run_state": "string",
+          "session_id": "string",
+          "stop_reason?": "null",
+          "target": {
+            "identity_confidence?": "string",
+            "probe_rs_target": "string",
+            "provenance?": "string",
+            "transport?": "string"
+          },
+          "target_epoch?": "number"
+        }
+      ]
+    }
+  },
+  "target_list": {
+    "cases": [
+      "match",
+      "past the page"
+    ],
+    "result": {
+      "next_offset?": "number",
+      "offset": "number",
+      "targets": [
+        {
+          "family": "string",
+          "provenance": "string",
+          "target": "string"
+        }
+      ],
+      "total": "number"
+    }
+  }
+}

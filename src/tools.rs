@@ -1,0 +1,687 @@
+//! MCP tools with names, descriptions, schemas, hints and opi-hub calls
+
+mod address;
+mod args;
+mod control;
+mod flash;
+mod flash_run;
+mod memory;
+mod pick;
+mod poll;
+pub(crate) mod reader;
+mod rtt;
+mod run_to;
+mod run_to_text;
+mod session;
+mod short;
+mod stop;
+mod symbols;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use opi_client::Client;
+use opi_protocol::{
+    AccessWidth, HubStatus, ImageFormat, ProbeIdentity, ProbeList, SessionId, SessionList,
+    SessionStatus, TargetCatalogEntry, TargetSearch, TargetSearchParams, TargetTransport,
+};
+use rmcp::model::{CallToolResult, ContentBlock, JsonObject, Tool, ToolAnnotations};
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use tokio_util::sync::CancellationToken;
+
+use crate::accept::Allowed;
+use crate::failure::Failure;
+use crate::hub::{Hub, sent_in};
+use crate::reads::ReadFolders;
+use address::hex_value;
+use args::{
+    AttachArgs, BreakpointArgs, DetailArgs, EventsArgs, FlashArgs, HaltArgs, ReadArgs,
+    RegisterArgs, ResetArgs, RunArgs, RunUntilArgs, SessionArgs, SymbolsArgs, TargetListArgs,
+    WaitArgs, WriteArgs,
+};
+use control::{Breakpoint, Control, breakpoint, control};
+use flash::{flash_program, program, read_image};
+use memory::{memory_read, memory_write, register_read};
+use pick::Pick;
+use session::{acquire, attach, detach};
+// Guard reads raced with the poll or with cancel
+pub(crate) use crate::hub::raced;
+pub(crate) use poll::{Poll, heard};
+
+// Fuzz entry drivers for the crate root
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use {
+    rtt::gather_for_fuzzing,
+    run_to_text::{FuzzSettings, search_for_fuzzing},
+};
+// Reply builder for the crate root tests
+#[cfg(test)]
+pub(crate) use rtt::reply;
+
+/// Halt wait poll, same value as the hub status poll, not measured here
+const HALT_POLL: Duration = Duration::from_millis(100);
+/// Least opi-hub read time, so a 1 ms wait still hears a working hub
+const READ_FLOOR: Duration = Duration::from_secs(1);
+/// Halt lead of one poll plus hub round trip, checked on one board
+const APPROACH_LEAD: Duration = Duration::from_millis(200);
+/// Longest halt wait in ms, a chosen bound
+const WAIT_MAX_MS: u64 = 60_000;
+
+/// Tool effect on target, sets hints and read-only mode
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Effect {
+    /// Only reads
+    Read,
+    /// Only reads, its answer tells target state
+    Inspect,
+    /// Changes session or run state, not target contents
+    Change,
+    /// May destroy target contents
+    Destroy,
+    /// Changes who controls a session, not the target
+    Control,
+}
+
+struct Spec {
+    name: &'static str,
+    description: &'static str,
+    effect: Effect,
+    schema: fn() -> Arc<JsonObject>,
+}
+
+fn schema<T: JsonSchema + 'static>() -> Arc<JsonObject> {
+    rmcp::handler::server::common::schema_for_type::<T>()
+}
+
+const SPECS: [Spec; 25] = [
+    Spec {
+        name: "hub_status",
+        description: "opi-hub's status: its API and opi-hub versions, its endpoint, and its logging \
+                      health when it keeps a log file. Short by default; detail true gives the \
+                      hub's whole result.",
+        effect: Effect::Read,
+        schema: schema::<DetailArgs>,
+    },
+    Spec {
+        name: "probe_list",
+        description: "The debug probes opi-hub sees. Short by default; detail true gives the \
+                      hub's whole result.",
+        effect: Effect::Read,
+        schema: schema::<DetailArgs>,
+    },
+    Spec {
+        name: "target_list",
+        description: "The targets opi-hub knows, one page at a time, as targets, total and \
+                      next_offset. Pass query to narrow the list; it is part of a target, \
+                      package or family name, for example stm32f072. Pass next_offset as offset \
+                      for the next page.",
+        effect: Effect::Read,
+        schema: schema::<TargetListArgs>,
+    },
+    Spec {
+        name: "session_list",
+        description: "opi-hub's sessions and who controls each. Short by default; detail true \
+                      gives the hub's whole result.",
+        effect: Effect::Read,
+        schema: schema::<DetailArgs>,
+    },
+    Spec {
+        name: "session_attach",
+        description: "Attaches to a probe's target and takes control of the new session. Short \
+                      by default; detail true gives opi-hub's whole result.",
+        effect: Effect::Control,
+        schema: schema::<AttachArgs>,
+    },
+    Spec {
+        name: "session_acquire",
+        description: "Takes control of a session no one controls, such as one this server \
+                      held before its connection to opi-hub was lost.",
+        effect: Effect::Control,
+        schema: schema::<SessionArgs>,
+    },
+    Spec {
+        name: "session_detach",
+        description: "Detaches a session this server controls.",
+        effect: Effect::Control,
+        schema: schema::<SessionArgs>,
+    },
+    Spec {
+        name: "debug_halt",
+        description: "Halts the target.",
+        effect: Effect::Change,
+        schema: schema::<HaltArgs>,
+    },
+    Spec {
+        name: "debug_run",
+        description: "Lets the halted target run, or with step true runs one instruction and stays halted.",
+        effect: Effect::Change,
+        schema: schema::<RunArgs>,
+    },
+    Spec {
+        name: "debug_reset",
+        description: "Resets the target; it runs, or stays halted at the reset vector with halt \
+                      true.",
+        effect: Effect::Destroy,
+        schema: schema::<ResetArgs>,
+    },
+    Spec {
+        name: "register_read",
+        description: "Reads one core register by name, for example pc or sp; value comes back \
+                      as 0x hex.",
+        effect: Effect::Inspect,
+        schema: schema::<RegisterArgs>,
+    },
+    Spec {
+        name: "memory_read",
+        description: "Reads target memory. address is a number or a 0x hex string. The reply \
+                      gives address as 0x hex, data as hex bytes in memory order, and words as \
+                      the little-endian values of the access width in 0x hex.",
+        effect: Effect::Inspect,
+        schema: schema::<ReadArgs>,
+    },
+    Spec {
+        name: "memory_write",
+        description: "Writes target memory from a hex string of bytes in memory order; \
+                      address is a number or a 0x hex string.",
+        effect: Effect::Destroy,
+        schema: schema::<WriteArgs>,
+    },
+    Spec {
+        name: "flash_program",
+        description: "Programs the target's flash from a local image file. The file must be \
+                      inside the folders the server was started with (--allow-read), at most \
+                      64 MiB, and fit its format: an elf image starts with the ELF magic, a hex \
+                      image with ':' after any white space, and a raw image must be a file named \
+                      .bin. Format raw needs base_address, a number or a 0x hex string; \
+                      affected_address comes back as 0x hex. The result's outcome is verified \
+                      (read back and equal) or programmed (written, not checked; only with \
+                      verify false); a readback that differs is an error result holding the \
+                      opi-hub's result. warnings lists image bytes written outside boot flash, one \
+                      line per region.",
+        effect: Effect::Destroy,
+        schema: schema::<FlashArgs>,
+    },
+    Spec {
+        name: "events_read",
+        description: "The session events since the last read, oldest first, and lost, how many \
+                      were lost. lost_unknown is true when more may have been lost: a reconnect \
+                      reached another opi-hub, a restarted one or one that did not say, so the events \
+                      missed while the connection was down could not be counted. The newest 1,000 \
+                      are kept.",
+        effect: Effect::Read,
+        schema: schema::<EventsArgs>,
+    },
+    Spec {
+        name: "breakpoint_set",
+        description: "Sets a hardware breakpoint at an instruction address, a number or a 0x \
+                      hex string; the running target halts there.",
+        effect: Effect::Change,
+        schema: schema::<BreakpointArgs>,
+    },
+    Spec {
+        name: "breakpoint_clear",
+        description: "Clears the breakpoint at an address, a number or a 0x hex string.",
+        effect: Effect::Change,
+        schema: schema::<BreakpointArgs>,
+    },
+    Spec {
+        name: "debug_wait_halt",
+        description: "Waits until the target halts, for at most timeout_ms. Call it after \
+                      debug_run with a breakpoint set. Returns halted and the session status \
+                      with run_state and stop_reason. A timeout, a locked-up core or a detached \
+                      session returns halted false. opi-hub reads get at least 1 s; one still \
+                      unanswered then is dropped: halted false with the last status, or a timeout \
+                      error before any status. The status is short by default; detail true gives \
+                      the hub's whole status.",
+        effect: Effect::Read,
+        schema: schema::<WaitArgs>,
+    },
+    Spec {
+        name: "debug_run_until",
+        description: "Runs the target until the word at until.address is at least until.at_least, \
+                      for at most timeout_ms. The word is unsigned and little-endian, width 8, 16 \
+                      or 32 bits; a counter that wraps is not handled. It polls the word while the \
+                      target runs, halts just short of the value, then sets a hardware breakpoint \
+                      at address and runs hit by hit. A halt at any breakpoint counts as a hit. \
+                      The breakpoint is cleared at the end, also one set there before the call; \
+                      after an opi-hub failure while the connection is up, one clear is tried; it is \
+                      left when the call is cancelled or the hub connection is lost. \
+                      breakpoint_clear removes it. Returns met, overshot, hits, the last word, \
+                      halted and the session status; overshot means the word was already past the \
+                      value when first read at a halt. opi-hub reads end by timeout_ms (at least 1 s); \
+                      a run, halt or breakpoint change is never cut, so the call can take up to \
+                      two opi-hub call bounds longer. The status is short by default; detail true \
+                      gives the hub's whole status.",
+        effect: Effect::Change,
+        schema: schema::<RunUntilArgs>,
+    },
+    Spec {
+        name: "elf_symbols",
+        description: "Looks up symbols in a local ELF file's symbol table with no opi-hub and no \
+                      probe: by name, the 0x hex address, size and kind; by address, the symbols \
+                      that hold it and the offset into each. Pass the ELF you flash. The \
+                      file must be inside the folders the server was started with \
+                      (--allow-read), at most 256 MiB.",
+        effect: Effect::Read,
+        schema: schema::<SymbolsArgs>,
+    },
+    Spec {
+        name: "rtt_read",
+        description: "Reads text a target printed on an RTT up channel, as an observer that never \
+                      takes control. Returns at the first of max_bytes taken, idle_ms with no new \
+                      byte after at least one, an epoch change or timeout_ms; an epoch change \
+                      means the target's RTT attached again, and text never spans two epochs. from \
+                      defaults to next, which continues after this server's last rtt_read of the \
+                      session and channel and is oldest on the first call; oldest is the oldest \
+                      text opi-hub kept; latest reads only what comes next; a number is a byte \
+                      offset. Returns text, next, lost, epoch, stopped and attached, and busy when \
+                      set: next is the offset after the text, lost the bytes the hub no longer \
+                      had, and attached is false while the hub waits for the target's RTT control \
+                      block; busy is true when another call held the session and channel until \
+                      timeout_ms ended, so nothing was read. \
+                      control_block is the address elf_symbols gives for _SEGGER_RTT, needed on a \
+                      chip with a large RAM where the scan of all RAM is too slow; the server \
+                      keeps it for the session and channel. A wrong address leaves attached false \
+                      or is refused as a corrupted block.",
+        effect: Effect::Read,
+        schema: schema::<rtt::RttReadArgs>,
+    },
+    Spec {
+        name: "debug_stop_reason",
+        description: "Where the halted target stopped, in one call: halted, stop_reason, pc as \
+                      0x hex and a one-line summary. With elf, the ELF you flashed, inside the \
+                      --allow-read folders, at most 256 MiB: the function holding the pc and the \
+                      offset into it, null when none, and aliases for other names of its range. \
+                      registers true adds every core register by name. Never halts or runs the \
+                      target; when it is not halted, summary names the next step.",
+        effect: Effect::Inspect,
+        schema: schema::<stop::StopArgs>,
+    },
+    Spec {
+        name: "debug_run_to",
+        description: "Runs the target to a function (symbol, needs elf) or an instruction \
+                      address, for at most timeout_ms, and says where it stopped: reached plus \
+                      debug_stop_reason's fields. A running target is halted briefly first; one \
+                      halted at the address goes round once. elf: inside the --allow-read \
+                      folders, at most 256 MiB. The breakpoint is cleared at the end, also one \
+                      set there before; not after a cancel or a lost opi-hub. On timeout the target \
+                      keeps running.",
+        effect: Effect::Change,
+        schema: schema::<run_to::RunToArgs>,
+    },
+    Spec {
+        name: "debug_run_to_text",
+        description: "Runs a halted target (a running one is not halted first) until RTT output \
+                      holds text (plain, 1 to 256 bytes), at most timeout_ms; counts output the \
+                      opi-hub gets after the start, on a halted one also earlier text. Returns found, \
+                      text (newest max_bytes to the matching line end; skipped: bytes left out), \
+                      next, lost, epoch, attached, summary. Found: halts the core, adds \
+                      debug_stop_reason's fields and halt_ms (halt false: runs on). Stops first: \
+                      found false plus debug_stop_reason's fields; a breakpoint stop may lose the \
+                      last lines.",
+        effect: Effect::Change,
+        schema: schema::<run_to_text::RunToTextArgs>,
+    },
+    Spec {
+        name: "flash_and_run",
+        description: "Flashes as flash_program (its arguments, image at most 64 MiB; the reset \
+                      after the write runs the image), then reads RTT text of the epochs after the flash only: as \
+                      rtt_read (max_bytes, idle_ms), or with text until it shows (halt true: \
+                      halts on it). timeout_ms counts from the flash's answer. Returns \
+                      flash (flash_program's result), the RTT fields, skipped (older bytes left \
+                      out) and summary. After a raw or hex image, or an ELF without _SEGGER_RTT, \
+                      the first epoch can hold the old image's text.",
+        effect: Effect::Destroy,
+        schema: flash_run::schema,
+    },
+];
+
+/// Tools for tools/list
+pub fn list() -> Vec<Tool> {
+    SPECS.iter().map(tool).collect()
+}
+
+/// Tools for tools/list in read-only mode, Read tools only
+pub fn read_only_list() -> Vec<Tool> {
+    SPECS
+        .iter()
+        .filter(|spec| !hidden(spec))
+        .map(tool)
+        .collect()
+}
+
+/// Refusal of a known tool read-only mode hides
+///
+/// None for a Read tool or a name that is no tool
+pub fn read_only_refusal(name: &str) -> Option<CallToolResult> {
+    let spec = spec(name)?;
+    hidden(spec).then(|| Failure::ReadOnly(spec.name).result())
+}
+
+/// Tool read-only mode hides, every tool that is not a read
+fn hidden(spec: &Spec) -> bool {
+    !matches!(spec.effect, Effect::Read | Effect::Inspect)
+}
+
+/// Spec of named tool, None for a name that is no tool
+fn spec(name: &str) -> Option<&'static Spec> {
+    SPECS.iter().find(|spec| spec.name == name)
+}
+
+fn tool(spec: &Spec) -> Tool {
+    let hints = match spec.effect {
+        Effect::Read | Effect::Inspect => ToolAnnotations::new().read_only(true),
+        Effect::Change | Effect::Control => {
+            ToolAnnotations::new().read_only(false).destructive(false)
+        }
+        Effect::Destroy => ToolAnnotations::new().read_only(false).destructive(true),
+    };
+    Tool::new(spec.name, spec.description, (spec.schema)()).annotate(hints)
+}
+
+/// Run named tool, None for unknown name
+pub async fn call(
+    hub: &Hub,
+    folders: &ReadFolders,
+    allowed: &Allowed,
+    name: &str,
+    arguments: JsonObject,
+    cancel: &CancellationToken,
+) -> Option<CallToolResult> {
+    let spec = spec(name)?;
+    let pick = &Pick::new(hub, spec.effect, spec.name, cancel);
+    let (outcome, sent) = sent_in(Box::pin(run(
+        hub, pick, folders, allowed, name, arguments, cancel,
+    )))
+    .await;
+    let outcome = outcome?;
+    pick.ended(&outcome, sent);
+    Some(match outcome {
+        Ok(value) => CallToolResult::success(vec![ContentBlock::text(value.to_string())]),
+        Err(failure) => failure.result(),
+    })
+}
+
+/// Run named tool to its end, None for unknown name
+async fn run(
+    hub: &Hub,
+    pick: &Pick<'_>,
+    folders: &ReadFolders,
+    allowed: &Allowed,
+    name: &str,
+    arguments: JsonObject,
+    cancel: &CancellationToken,
+) -> Option<Result<Value, Failure>> {
+    let outcome = match name {
+        "hub_status" => {
+            read(
+                hub,
+                arguments,
+                |client| async move { client.call::<HubStatus>(()).await },
+                short::hub_status,
+                cancel,
+            )
+            .await
+        }
+        "probe_list" => {
+            read(
+                hub,
+                arguments,
+                |client| async move { client.call::<ProbeList>(()).await },
+                short::probes,
+                cancel,
+            )
+            .await
+        }
+        "target_list" => target_list(hub, arguments, cancel).await,
+        "session_list" => {
+            read(
+                hub,
+                arguments,
+                |client| async move { client.call::<SessionList>(()).await },
+                short::sessions,
+                cancel,
+            )
+            .await
+        }
+        "session_attach" => attach(hub, pick, arguments, cancel).await,
+        "session_acquire" => acquire(hub, pick, arguments, cancel).await,
+        "session_detach" => detach(hub, pick, arguments, cancel).await,
+        "debug_halt" => control(hub, pick, arguments, Control::Halt, cancel).await,
+        "debug_run" => control(hub, pick, arguments, Control::Run, cancel).await,
+        "debug_reset" => control(hub, pick, arguments, Control::Reset, cancel).await,
+        "register_read" => register_read(hub, pick, arguments, cancel).await,
+        "memory_read" => memory_read(hub, pick, arguments, cancel).await,
+        "memory_write" => memory_write(hub, pick, allowed, arguments, cancel).await,
+        "flash_program" => flash_program(hub, pick, folders, allowed, arguments, cancel).await,
+        "events_read" => events_read(hub, arguments, cancel).await,
+        "breakpoint_set" => breakpoint(hub, pick, arguments, Breakpoint::Set, cancel).await,
+        "breakpoint_clear" => breakpoint(hub, pick, arguments, Breakpoint::Clear, cancel).await,
+        // Polled tools boxed, their bounded reads make large futures
+        "debug_wait_halt" => Box::pin(poll::wait_halt(hub, pick, arguments, cancel)).await,
+        "debug_run_until" => Box::pin(poll::run_until(hub, pick, arguments, cancel)).await,
+        "elf_symbols" => symbols::elf_symbols(folders, arguments).await,
+        "rtt_read" => rtt::read(hub, pick, arguments, cancel).await,
+        "debug_stop_reason" => stop::stop_info(hub, pick, folders, arguments, cancel).await,
+        "debug_run_to" => Box::pin(run_to::run_to(hub, pick, folders, arguments, cancel)).await,
+        "debug_run_to_text" => {
+            Box::pin(run_to_text::run_to_text(hub, pick, arguments, cancel)).await
+        }
+        "flash_and_run" => {
+            Box::pin(flash_run::flash_and_run(
+                hub, pick, folders, allowed, arguments, cancel,
+            ))
+            .await
+        }
+        _ => return None,
+    };
+    Some(outcome)
+}
+
+/// Default target page size
+const TARGET_PAGE: usize = 50;
+/// Max target page size
+const TARGET_PAGE_MAX: usize = 200;
+
+/// Default word width
+fn word_width() -> AccessWidth {
+    AccessWidth::Bits32
+}
+
+/// Serde names of values, schema lists contract names, not a copy
+pub(crate) fn names<T: Serialize>(values: &[T]) -> Vec<Value> {
+    values
+        .iter()
+        .map(|value| serde_json::to_value(value).unwrap_or(Value::Null))
+        .collect()
+}
+
+/// Session status, a hub refusal noted as for this session
+pub(crate) async fn status(hub: &Hub, session_id: SessionId) -> Result<SessionStatus, Failure> {
+    hub.run(|client| async move { client.session(session_id).status().await })
+        .await
+        .map_err(|failure| hub.refused(failure, session_id))
+}
+
+/// Connected probes, by one probe list read
+pub(crate) async fn probes(hub: &Hub) -> Result<Vec<ProbeIdentity>, Failure> {
+    let listed = hub
+        .run(|client| async move { client.call::<ProbeList>(()).await })
+        .await?;
+    Ok(listed.probes)
+}
+
+fn width_schema(_: &mut SchemaGenerator) -> Schema {
+    let widths = names(&[AccessWidth::Bits8, AccessWidth::Bits16, AccessWidth::Bits32]);
+    json_schema!({"type": "integer", "enum": widths})
+}
+
+fn format_schema(_: &mut SchemaGenerator) -> Schema {
+    let formats = names(&ImageFormat::ALL);
+    json_schema!({"type": "string", "enum": formats})
+}
+
+fn limit_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "type": "integer",
+        "minimum": 1,
+        "maximum": TARGET_PAGE_MAX,
+    })
+}
+
+/// Schema default for limit, also used when limit missing
+fn target_page() -> usize {
+    TARGET_PAGE
+}
+
+fn timeout_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "type": "integer",
+        "minimum": 1,
+        "maximum": WAIT_MAX_MS,
+        "description": format!("Longest wait in ms, 1 to {WAIT_MAX_MS}"),
+    })
+}
+
+/// Checked timeout from 1 to `WAIT_MAX_MS`
+fn timeout(timeout_ms: u64) -> Result<Duration, Failure> {
+    if (1..=WAIT_MAX_MS).contains(&timeout_ms) {
+        Ok(Duration::from_millis(timeout_ms))
+    } else {
+        Err(Failure::argument(
+            "timeout_ms",
+            format!("{timeout_ms} is not from 1 to {WAIT_MAX_MS}"),
+        ))
+    }
+}
+
+fn transport_schema(_: &mut SchemaGenerator) -> Schema {
+    let transports = names(&[TargetTransport::Swd, TargetTransport::Jtag]);
+    json_schema!({"type": "string", "enum": transports})
+}
+
+/// Parse arguments, bad one named, nothing sent
+fn arguments<T: DeserializeOwned>(arguments: JsonObject) -> Result<T, Failure> {
+    serde_path_to_error::deserialize(Value::Object(arguments)).map_err(|error| {
+        let path = error.path().to_string();
+        let problem = error.into_inner().to_string();
+        let name = if path == "." {
+            // Missing field reported at object with name in error text
+            problem.split('`').nth(1).unwrap_or("arguments").to_owned()
+        } else {
+            path
+        };
+        Failure::argument(&name, problem)
+    })
+}
+
+/// Read tool call, answer short or as whole hub JSON
+async fn read<T, F, Fut>(
+    hub: &Hub,
+    arguments_: JsonObject,
+    call: F,
+    short: fn(&T) -> Value,
+    cancel: &CancellationToken,
+) -> Result<Value, Failure>
+where
+    T: Serialize,
+    F: Fn(Arc<Client>) -> Fut,
+    Fut: Future<Output = Result<T, opi_client::ClientError>>,
+{
+    let DetailArgs { detail } = arguments(arguments_)?;
+    let Some(result) = Box::pin(raced(cancel, hub.run(call))).await.transpose()? else {
+        return Ok(poll::cancelled());
+    };
+    Ok(if detail { json(result) } else { short(&result) })
+}
+
+/// Result as JSON, contract types always serialize
+fn json<T: Serialize>(value: T) -> Value {
+    serde_json::to_value(value).unwrap_or(Value::Null)
+}
+
+/// Matching target page, next offset only when more follow
+#[derive(Debug, Serialize)]
+struct TargetPage {
+    targets: Vec<TargetCatalogEntry>,
+    total: usize,
+    offset: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_offset: Option<usize>,
+}
+
+/// List targets, opi-hub sends every match, page cut here
+async fn target_list(
+    hub: &Hub,
+    arguments_: JsonObject,
+    cancel: &CancellationToken,
+) -> Result<Value, Failure> {
+    let TargetListArgs {
+        query,
+        limit,
+        offset,
+    } = arguments(arguments_)?;
+    let limit = limit.unwrap_or(TARGET_PAGE);
+    if !(1..=TARGET_PAGE_MAX).contains(&limit) {
+        return Err(Failure::argument(
+            "limit",
+            format!("{limit} is not from 1 to {TARGET_PAGE_MAX}"),
+        ));
+    }
+    let query = query.unwrap_or_default();
+    let search = hub.run(|client| {
+        let query = query.clone();
+        async move {
+            client
+                .call::<TargetSearch>(TargetSearchParams { query })
+                .await
+        }
+    });
+    let Some(found) = Box::pin(raced(cancel, search)).await.transpose()? else {
+        return Ok(poll::cancelled());
+    };
+    let total = found.targets.len();
+    let targets: Vec<_> = found.targets.into_iter().skip(offset).take(limit).collect();
+    let end = offset.saturating_add(targets.len());
+    Ok(json(TargetPage {
+        targets,
+        total,
+        offset,
+        next_offset: (end < total).then_some(end),
+    }))
+}
+
+async fn events_read(
+    hub: &Hub,
+    arguments_: JsonObject,
+    cancel: &CancellationToken,
+) -> Result<Value, Failure> {
+    let EventsArgs { limit } = arguments(arguments_)?;
+    // Fresh connection waits on unbounded subscribe
+    let Some(()) = Box::pin(raced(cancel, hub.connected())).await.transpose()? else {
+        return Ok(poll::cancelled());
+    };
+    Ok(json(hub.feed().take(limit)))
+}
+
+/// Reply with the board of the session it changed
+fn with_board(mut reply: Value, board: Value) -> Value {
+    if let Some(fields) = reply.as_object_mut() {
+        fields.insert("board".to_owned(), board);
+    }
+    reply
+}
+
+/// Reply with field as 0x hex
+fn hex_field(mut reply: Value, field: &str, value: u64) -> Value {
+    if let Some(fields) = reply.as_object_mut() {
+        fields.insert(field.to_owned(), Value::from(hex_value(value)));
+    }
+    reply
+}
+
+#[cfg(test)]
+pub(crate) mod tests;

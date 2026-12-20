@@ -1,0 +1,3 @@
+# Force LF in index and work tree
+# Byte-exact checks, diffs and mutation tools compare LF bytes
+* text=auto eol=lf

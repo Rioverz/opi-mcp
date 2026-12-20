@@ -1,0 +1,257 @@
+//! Edges of no opi-hub, feed overflow and stdin end
+
+mod common;
+
+use std::time::{Duration, Instant};
+
+use common::{
+    Mcp, PROBE, RAM, TARGET, TOOLS, UNKNOWN, count, dead_url, flash_events, hub, polled_arguments,
+    silent_url, stalled_url, url,
+};
+use serde_json::{Value, json};
+
+/// Server feed size
+const KEPT: usize = 1_000;
+/// Writes for 1200 operation events, issued and result each
+const WRITES: usize = 600;
+/// Wait of the connect tests, under the 1 s read floor
+const TIMEOUT_MS: u64 = 100;
+/// Connect step end at that wait: 2 s connect bound plus 1 s window
+const CONNECT_STEP: Duration = Duration::from_secs(3);
+/// Slack over the step for the MCP round trip and a slow start
+const MARGIN: Duration = Duration::from_secs(2);
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn with_no_hub_a_tool_names_the_url_and_the_server_keeps_serving_until_stdin_ends() {
+    let url = dead_url();
+    let mut mcp = Mcp::at(&url);
+    mcp.initialize().await;
+    let result = mcp.call("probe_list", json!({})).await;
+    assert!(result.is_error(), "{}", result.0);
+    assert!(result.text().contains(&url), "{}", result.text());
+    // Still serving
+    assert_eq!(mcp.tools().await.len(), TOOLS.len());
+    let again = mcp.call("hub_status", json!({})).await;
+    assert!(again.is_error(), "{}", again.0);
+    let status = mcp.close().await;
+    assert_eq!(status.code(), Some(0));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn closing_stdin_with_a_session_held_ends_the_server_with_exit_0() {
+    let hub = hub(&["success"]).await;
+    let mut mcp = Mcp::at(&url(&hub));
+    mcp.initialize().await;
+    mcp.ok(
+        "session_attach",
+        json!({"probe": PROBE, "target": TARGET, "transport": "jtag"}),
+    )
+    .await;
+    let status = mcp.close().await;
+    assert_eq!(status.code(), Some(0));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn closing_stdin_before_the_handshake_ends_the_server_with_exit_1() {
+    let mcp = Mcp::at(&dead_url());
+    let status = mcp.close().await;
+    assert_eq!(status.code(), Some(1));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_feed_keeps_the_newest_thousand_events_counts_the_rest_and_still_sees_a_flash() {
+    let hub = hub(&["success"]).await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut mcp = Mcp::reading(&url(&hub), &[dir.path()]);
+    mcp.initialize().await;
+    let attached = mcp
+        .ok(
+            "session_attach",
+            json!({"probe": PROBE, "target": TARGET, "transport": "jtag"}),
+        )
+        .await;
+    let session = attached["status"]["session_id"].clone();
+    let mut written = Value::Null;
+    for _ in 0..WRITES {
+        written = mcp
+            .ok(
+                "memory_write",
+                json!({"session_id": session, "address": RAM, "data": "a1b2c3d4"}),
+            )
+            .await;
+    }
+    let last_result = |event: &Value| {
+        event["params"]["phase"] == "result"
+            && event["params"]["operation"]["operation_id"] == written["operation_id"]
+    };
+
+    let first = mcp.ok("events_read", json!({"limit": 1})).await;
+    let mut events = first["events"].as_array().unwrap().clone();
+    assert_eq!(events.len(), 1, "{first}");
+    let feed = mcp.ok("events_read", json!({})).await;
+    events.extend(feed["events"].as_array().unwrap().iter().cloned());
+    // A late result event may land between the two reads
+    let rest = events.len() - 1;
+    assert!(
+        (KEPT - 1..=KEPT).contains(&rest),
+        "rest {rest}, lost {}",
+        feed["lost"]
+    );
+    // Newest kept, attach events gone, only writes left
+    for event in &events {
+        assert_eq!(
+            event["params"]["operation"]["kind"], "debug.write_memory",
+            "{event}"
+        );
+    }
+    // Read events landing after last reply
+    let (later, later_lost) = if events.iter().any(last_result) {
+        (Vec::new(), 0)
+    } else {
+        mcp.events_until(last_result).await
+    };
+    assert!(
+        events.iter().chain(&later).any(last_result),
+        "last write result not seen; lost {later_lost}, {later:?}"
+    );
+    // Last event seq counts all events sent (opi-hub starts at 1)
+    let sent = events
+        .iter()
+        .chain(&later)
+        .filter_map(|event| event["params"]["event_seq"].as_u64())
+        .max()
+        .unwrap();
+    // Each read counts only its own losses
+    let lost = first["lost"].as_u64().unwrap()
+        + feed["lost"].as_u64().unwrap()
+        + later.len() as u64
+        + later_lost;
+    assert_eq!(
+        events.len() as u64 + lost,
+        sent,
+        "lost {lost}, later {later:?}"
+    );
+
+    flash_events(&mut mcp, session.as_str().unwrap(), dir.path()).await;
+    assert!(mcp.close().await.success());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn with_no_hub_events_read_names_the_url_rather_than_an_empty_feed() {
+    // Feed needs a connection, read must make one
+    let url = dead_url();
+    let mut mcp = Mcp::at(&url);
+    mcp.initialize().await;
+    let result = mcp.call("events_read", json!({})).await;
+    assert!(result.is_error(), "{}", result.0);
+    assert!(result.text().contains(&url), "{}", result.text());
+    assert!(mcp.close().await.success());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn with_a_hub_that_never_upgrades_each_polled_tool_answers_fix_setup() {
+    // Each call connects first, so the client connect cut ends it
+    let (_listener, url) = stalled_url();
+    let mut mcp = Mcp::at(&url);
+    mcp.initialize().await;
+    let session = UNKNOWN.to_string();
+    for tool in [
+        "debug_wait_halt",
+        "debug_run_until",
+        "debug_run_to",
+        "debug_run_to_text",
+    ] {
+        let arguments = polled_arguments(tool, &session, TIMEOUT_MS);
+        let result = mcp.call(tool, arguments).await;
+        assert!(result.is_error(), "{tool}: {}", result.0);
+        assert_eq!(result.json()["action"], "fix_setup", "{tool}: {}", result.0);
+        assert!(
+            result.text().contains("cannot connect to opi-hub"),
+            "{tool}: {}",
+            result.text()
+        );
+    }
+    assert!(mcp.close().await.success());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_hub_that_upgrades_and_never_answers_ends_a_halt_wait_retry_later_in_the_connect_step() {
+    let url = silent_url().await;
+    let mut mcp = Mcp::at(&url);
+    mcp.initialize().await;
+    let arguments = polled_arguments("debug_wait_halt", &UNKNOWN.to_string(), TIMEOUT_MS);
+    let started = Instant::now();
+    let result = mcp.call("debug_wait_halt", arguments).await;
+    let elapsed = started.elapsed();
+    assert!(elapsed < CONNECT_STEP + MARGIN, "{elapsed:?}: {}", result.0);
+    assert!(result.is_error(), "{}", result.0);
+    assert_eq!(result.json()["action"], "retry_later", "{}", result.0);
+    assert!(mcp.close().await.success());
+}
+
+/// Stderr lines of a captured server, once one starts with prefix
+async fn stderr_line(mcp: &Mcp, prefix: &str) -> Vec<String> {
+    mcp.stderr_until(|lines| lines.iter().any(|line| line.starts_with(prefix)))
+        .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_server_names_its_read_folders_once_at_start() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let mut mcp = Mcp::capturing_reading(&dead_url(), &[a.path(), b.path()]);
+    mcp.initialize().await;
+    let prefix = "opi-mcp: flash_program, flash_and_run, elf_symbols, debug_stop_reason and \
+                  debug_run_to read files only inside: ";
+    let lines = stderr_line(&mcp, prefix).await;
+    let expected = format!(
+        "{prefix}{}, {}",
+        std::fs::canonicalize(a.path()).unwrap().display(),
+        std::fs::canonicalize(b.path()).unwrap().display()
+    );
+    assert_eq!(
+        lines
+            .iter()
+            .filter(|line| line.starts_with(prefix))
+            .collect::<Vec<_>>(),
+        [&expected],
+        "{lines:?}"
+    );
+    assert!(mcp.close().await.success());
+
+    let mut mcp = Mcp::capturing(&dead_url());
+    mcp.initialize().await;
+    let none = "opi-mcp: no --allow-read folder; flash_program, flash_and_run, elf_symbols, \
+                debug_stop_reason and debug_run_to read no file";
+    let lines = stderr_line(&mcp, none).await;
+    assert_eq!(count(&lines, none), 1, "{lines:?}");
+    assert!(mcp.close().await.success());
+}
+
+#[test]
+fn a_missing_folder_or_a_file_given_to_allow_read_is_a_usage_error() {
+    let root = tempfile::tempdir().unwrap();
+    let missing = root.path().join("gone");
+    let file = root.path().join("fw.bin");
+    std::fs::write(&file, b"image").unwrap();
+    for (folder, problem) in [(&missing, None), (&file, Some("not a folder"))] {
+        let output = common::exit_of(&[
+            "--hub",
+            &dead_url(),
+            "--allow-read",
+            folder.to_str().unwrap(),
+        ]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(2), "{stderr}");
+        let named = format!("opi-mcp: --allow-read {}: ", folder.display());
+        assert!(stderr.starts_with(&named), "{stderr}");
+        if let Some(problem) = problem {
+            assert!(
+                stderr.starts_with(&format!("{named}{problem}\n")),
+                "{stderr}"
+            );
+        }
+        assert!(stderr.contains("usage: opi-mcp"), "{stderr}");
+        assert!(stderr.contains("[--allow-read <folder>]"), "{stderr}");
+    }
+}

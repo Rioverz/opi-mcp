@@ -1,0 +1,99 @@
+# Errors
+
+How a failed tool call looks and what an agent should do next. Read this page when you handle `isError` results.
+
+## Contents
+
+- [Failure results](#failure-results)
+- [Checks the server makes](#checks-the-server-makes)
+- [Failures of the server itself](#failures-of-the-server-itself)
+- [One changing call per session](#one-changing-call-per-session)
+- [note and next_step](#note-and-next_step)
+- [Refused target checks and partly written flashes](#refused-target-checks-and-partly-written-flashes)
+
+## Failure results
+
+A failed tool is an error result (`isError: true`) whose `structuredContent` is a JSON object and whose
+text is the same JSON. An opi-hub refusal keeps the hub's `code`, `message` and `data` as sent and adds
+the error view: `reason`, `action`,
+`target_state_uncertain`, `origin` and `detail`, taken from `data`, null when absent. The hub's error table lists each reason's `data` members. A hub error whose
+`data` does not read, or lacks `action` or `target_state_uncertain`, reads `action` `stop` with
+`target_state_uncertain` true; an action word this server does not know reads `stop`, the word kept in
+`data`. A flash whose readback differs, or whose outcome this server does not know, is an error result
+with a `message` and the hub's result in `result`. A bad argument is an error result naming it, and
+nothing is sent to the hub.
+
+## Checks the server makes
+
+An argument a tool does not take is refused the same way. The server
+checks the address shapes, that `target_list`'s `limit` is 1 to 200, that `debug_wait_halt`'s,
+`debug_run_until`'s, `debug_run_to`'s, `debug_run_to_text`'s, `flash_and_run`'s and `rtt_read`'s `timeout_ms` is 1 to
+60,000, that `rtt_read`'s, `debug_run_to_text`'s and `flash_and_run`'s `max_bytes` is 1 to 65,536, that `rtt_read`'s
+and `flash_and_run`'s `idle_ms` is 1 to its `timeout_ms`, that `debug_run_to_text`'s and `flash_and_run`'s `text`
+is 1 to 256 bytes, that `flash_and_run` takes `idle_ms` or `text`, not both, and `halt` only with `text`, and that `until.at_least` fits in
+`until.width` bits.
+
+## Failures of the server itself
+
+A failure of this server's own has the same view, with `reason`, `origin` and `detail` null:
+
+| failure | `action` | `target_state_uncertain` |
+|---|---|---|
+| bad argument, or no single session or probe to pick; nothing changed | `fix_request` | false |
+| cannot connect to the hub, or it completes no TLS handshake | `fix_setup` | false |
+| a tool `--read-only` hides, nothing sent | `fix_setup` | false |
+| read timed out, or the hub stopped during a read | `retry_later` | false |
+| connection lost or hub stopped during a change, flash outcome unknown, hub reply that does not read | `check_target` | true |
+| flash readback differs | `check_target` | false |
+| the hub did not accept the key from its run directory | `retry_later` | false |
+| `busy`: another changing call of this server runs on the session, nothing sent; the message names it, call again when it has answered | `retry_later` | false |
+| `outcome_uncertain`: a change on the session ended with its outcome unknown; no further change to the target is sent on it until `debug_stop_reason`, `memory_read` or `register_read` answers on it | `check_target` | true |
+| any other key refusal: the key file or its folder cannot be read or is not safe, the URL is not the hub, the hub did not accept the key from `OPI_HUB_KEY_FILE`, or its saved pin, the pin store or the trusted certificate does not fit | `fix_setup` | false |
+| any other client error, not a key refusal | `stop` | true |
+
+## One changing call per session
+
+This server runs one changing call per session at a time: a second one, from any tool, is refused `busy`
+before it reaches the hub; reads are not held back. A long wait (`debug_run_until`, `debug_run_to`,
+`debug_run_to_text`, up to 60 s) holds its session to its end; a cancel frees it once the call has ended. A
+change whose outcome is unknown blocks the next change of the target until a read of its state answers;
+`session_acquire`, `session_detach` and `session_attach` still run.
+
+## note and next_step
+
+A `note` takes the place of `next_step` (never both) on some failures, among them: a refusal of a session this
+server took control of before a lost connection, a refusal of a session this server no longer holds (the
+next call without `session_id` picks again), and a refused attach of a call that named no session. Each
+keeps the refusal's view. A call whose hub reply does not read is not sent again and the connection stays;
+the message names the method.
+
+Every other error result has `next_step`, one line naming what to do next, mostly by `action`, or by
+the refusal's reason where the table names one, whatever its `action`:
+
+| `action` | `next_step`, in short |
+|---|---|
+| `retry` | call the same tool again |
+| `retry_later` | call the same tool again in a moment |
+| `check_target` | `debug_stop_reason` reads the target's state before the next change |
+| `acquire_control` | `session_acquire` acquires control; `session_list` shows who holds it |
+| `reattach` | `session_attach`, or a call without `session_id` |
+| `replug_probe` | a person replugs the probe, `probe_list` shows it, then `session_attach` |
+| `fix_request` | change the call as the message says; `unknown_session`: call the same tool again without `session_id` (a new session is fine), or one from `session_list` if it needs one; ask first only before a write, flash or reset; `probe_in_session`: `session_list` shows the session, `session_acquire` takes control; `breakpoint_not_set`: nothing was cleared, `breakpoint_set` makes one; `rtt_channel_missing`: call again with a channel the firmware has; `rtt_not_subscribed`: call the same tool again; `core_not_halted` from `register_read` or a step: `debug_halt`, then call again |
+| `fix_setup` | a person changes the hub's or this server's setup |
+| `confirm` | a person starts this server with `--accept-failed-checks` for this probe and chip, or fixes the target |
+| `stop` | a person reads the message before more calls |
+
+## Refused target checks and partly written flashes
+
+A refusal of a failed target check also has `board`. When an `--accept-failed-checks` pair counts for the
+session, it has `accept_failed_checks` too, the receipt to send back as that argument, and `next_step` says to
+call the same tool again with it. When a pair's probe name matches more than one connected probe, `probe_clash`
+lists their selectors and no receipt is offered.
+
+When the hub's `data.next_step` is `flash.program` (a method name of the hub, kept in `data`), the flash
+may be partly written and `next_step` adds that `flash_program` runs again after it. On a lost or stopped
+change `next_step` comes first (read the target's state), then what `message` says after it.
+
+## See also
+
+[tools.md](tools.md), [sessions.md](sessions.md), [running.md](running.md) for `--accept-failed-checks`.

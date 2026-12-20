@@ -1,0 +1,152 @@
+# Tool reference
+
+The 25 tools of opi-mcp, their arguments, and the shape of what they return. Read this page when you write or debug an
+agent's calls. Failures are on [errors.md](errors.md). This page also covers `flash_and_run` and file access; the
+debugging, RTT and session tools have their own pages, linked below.
+
+## Contents
+
+- [Tool list](#tool-list)
+- [Results](#results)
+- [Address arguments](#address-arguments)
+- [target_list](#target_list)
+- [events_read](#events_read)
+- [flash_and_run](#flash_and_run)
+- [Hints and file access](#hints-and-file-access)
+- Per-tool detail: [debugging.md](debugging.md) (`breakpoint_set`, `debug_wait_halt`, `debug_stop_reason`,
+  `debug_run_until`, `debug_run_to`), [rtt.md](rtt.md) (`rtt_read`, `debug_run_to_text`),
+  [sessions.md](sessions.md) (session picking, dropped connections, cancelling a call).
+
+## Tool list
+
+| Tool | Arguments | Hints |
+|---|---|---|
+| `hub_status` | optional `detail` | read-only |
+| `probe_list` | optional `detail` | read-only |
+| `target_list` | optional `query`, `limit` (1 to 200), `offset` | read-only |
+| `session_list` | optional `detail` | read-only |
+| `session_attach` | optional `probe` (the one available probe when left out), `target`, `transport` (`swd`, `jtag`), `under_reset`, `speed_khz` (probe clock in kHz; opi-hub refuses 0 and a clock it cannot set; the answer's `status.speed_khz` is the clock the session holds), `detail` | not destructive |
+| `session_acquire` | `session_id` | not destructive |
+| `session_detach` | `session_id` | not destructive |
+| `debug_halt` | `session_id` (optional), optional `timeout_ms` (the probe's wait for the halt; the hub's limit) | not destructive |
+| `debug_run` | `session_id` (optional), optional `step` (run one instruction and stay halted; false when left out; a step of a core that is not halted is refused, `debug_halt` first) | not destructive |
+| `debug_reset` | `session_id` (optional), optional `halt` (stay halted at the reset vector), optional `timeout_ms` (the probe's wait for that halt, only with `halt`; the hub's limit) | destructive; the answer names the board |
+| `register_read` | `session_id` (optional), `name` | read-only |
+| `memory_read` | `session_id` (optional), `address`, `length`, optional `width` (8, 16, 32) | read-only |
+| `memory_write` | `session_id` (optional), `address`, `data` (hex, one or more bytes), optional `width` | destructive; the answer names the board |
+| `flash_program` | `session_id` (optional), `path`, `format` (`elf`, `hex`, `raw`), optional `base_address`, `verify`, `erase` (false when left out), `accept_failed_checks` | destructive; the answer names the board |
+| `events_read` | optional `limit` | read-only |
+| `breakpoint_set` | `session_id` (optional), `address` | not destructive |
+| `breakpoint_clear` | `session_id` (optional), `address` | not destructive |
+| `debug_wait_halt` | `session_id` (optional), `timeout_ms` (1 to 60,000), optional `detail` | read-only |
+| `debug_run_until` | `session_id` (optional), `address`, `until` (`address`, optional `width`, `at_least`), `timeout_ms` (1 to 60,000), optional `detail` | not destructive |
+| `elf_symbols` | `elf`, `name` or `address` | read-only |
+| `rtt_read` | `session_id` (optional), optional `channel`, `from` (`next`, `oldest`, `latest` or an offset), `max_bytes` (1 to 65,536, 4,096 when left out), `idle_ms`, optional `control_block` (the `_SEGGER_RTT` address, a number or 0x hex), and `timeout_ms` (1 to 60,000) | read-only |
+| `debug_stop_reason` | `session_id` (optional), optional `elf`, `registers` | read-only |
+| `debug_run_to` | `session_id` (optional), `symbol` (with `elf`) or `address`, optional `elf`, `timeout_ms` (1 to 60,000) | not destructive |
+| `debug_run_to_text` | `session_id` (optional), `text` (1 to 256 bytes), optional `channel`, `control_block`, `max_bytes` (1 to 65,536, 4,096 when left out), `timeout_ms` (1 to 60,000), `halt` (true when left out) | not destructive |
+| `flash_and_run` | `flash_program`'s (optional `session_id` and `accept_failed_checks`), then `timeout_ms` (1 to 60,000), optional `channel`, `control_block`, `max_bytes` (1 to 65,536, 4,096 when left out), `idle_ms` or `text` (1 to 256 bytes), `halt` only with `text` (false when left out) | destructive; its `flash` names the board |
+
+## Results
+
+Each successful result is text holding the hub's JSON result, so an agent sees the contract's own fields, except
+that addresses and values are `0x` hex strings: `register_read`'s `value` and `flash_program`'s
+`affected_address` (when present), with 8 digits for a value that fits in 32 bits, else 16.
+`debug_stop_reason`, `debug_run_to`, `debug_run_to_text` and `flash_and_run` shape their own replies, below.
+`hub_status`, `probe_list`, `session_list`, `session_attach`, `debug_wait_halt` and `debug_run_until` answer short by
+default, only the members an agent needs with null members left out, and `detail` true gives the hub's whole result.
+This short session is not the session list a refusal gives.
+
+`debug_reset`, `memory_write` and `flash_program` add `board`, read from the session status just before the
+change: `probe`, the selector; `serial`, when the probe has one; `target`, the name the session is attached with;
+and `identity_warning`, when the hub gives one, so an unverified chip shows. `flash_and_run`'s `flash` has it too.
+
+`flash_program`'s result, and `flash_and_run`'s `flash`, holds `warnings` only when the image wrote bytes outside
+boot flash: one line per such region. `flash_and_run`'s summary counts them (`1 warning in flash.warnings`).
+With `erase: true` the whole main flash is erased first, then the image is programmed: the result adds
+`erased: true`. An erase that fails is the error and nothing is programmed; a program failure after the erase
+carries `note` "the main flash was erased before this failure".
+
+`memory_read` gives `address` in hex, `data` as hex bytes in memory order (what `memory_write` takes) and
+`words`, the block as little-endian values of the access width (the `width` argument; when left out, 32
+when the address and the length read are multiples of 4, else 8). Bytes past the last whole word are in
+`data` only. `target_list` wraps the hub's targets in a page. Addresses inside events, refusals and
+session status stay as the hub sends them.
+
+## Address arguments
+
+An `address`, `base_address`, `control_block`, `until.address` or `until.at_least` argument is a JSON integer 0 or
+more, or a string `0x` (or `0X`) and 1 to 16 hex digits; anything else is refused with one message.
+
+## target_list
+
+`target_list` returns one page of the targets that match `query` (part of a target, package or family
+name; every target when left out), in the hub's order: `targets`, `total` (all matches), `offset` and,
+when more follow, `next_offset` to pass as the next `offset`. A page holds 50 targets unless `limit`
+says otherwise. The hub still sends every match; the server cuts the page.
+
+## events_read
+
+`events_read` returns the session events, and the hub's stop notice `hub.stopping` (not a session event), since
+the last read, oldest first, and `lost`, how many were lost. `lost_unknown` is true when more may have
+been lost: a reconnect reached another hub, a restarted one or one whose `hub.status` failed, or a lower
+sequence, so the events missed while the connection was down could not be counted.
+The server keeps the newest 1,000.
+
+## flash_and_run
+
+`flash_and_run` flashes an image as `flash_program` does (the same arguments, checks and answers; the reset
+after the write runs the new image) and then answers with the first RTT text of the new image, in one call.
+With no `text` it reads as `rtt_read` (`max_bytes`, `idle_ms`); with `text` it waits for it as
+`debug_run_to_text` does on a running target, with `halt` false when left out, so the target runs on after
+the match; `halt: true` stops the core on the match. `timeout_ms` counts from the flash's answer, so a long flash
+does not use it up; before the flash the call may also wait up to 60 s for another call of this server on
+that channel, so a client sets its own request time limit above both. Only text of the RTT epochs that start
+after the flash is taken; older text, in opi-hub's ring or behind the kept cursor, is left out and counted in
+`skipped`. Before the flash no RTT read is sent: when the server already reads that channel it asks the hub
+the epoch now with one repeat subscribe (no target access), else the first read after the flash gives it.
+The reply is `flash` (`flash_program`'s result), the RTT fields of `rtt_read` plus `skipped`, or those of
+`debug_run_to_text`, and a `summary`. A flash that fails answers as `flash_program` and reads nothing.
+A failure after a good flash is the error result of that read or wait with `flash` added; when the read found no RTT control block, `next_step` says the image was written and
+`rtt_read` reads once the image has one (`elf_symbols` finds `_SEGGER_RTT`).
+
+A new epoch shows that RTT attached again, not that its control block is the new image's;
+after a `raw` or `hex` image, or an ELF without `_SEGGER_RTT`, the first epoch can hold the old image's text.
+With no earlier read on this server, an image that resets itself again before the first read has its first
+epoch left out.
+
+## Hints and file access
+
+The tool hints the server sends, and the rule for the tools that read a local file: `flash_program`, `flash_and_run`,
+`elf_symbols`, `debug_stop_reason` and `debug_run_to`.
+
+### The hints are hints
+
+`readOnlyHint` and `destructiveHint` tell the MCP client which tools only read
+and which may destroy what the target holds, so it can ask the user before running them. They are advice
+to the client, not access control: the server enforces nothing from them, except that `--read-only` runs only
+the tools marked read-only. The failed-check guard is enforced, see [running.md](running.md).
+
+### Files the server reads
+
+These five tools read a local file, and only inside the `--allow-read` folders. The
+server reads a file only when its real path (links and `..` resolved) is a regular file inside one of the
+folders it was started with; a link inside a folder that points outside is outside. With no
+`--allow-read` it reads no file at all, not even in its working folder. Every other path gets one text,
+`not a file inside the folders this server may read (<folders>)`, whether it is missing, outside or not a
+regular file, so the agent cannot learn which paths exist; with no folder the text says to start the
+server with `--allow-read <folder>`. A file that passes is read up to a limit, 64 MiB for an image
+(`flash_program`, `flash_and_run`) and 256 MiB for an ELF given to `elf_symbols`, `debug_stop_reason` or
+`debug_run_to`, and an image must fit its format before anything is sent: an `elf` image starts with the ELF magic, a `hex` image has `:` as its first character after white space,
+and a `raw` image must be a file named `.bin` (any case), since raw bytes carry no signature and the name
+is the only sign the file is meant as an image. Format `raw` needs `base_address`. After the check, a
+failed open or read says `cannot read <path>: <reason>`. `elf_symbols` starts each error with a name a
+script can branch on: `not_allowed`, `too_large`, `unreadable_file`, `not_elf` or `no_symbol_table`.
+`flash_program` and `flash_and_run` send the bytes to opi-hub; `elf_symbols` returns only symbols. Its read-only hint means
+it changes no target, not that it reads no file. Name only build output folders, and start the server
+under a user whose files the agent may read. A link or folder swapped inside an allowed folder between
+the check and the open is not caught: whoever can write there already chooses the image.
+
+## See also
+
+[README](../README.md), [errors.md](errors.md), [running.md](running.md).

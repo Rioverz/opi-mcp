@@ -1,0 +1,83 @@
+[package]
+name = "opi-mcp"
+version = "0.9.0"
+edition = "2024"
+license = "Apache-2.0"
+repository = "https://github.com/Rioverz/opi"
+publish = false
+description = "opi-mcp: an MCP server that lets an AI agent drive opi-hub"
+
+[[bin]]
+name = "opi-mcp"
+path = "src/main.rs"
+
+[dependencies]
+# Client and contract types, pinned to one opi-hub commit
+opi-client = { git = "https://github.com/Rioverz/opi-hub", rev = "c3131bd30faa18cca6abea59e7b6a67dd319f7b7" }
+opi-protocol = { git = "https://github.com/Rioverz/opi-hub", rev = "c3131bd30faa18cca6abea59e7b6a67dd319f7b7" }
+# Panic hook and crash record, pinned to one opi-hub commit
+opi-crash = { git = "https://github.com/Rioverz/opi-hub", rev = "c3131bd30faa18cca6abea59e7b6a67dd319f7b7" }
+# ELF symbol lookup for elf_symbols, pinned to one opi-hub commit
+opi-symbols = { git = "https://github.com/Rioverz/opi-hub", rev = "c3131bd30faa18cca6abea59e7b6a67dd319f7b7" }
+# Official MCP SDK, stdio transport needs transport-io feature
+rmcp = { version = "=3.11.0", features = ["server", "transport-io", "macros"] }
+schemars = "1.2.3"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.157"
+# Name bad argument
+serde_path_to_error = "0.1.20"
+tokio = { version = "1.47.1", features = ["fs", "io-std", "macros", "rt-multi-thread", "sync", "time"] }
+# Cancel token of an MCP call, used by rmcp but not re-exported
+tokio-util = "0.7.20"
+
+# Open a local file without blocking on a FIFO
+[target.'cfg(unix)'.dependencies]
+libc = "0.2.191"
+
+[dev-dependencies]
+# In-process hub with scripted worker from OPI_SCRIPTED_WORKER
+opi-hub = { git = "https://github.com/Rioverz/opi-hub", rev = "c3131bd30faa18cca6abea59e7b6a67dd319f7b7", features = ["test-support"] }
+# Scripted worker program as opi-client tests use it
+opi-spawn = { git = "https://github.com/Rioverz/opi-hub", rev = "c3131bd30faa18cca6abea59e7b6a67dd319f7b7", features = ["test-support"] }
+# TestElf builder for symbol tests
+opi-symbols = { git = "https://github.com/Rioverz/opi-hub", rev = "c3131bd30faa18cca6abea59e7b6a67dd319f7b7", features = ["test-support"] }
+# Probe listing builder for accept tests
+opi-protocol = { git = "https://github.com/Rioverz/opi-hub", rev = "c3131bd30faa18cca6abea59e7b6a67dd319f7b7", features = ["test-support"] }
+# Crash-record test helpers, pinned to one opi-hub commit
+opi-crash = { git = "https://github.com/Rioverz/opi-hub", rev = "c3131bd30faa18cca6abea59e7b6a67dd319f7b7", features = ["test-support"] }
+tempfile = "3.22.0"
+# Scripted hub for overflow test, versions as in opi-client tests
+futures-util = "0.3.34"
+tokio-tungstenite = "0.28.0"
+tokio = { version = "1.47.1", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "time"] }
+
+[features]
+# Fuzz entry (never in a shipped build)
+# Only the fuzz harness enables it
+test-support = []
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+must_use_candidate = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+
+[profile.release]
+# Line tables for offline crash resolve, split out on Linux
+debug = "line-tables-only"
+strip = "none"
+
+# Profile the dist release tool builds with
+[profile.dist]
+inherits = "release"
+lto = "thin"
+
+[package.metadata.dist]
+dist = true
+include = ["licenses/"]

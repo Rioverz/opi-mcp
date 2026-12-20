@@ -1,0 +1,4 @@
+{"text":"opi: ready","max_bytes":4096,"floor":null,"start":0}
+{"text":"boot\n","next":5,"lost":0,"epoch":1,"stopped":"timeout","attached":true}
+{"text":"init done\nopi: re","next":22,"lost":0,"epoch":1,"stopped":"timeout","attached":true}
+{"text":"ady\nidle\n","next":31,"lost":0,"epoch":1,"stopped":"timeout","attached":true}
