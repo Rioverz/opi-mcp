@@ -1,6 +1,6 @@
 //! Arguments of the tools, each parsed whole with unknown members refused
 
-use opi_protocol::{AccessWidth, ImageFormat, SessionId, TargetTransport};
+use opi_protocol::{AccessWidth, ImageFormat, MAX_MEMORY_BLOCK_BYTES, SessionId, TargetTransport};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -112,9 +112,14 @@ pub(super) struct ReadArgs {
     #[serde(default)]
     #[schemars(schema_with = "session_schema")]
     pub(super) session_id: Option<SessionId>,
-    /// First address, a number or 0x hex string
+    /// First address, a number or 0x hex string, for example 0x20000000
     pub(super) address: Address,
-    #[schemars(description = "How many bytes.")]
+    #[schemars(
+        description = "How many bytes, at most the maximum; a session can allow less (its \
+                       max_memory_block_bytes). opi-hub refuses a longer read rather than cut it, \
+                       so read a longer range in blocks.",
+        range(min = 1, max = MAX_MEMORY_BLOCK_BYTES)
+    )]
     pub(super) length: usize,
     #[schemars(description = "Bits per access: 8, 16 or 32; the probe's choice when left out.")]
     #[serde(default)]
@@ -128,7 +133,7 @@ pub(super) struct WriteArgs {
     #[serde(default)]
     #[schemars(schema_with = "session_schema")]
     pub(super) session_id: Option<SessionId>,
-    /// First address, a number or 0x hex string
+    /// First address, a number or 0x hex string, for example 0x20000000
     pub(super) address: Address,
     #[schemars(description = "The bytes, as hex digits, two per byte.")]
     pub(super) data: String,
@@ -149,7 +154,7 @@ pub(super) struct FlashArgs {
     /// Image format: elf, hex or raw; a raw image must be a file named .bin
     #[schemars(schema_with = "format_schema")]
     pub(super) format: ImageFormat,
-    /// Raw image start, a number or 0x hex string
+    /// Raw image start, a number or 0x hex string, for example 0x08000000
     #[serde(default)]
     pub(super) base_address: Option<Address>,
     #[schemars(
@@ -188,7 +193,7 @@ pub(super) struct BreakpointArgs {
     #[serde(default)]
     #[schemars(schema_with = "session_schema")]
     pub(super) session_id: Option<SessionId>,
-    /// Instruction address, a number or 0x hex string
+    /// Instruction address, a number or 0x hex string, for example 0x08000000
     pub(super) address: Address,
 }
 
@@ -211,8 +216,10 @@ pub(super) struct RunUntilArgs {
     #[serde(default)]
     #[schemars(schema_with = "session_schema")]
     pub(super) session_id: Option<SessionId>,
-    /// Breakpoint address, a number or 0x hex string
+    /// Breakpoint address, a number or 0x hex string, for example 0x08000000
     pub(super) address: Address,
+    #[schemars(description = "Word to watch and the value to stop at, for example \
+                       {\"address\": \"0x20000100\", \"at_least\": 1}")]
     pub(super) until: UntilArgs,
     #[schemars(schema_with = "timeout_schema")]
     pub(super) timeout_ms: u64,
@@ -225,13 +232,13 @@ pub(super) struct RunUntilArgs {
 #[serde(deny_unknown_fields)]
 #[schemars(inline)]
 pub(super) struct UntilArgs {
-    /// Word address, a number or 0x hex string
+    /// Word address, a number or 0x hex string, for example 0x20000000
     pub(super) address: Address,
     /// Word width in bits; 32 when left out
     #[serde(default = "word_width")]
     #[schemars(schema_with = "width_schema")]
     pub(super) width: AccessWidth,
-    /// Stop at this value or more, unsigned, a number or 0x hex string
+    /// Stop at this value or more, unsigned, a number or 0x hex string, for example 1
     pub(super) at_least: Address,
 }
 
@@ -243,7 +250,10 @@ pub(super) struct SymbolsArgs {
     /// Exact symbol name when no address is given
     #[serde(default)]
     pub(super) name: Option<String>,
-    /// Address, a number or 0x hex string, when no name is given
+    #[schemars(
+        description = "Address, a number or 0x hex string, for example 0x20000000, when no name \
+                       is given"
+    )]
     #[serde(default)]
     pub(super) address: Option<Address>,
 }

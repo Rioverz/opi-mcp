@@ -1,0 +1,1 @@
+Tools now say whether a repeat call is safe (`idempotentHint`) and that they reach no open world (`openWorldHint` false). Address fields and `until` show an example, and `memory_read`'s `length` gives its bounds, 1 to opi-hub's 16,384-byte limit.
