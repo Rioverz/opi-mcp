@@ -10,6 +10,7 @@ when you write a client configuration.
 - [Finding the hub](#finding-the-hub)
 - [Streams and exit codes](#streams-and-exit-codes)
 - [Client configuration](#client-configuration)
+- [Check with a stock client](#check-with-a-stock-client)
 
 ## Usage
 
@@ -76,6 +77,35 @@ To use it from an MCP client, name the binary as a stdio server, for example:
   }
 }
 ```
+
+## Check with a stock client
+
+[MCP Inspector](https://github.com/modelcontextprotocol/inspector) is a stock MCP client with a command-line mode.
+Two commands check that opi-mcp starts, lists its tools and answers a call. Neither needs a board or a running
+opi-hub. They are written for Inspector 2.20.0, which needs Node.js `^22.23.4 || ^24.22.1 || >=26.12.1`. Run them
+from the root of this repository, with `opi-mcp` on the `PATH` or its path in place of the name.
+
+```console
+$ npx @modelcontextprotocol/inspector@2.20.0 --cli opi-mcp --allow-read evals -- --method tools/list
+```
+
+A good answer is a JSON object whose `tools` array holds 25 tools, from `hub_status` to `flash_and_run`. Inspector may
+also print a `Schema portability` line that counts warnings. That line is Inspector's own note, not a failure:
+exit code 0 with 25 tools is the pass.
+
+```console
+$ npx @modelcontextprotocol/inspector@2.20.0 --cli opi-mcp --allow-read evals -- --method tools/call \
+    --tool-name elf_symbols --tool-arg elf=evals/sample.elf --tool-arg name=main
+```
+
+A good answer has `"isError": false` and one text block that holds
+`{"symbols":[{"address":"0x08000200","kind":"function","name":"main","size":96}]}`.
+
+In both commands the part before `--` starts the server and the part after it is the request. opi-mcp's two start
+lines about `--allow-read` and `--accept-failed-checks` come first, on stderr.
+
+[`evals/read-only.xml`](../evals/read-only.xml) holds 10 questions with their answers, for checking how well a
+client uses the read tools. Its header says how to run it.
 
 ## See also
 
