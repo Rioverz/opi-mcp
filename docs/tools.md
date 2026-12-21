@@ -26,9 +26,9 @@ debugging, RTT and session tools have their own pages, linked below.
 | `target_list` | optional `query`, `limit` (1 to 200), `offset` | read-only |
 | `session_list` | optional `detail` | read-only |
 | `session_attach` | optional `probe` (the one available probe when left out), `target`, `transport` (`swd`, `jtag`), `under_reset`, `speed_khz` (probe clock in kHz; opi-hub refuses 0 and a clock it cannot set; the answer's `status.speed_khz` is the clock the session holds), `detail` | not destructive |
-| `session_acquire` | `session_id` | not destructive |
-| `session_detach` | `session_id` | not destructive |
-| `debug_halt` | `session_id` (optional), optional `timeout_ms` (the probe's wait for the halt; the hub's limit) | not destructive |
+| `session_acquire` | `session_id` | not destructive; idempotent |
+| `session_detach` | `session_id` | not destructive; idempotent |
+| `debug_halt` | `session_id` (optional), optional `timeout_ms` (the probe's wait for the halt; the hub's limit) | not destructive; idempotent |
 | `debug_run` | `session_id` (optional), optional `step` (run one instruction and stay halted; false when left out; a step of a core that is not halted is refused, `debug_halt` first) | not destructive |
 | `debug_reset` | `session_id` (optional), optional `halt` (stay halted at the reset vector), optional `timeout_ms` (the probe's wait for that halt, only with `halt`; the hub's limit) | destructive; the answer names the board |
 | `register_read` | `session_id` (optional), `name` | read-only |
@@ -36,8 +36,8 @@ debugging, RTT and session tools have their own pages, linked below.
 | `memory_write` | `session_id` (optional), `address`, `data` (hex, one or more bytes), optional `width` | destructive; the answer names the board |
 | `flash_program` | `session_id` (optional), `path`, `format` (`elf`, `hex`, `raw`), optional `base_address`, `verify`, `erase` (false when left out), `accept_failed_checks` | destructive; the answer names the board |
 | `events_read` | optional `limit` | read-only |
-| `breakpoint_set` | `session_id` (optional), `address` | not destructive |
-| `breakpoint_clear` | `session_id` (optional), `address` | not destructive |
+| `breakpoint_set` | `session_id` (optional), `address` | not destructive; idempotent |
+| `breakpoint_clear` | `session_id` (optional), `address` | not destructive; idempotent |
 | `debug_wait_halt` | `session_id` (optional), `timeout_ms` (1 to 60,000), optional `detail` | read-only |
 | `debug_run_until` | `session_id` (optional), `address`, `until` (`address`, optional `width`, `at_least`), `timeout_ms` (1 to 60,000), optional `detail` | not destructive |
 | `elf_symbols` | `elf`, `name` or `address` | read-only |
@@ -70,7 +70,10 @@ carries `note` "the main flash was erased before this failure".
 `memory_read` gives `address` in hex, `data` as hex bytes in memory order (what `memory_write` takes) and
 `words`, the block as little-endian values of the access width (the `width` argument; when left out, 32
 when the address and the length read are multiples of 4, else 8). Bytes past the last whole word are in
-`data` only. `target_list` wraps the hub's targets in a page. Addresses inside events, refusals and
+`data` only. `length` is 1 to 16,384 bytes, opi-hub's limit, or less when the session's
+`max_memory_block_bytes` says so; opi-hub refuses a longer read rather than cutting it, so read a longer range
+in blocks. `truncated` is passed on as the hub sends it, and stays false while the hub refuses rather than cuts.
+`target_list` wraps the hub's targets in a page. Addresses inside events, refusals and
 session status stay as the hub sends them.
 
 ## Address arguments
@@ -123,7 +126,12 @@ The tool hints the server sends, and the rule for the tools that read a local fi
 ### The hints are hints
 
 `readOnlyHint` and `destructiveHint` tell the MCP client which tools only read
-and which may destroy what the target holds, so it can ask the user before running them. They are advice
+and which may destroy what the target holds, so it can ask the user before running them. `idempotentHint` is
+true on the tools where a second call with the same arguments changes nothing more: `session_acquire`,
+`session_detach`, `debug_halt`, `breakpoint_set` and `breakpoint_clear`. It is false on the other tools that
+change something: `memory_write` is not idempotent because the address may be a peripheral register, where a
+second write sends a byte again or clears a flag again. Every tool has `openWorldHint` false: it reaches one
+opi-hub and its probes, never an open world. They are advice
 to the client, not access control: the server enforces nothing from them, except that `--read-only` runs only
 the tools marked read-only. The failed-check guard is enforced, see [running.md](running.md).
 

@@ -165,3 +165,115 @@ async fn read_only_mode_lists_only_the_read_tools_as_the_golden_has_them() {
     assert_eq!(tools, reads);
     assert!(mcp.close().await.success());
 }
+
+/// Non-read tools a repeat call with the same arguments changes no more
+const REPEAT_SAFE_TOOLS: [&str; 5] = [
+    "session_acquire",
+    "session_detach",
+    "debug_halt",
+    "breakpoint_set",
+    "breakpoint_clear",
+];
+
+/// Example a data address field shows
+const DATA_ADDRESS_EXAMPLE: &str = "0x20000000";
+
+/// Example an instruction or flash address field shows
+const CODE_ADDRESS_EXAMPLE: &str = "0x08000000";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_tool_is_closed_world_and_only_repeat_safe_tools_say_idempotent() {
+    let mut mcp = Mcp::at(&dead_url());
+    mcp.initialize().await;
+    let tools = mcp.tools().await;
+    let mut repeat_safe = 0;
+    for name in TOOLS {
+        let tool = tool_named(&tools, name);
+        let hints = &tool["annotations"];
+        assert_eq!(hints["openWorldHint"], false, "{name}: {hints}");
+        if READ_TOOLS.contains(&name) {
+            // A read changes nothing, so the hint is left out
+            assert!(hints.get("idempotentHint").is_none(), "{name}: {hints}");
+        } else {
+            let expected = REPEAT_SAFE_TOOLS.contains(&name);
+            assert_eq!(hints["idempotentHint"], json!(expected), "{name}: {hints}");
+            repeat_safe += usize::from(expected);
+        }
+    }
+    // Every listed repeat-safe tool is a served non-read tool
+    assert_eq!(repeat_safe, REPEAT_SAFE_TOOLS.len());
+    assert!(mcp.close().await.success());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_memory_read_length_is_bounded_by_the_largest_memory_block() {
+    let mut mcp = Mcp::at(&dead_url());
+    mcp.initialize().await;
+    let tools = mcp.tools().await;
+    let read = tool_named(&tools, "memory_read");
+    let length = &read["inputSchema"]["properties"]["length"];
+    assert_eq!(length["type"], "integer", "{length}");
+    assert_eq!(length["format"], "uint", "{length}");
+    assert_eq!(length["minimum"], 1, "{length}");
+    assert_eq!(
+        length["maximum"],
+        json!(opi_protocol::MAX_MEMORY_BLOCK_BYTES),
+        "{length}"
+    );
+    let required = read["inputSchema"]["required"].as_array().unwrap();
+    assert!(required.contains(&json!("length")), "{read}");
+    assert!(mcp.close().await.success());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_address_field_shows_an_example_value() {
+    let mut mcp = Mcp::at(&dead_url());
+    mcp.initialize().await;
+    let tools = mcp.tools().await;
+    for (name, field, example) in [
+        ("memory_read", "address", DATA_ADDRESS_EXAMPLE),
+        ("memory_write", "address", DATA_ADDRESS_EXAMPLE),
+        ("elf_symbols", "address", DATA_ADDRESS_EXAMPLE),
+        ("flash_program", "base_address", CODE_ADDRESS_EXAMPLE),
+        ("breakpoint_set", "address", CODE_ADDRESS_EXAMPLE),
+        ("breakpoint_clear", "address", CODE_ADDRESS_EXAMPLE),
+        ("debug_run_until", "address", CODE_ADDRESS_EXAMPLE),
+    ] {
+        let property = &tool_named(&tools, name)["inputSchema"]["properties"][field];
+        let description = property["description"].as_str().unwrap_or_default();
+        assert!(description.contains(example), "{name}.{field}: {property}");
+    }
+    let until = &tool_named(&tools, "debug_run_until")["inputSchema"]["properties"]["until"];
+    let described = until["description"].as_str().unwrap_or_default();
+    assert!(
+        described.contains(r#"{"address": "0x20000100", "at_least": 1}"#),
+        "{until}"
+    );
+    for (field, example) in [("address", "0x"), ("at_least", "1")] {
+        let property = &until["properties"][field];
+        let description = property["description"].as_str().unwrap_or_default();
+        // The example sits after the plain text, not in the type words
+        let example_part = description.split("example").nth(1).unwrap_or_default();
+        assert!(example_part.contains(example), "until.{field}: {property}");
+    }
+    assert!(mcp.close().await.success());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rtt_read_and_debug_stop_reason_name_every_case_they_answer() {
+    let mut mcp = Mcp::at(&dead_url());
+    mcp.initialize().await;
+    let tools = mcp.tools().await;
+    for (name, text) in [
+        ("rtt_read", "an epoch change or a gap"),
+        (
+            "debug_stop_reason",
+            "or the run state when opi-mcp knows none",
+        ),
+    ] {
+        let tool = tool_named(&tools, name);
+        let description = tool["description"].as_str().unwrap();
+        assert!(description.contains(text), "{name}: {description}");
+    }
+    assert!(mcp.close().await.success());
+}

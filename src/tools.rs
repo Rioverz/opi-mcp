@@ -65,7 +65,7 @@ pub(crate) use rtt::reply;
 const HALT_POLL: Duration = Duration::from_millis(100);
 /// Least opi-hub read time, so a 1 ms wait still hears a working hub
 const READ_FLOOR: Duration = Duration::from_secs(1);
-/// Halt lead of one poll plus hub round trip, checked on one board
+/// Halt lead of one poll plus hub round trip
 const APPROACH_LEAD: Duration = Duration::from_millis(200);
 /// Longest halt wait in ms, a chosen bound
 const WAIT_MAX_MS: u64 = 60_000;
@@ -89,6 +89,8 @@ struct Spec {
     name: &'static str,
     description: &'static str,
     effect: Effect,
+    /// Same call again changes nothing more, no hint on read tools
+    idempotent: bool,
     schema: fn() -> Arc<JsonObject>,
 }
 
@@ -103,6 +105,7 @@ const SPECS: [Spec; 25] = [
                       health when it keeps a log file. Short by default; detail true gives the \
                       hub's whole result.",
         effect: Effect::Read,
+        idempotent: false,
         schema: schema::<DetailArgs>,
     },
     Spec {
@@ -110,6 +113,7 @@ const SPECS: [Spec; 25] = [
         description: "The debug probes opi-hub sees. Short by default; detail true gives the \
                       hub's whole result.",
         effect: Effect::Read,
+        idempotent: false,
         schema: schema::<DetailArgs>,
     },
     Spec {
@@ -119,6 +123,7 @@ const SPECS: [Spec; 25] = [
                       package or family name, for example stm32f072. Pass next_offset as offset \
                       for the next page.",
         effect: Effect::Read,
+        idempotent: false,
         schema: schema::<TargetListArgs>,
     },
     Spec {
@@ -126,6 +131,7 @@ const SPECS: [Spec; 25] = [
         description: "opi-hub's sessions and who controls each. Short by default; detail true \
                       gives the hub's whole result.",
         effect: Effect::Read,
+        idempotent: false,
         schema: schema::<DetailArgs>,
     },
     Spec {
@@ -133,6 +139,7 @@ const SPECS: [Spec; 25] = [
         description: "Attaches to a probe's target and takes control of the new session. Short \
                       by default; detail true gives opi-hub's whole result.",
         effect: Effect::Control,
+        idempotent: false,
         schema: schema::<AttachArgs>,
     },
     Spec {
@@ -140,24 +147,30 @@ const SPECS: [Spec; 25] = [
         description: "Takes control of a session no one controls, such as one this server \
                       held before its connection to opi-hub was lost.",
         effect: Effect::Control,
+        idempotent: true,
         schema: schema::<SessionArgs>,
     },
     Spec {
         name: "session_detach",
         description: "Detaches a session this server controls.",
         effect: Effect::Control,
+        idempotent: true,
         schema: schema::<SessionArgs>,
     },
     Spec {
         name: "debug_halt",
         description: "Halts the target.",
         effect: Effect::Change,
+        // Halt of a halted core leaves its run state as it was
+        // Stop reason may turn to request, inferred, not measured
+        idempotent: true,
         schema: schema::<HaltArgs>,
     },
     Spec {
         name: "debug_run",
         description: "Lets the halted target run, or with step true runs one instruction and stays halted.",
         effect: Effect::Change,
+        idempotent: false,
         schema: schema::<RunArgs>,
     },
     Spec {
@@ -165,6 +178,7 @@ const SPECS: [Spec; 25] = [
         description: "Resets the target; it runs, or stays halted at the reset vector with halt \
                       true.",
         effect: Effect::Destroy,
+        idempotent: false,
         schema: schema::<ResetArgs>,
     },
     Spec {
@@ -172,6 +186,7 @@ const SPECS: [Spec; 25] = [
         description: "Reads one core register by name, for example pc or sp; value comes back \
                       as 0x hex.",
         effect: Effect::Inspect,
+        idempotent: false,
         schema: schema::<RegisterArgs>,
     },
     Spec {
@@ -180,6 +195,7 @@ const SPECS: [Spec; 25] = [
                       gives address as 0x hex, data as hex bytes in memory order, and words as \
                       the little-endian values of the access width in 0x hex.",
         effect: Effect::Inspect,
+        idempotent: false,
         schema: schema::<ReadArgs>,
     },
     Spec {
@@ -187,6 +203,7 @@ const SPECS: [Spec; 25] = [
         description: "Writes target memory from a hex string of bytes in memory order; \
                       address is a number or a 0x hex string.",
         effect: Effect::Destroy,
+        idempotent: false,
         schema: schema::<WriteArgs>,
     },
     Spec {
@@ -202,6 +219,7 @@ const SPECS: [Spec; 25] = [
                       opi-hub's result. warnings lists image bytes written outside boot flash, one \
                       line per region.",
         effect: Effect::Destroy,
+        idempotent: false,
         schema: schema::<FlashArgs>,
     },
     Spec {
@@ -212,6 +230,7 @@ const SPECS: [Spec; 25] = [
                       missed while the connection was down could not be counted. The newest 1,000 \
                       are kept.",
         effect: Effect::Read,
+        idempotent: false,
         schema: schema::<EventsArgs>,
     },
     Spec {
@@ -219,12 +238,14 @@ const SPECS: [Spec; 25] = [
         description: "Sets a hardware breakpoint at an instruction address, a number or a 0x \
                       hex string; the running target halts there.",
         effect: Effect::Change,
+        idempotent: true,
         schema: schema::<BreakpointArgs>,
     },
     Spec {
         name: "breakpoint_clear",
         description: "Clears the breakpoint at an address, a number or a 0x hex string.",
         effect: Effect::Change,
+        idempotent: true,
         schema: schema::<BreakpointArgs>,
     },
     Spec {
@@ -237,6 +258,7 @@ const SPECS: [Spec; 25] = [
                       error before any status. The status is short by default; detail true gives \
                       the hub's whole status.",
         effect: Effect::Read,
+        idempotent: false,
         schema: schema::<WaitArgs>,
     },
     Spec {
@@ -256,6 +278,7 @@ const SPECS: [Spec; 25] = [
                       two opi-hub call bounds longer. The status is short by default; detail true \
                       gives the hub's whole status.",
         effect: Effect::Change,
+        idempotent: false,
         schema: schema::<RunUntilArgs>,
     },
     Spec {
@@ -266,14 +289,16 @@ const SPECS: [Spec; 25] = [
                       file must be inside the folders the server was started with \
                       (--allow-read), at most 256 MiB.",
         effect: Effect::Read,
+        idempotent: false,
         schema: schema::<SymbolsArgs>,
     },
     Spec {
         name: "rtt_read",
         description: "Reads text a target printed on an RTT up channel, as an observer that never \
                       takes control. Returns at the first of max_bytes taken, idle_ms with no new \
-                      byte after at least one, an epoch change or timeout_ms; an epoch change \
-                      means the target's RTT attached again, and text never spans two epochs. from \
+                      byte after at least one, an epoch change or a gap, or timeout_ms; an epoch \
+                      change means the target's RTT attached again, and text never spans two \
+                      epochs. from \
                       defaults to next, which continues after this server's last rtt_read of the \
                       session and channel and is oldest on the first call; oldest is the oldest \
                       text opi-hub kept; latest reads only what comes next; a number is a byte \
@@ -287,6 +312,7 @@ const SPECS: [Spec; 25] = [
                       keeps it for the session and channel. A wrong address leaves attached false \
                       or is refused as a corrupted block.",
         effect: Effect::Read,
+        idempotent: false,
         schema: schema::<rtt::RttReadArgs>,
     },
     Spec {
@@ -296,8 +322,10 @@ const SPECS: [Spec; 25] = [
                       --allow-read folders, at most 256 MiB: the function holding the pc and the \
                       offset into it, null when none, and aliases for other names of its range. \
                       registers true adds every core register by name. Never halts or runs the \
-                      target; when it is not halted, summary names the next step.",
+                      target; when it is not halted, summary names the next step, or the run state \
+                      when opi-mcp knows none.",
         effect: Effect::Inspect,
+        idempotent: false,
         schema: schema::<stop::StopArgs>,
     },
     Spec {
@@ -310,6 +338,7 @@ const SPECS: [Spec; 25] = [
                       set there before; not after a cancel or a lost opi-hub. On timeout the target \
                       keeps running.",
         effect: Effect::Change,
+        idempotent: false,
         schema: schema::<run_to::RunToArgs>,
     },
     Spec {
@@ -323,6 +352,7 @@ const SPECS: [Spec; 25] = [
                       found false plus debug_stop_reason's fields; a breakpoint stop may lose the \
                       last lines.",
         effect: Effect::Change,
+        idempotent: false,
         schema: schema::<run_to_text::RunToTextArgs>,
     },
     Spec {
@@ -335,6 +365,7 @@ const SPECS: [Spec; 25] = [
                       out) and summary. After a raw or hex image, or an ELF without _SEGGER_RTT, \
                       the first epoch can hold the old image's text.",
         effect: Effect::Destroy,
+        idempotent: false,
         schema: flash_run::schema,
     },
 ];
@@ -374,11 +405,17 @@ fn spec(name: &str) -> Option<&'static Spec> {
 fn tool(spec: &Spec) -> Tool {
     let hints = match spec.effect {
         Effect::Read | Effect::Inspect => ToolAnnotations::new().read_only(true),
-        Effect::Change | Effect::Control => {
-            ToolAnnotations::new().read_only(false).destructive(false)
-        }
-        Effect::Destroy => ToolAnnotations::new().read_only(false).destructive(true),
+        Effect::Change | Effect::Control => ToolAnnotations::new()
+            .read_only(false)
+            .destructive(false)
+            .idempotent(spec.idempotent),
+        Effect::Destroy => ToolAnnotations::new()
+            .read_only(false)
+            .destructive(true)
+            .idempotent(spec.idempotent),
     };
+    // Every tool reaches one opi-hub and its probes, never an open world
+    let hints = hints.open_world(false);
     Tool::new(spec.name, spec.description, (spec.schema)()).annotate(hints)
 }
 

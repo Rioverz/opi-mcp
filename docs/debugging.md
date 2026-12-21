@@ -43,7 +43,8 @@ as startup handler aliases do, `function` is the first by name and `aliases` lis
 `registers` true it adds `registers`, every core register the hub lists, name to 0x hex, leaving out
 those the core cannot read. Any other run state reads no register: `halted` is false and `summary`
 names the next step (`debug_halt` when running, `session_attach` when detached, `debug_reset` when
-locked up, call again when recovering). The ELF is read and checked before anything is sent to the hub.
+locked up, call again when recovering), or the run state when opi-mcp knows no step for it. The ELF is
+read and checked before anything is sent to the hub.
 
 ## debug_run_until
 

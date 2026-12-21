@@ -17,7 +17,7 @@ so it works on a session another client controls. The server keeps its own curso
 channel: `from` `next` (the default) continues where its last read there stopped, and is `oldest`
 on the first call; `oldest` is the oldest text opi-hub still keeps, `latest` only what comes next, and a
 number is a byte offset. A call returns at the first of `max_bytes` taken, `idle_ms` with no new byte
-after at least one, an epoch change or `timeout_ms`, and gives `text`, `next` (the offset after it), `lost`
+after at least one, an epoch change or a gap, or `timeout_ms`, and gives `text`, `next` (the offset after it), `lost`
 (bytes the hub no longer had), `epoch`, `stopped` and `attached`. An epoch change means the target's RTT
 attached again, after a reset for example; text never spans two epochs. The hub waits at most 10 s per read, so a
 longer call reads again, and `idle_ms` may run over by up to one read's wait. A hub read, or the
