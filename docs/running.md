@@ -60,7 +60,8 @@ file as well.
 
 ## Streams and exit codes
 
-MCP messages go on stdout, one per line; logs go on stderr. Closing stdin ends the server with exit 0;
+MCP messages go on stdout, one per line; logs go on stderr. `-V` or `--version` prints only
+`opi-mcp <version>` on stdout and exits with 0. Closing stdin ends the server with exit 0;
 it detaches nothing. If stdin closes before the MCP handshake, or the MCP service fails, the exit code
 is 1; a usage error, or a run directory or pin store folder that cannot be found, gives 2.
 
