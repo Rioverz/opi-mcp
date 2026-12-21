@@ -14,6 +14,7 @@ mod tools;
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
+use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -41,7 +42,8 @@ flash_program and flash_and_run refuse a failed target check unless a
 --accept-failed-checks pair names the session's probe and target; the call then
 also sends accept_failed_checks.
 --read-only lists and runs only the tools that read; it refuses
---accept-failed-checks.";
+--accept-failed-checks.
+-V or --version prints the name and version on stdout and exits.";
 
 /// Usage error of --hub with no value or a blank one
 const HUB_NEEDS_URL: &str = "--hub needs a URL, not a blank value";
@@ -82,6 +84,16 @@ pub async fn run(
         Ok(Args::PanicAtStart) => panic!("opi-mcp panic at start"),
         Ok(Args::Help) => {
             eprintln!("{USAGE}");
+            return ExitCode::SUCCESS;
+        }
+        Ok(Args::Version) => {
+            // Ignored write error, so a closed stdout writes no crash record
+            let _ = writeln!(
+                std::io::stdout(),
+                "{} {}",
+                env!("CARGO_PKG_NAME"),
+                env!("CARGO_PKG_VERSION")
+            );
             return ExitCode::SUCCESS;
         }
         Err(problem) => {
@@ -154,6 +166,7 @@ enum Args {
         read_only: bool,
     },
     Help,
+    Version,
     // Test only, in no usage text
     PanicAtStart,
 }
@@ -166,6 +179,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-h" | "--help" => return Ok(Args::Help),
+            "-V" | "--version" => return Ok(Args::Version),
             PANIC_AT_START => return Ok(Args::PanicAtStart),
             "--read-only" => read_only = true,
             "--hub" => hub = Some(hub_url(args.next().ok_or(HUB_NEEDS_URL)?)?),

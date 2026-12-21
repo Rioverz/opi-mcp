@@ -229,6 +229,18 @@ async fn the_server_names_its_read_folders_once_at_start() {
 }
 
 #[test]
+fn version_prints_name_and_version_on_stdout_only() {
+    let expected = format!("opi-mcp {}\n", env!("CARGO_PKG_VERSION"));
+    for flag in ["--version", "-V"] {
+        let output = common::exit_of(&[flag]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(0), "{stderr}");
+        assert_eq!(String::from_utf8_lossy(&output.stdout), expected, "{flag}");
+        assert_eq!(stderr, "", "{flag}");
+    }
+}
+
+#[test]
 fn a_missing_folder_or_a_file_given_to_allow_read_is_a_usage_error() {
     let root = tempfile::tempdir().unwrap();
     let missing = root.path().join("gone");
