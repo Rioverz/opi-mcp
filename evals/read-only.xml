@@ -1,0 +1,53 @@
+<!--
+  Read-only eval for opi-mcp: 10 questions a client answers with elf_symbols and target_list.
+  No question needs a probe, a session or a board.
+
+  To run it:
+  - Start opi-mcp with its allow-read flag naming this folder, so elf_symbols can read sample.elf.
+  - Have opi-hub running with no probe connected and its user-target-dir flag naming an empty folder.
+    A user target file can change the family or provenance that questions 9 and 10 ask for.
+
+  sample.elf is generated. The test suite rebuilds it and compares the bytes.
+-->
+<evaluation>
+  <qa_pair>
+    <question>In sample.elf, how many bytes larger is the function main than the function uart_send?</question>
+    <answer>56</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>In sample.elf, which symbol holds the first byte after the end of rx_buffer?</question>
+    <answer>rx_head</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>In sample.elf, which function starts at the first byte after the end of main?</question>
+    <answer>uart_send</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>In sample.elf, how many bytes lie between the start of reset_handler and the start of timer_isr?</question>
+    <answer>512</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>In sample.elf, the address 0x2000005c lies inside an object. Which symbol starts at the first byte after that object ends?</question>
+    <answer>state</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>In sample.elf, which of uptime_ms, rx_head and config is the largest?</question>
+    <answer>config</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>In sample.elf, what is the total size in bytes of reset_handler, main, uart_send and timer_isr?</question>
+    <answer>176</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>In sample.elf, one of rx_buffer and timer_isr is a function. What is its address?</question>
+    <answer>0x08000300</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>Which family does the hub's target list give for both STM32F072RB and STM32F030C8?</question>
+    <answer>STM32F0 Series</answer>
+  </qa_pair>
+  <qa_pair>
+    <question>What provenance does the hub's target list give for both STM32F072RB and STM32F030C8?</question>
+    <answer>builtin</answer>
+  </qa_pair>
+</evaluation>

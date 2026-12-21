@@ -168,6 +168,7 @@ $ cargo test --locked
 ```
 
 The full check list, which CI runs on every pull request, is in [CONTRIBUTING.md](CONTRIBUTING.md#build-and-test).
+To check a build with a stock MCP client, see [Check with a stock client](docs/running.md#check-with-a-stock-client).
 
 ## Contributing
 

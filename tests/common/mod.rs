@@ -3,14 +3,17 @@
 // Each test file uses its own part
 #![allow(dead_code)]
 
+mod eval;
 mod golden;
 mod negotiate;
 mod stall;
 mod wait;
 
 // Each test file uses its own part
-#[allow(unused_imports)]
-pub use golden::{golden, type_name};
+#[allow(unused_imports)] // not every test file calls it
+pub use eval::{EvalCall, eval_calls, sample_elf};
+#[allow(unused_imports)] // not every test file calls it
+pub use golden::{golden, golden_bytes, type_name};
 #[allow(unused_imports)] // not every test file calls it
 pub use negotiate::negotiated;
 pub use stall::test_keys;
