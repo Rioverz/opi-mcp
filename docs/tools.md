@@ -34,7 +34,7 @@ debugging, RTT and session tools have their own pages, linked below.
 | `opi_debug_reset` | `session_id` (optional), optional `halt` (stay halted at the reset vector), optional `timeout_ms` (the probe's wait for that halt, only with `halt`; the hub's limit) | destructive; the answer names the board |
 | `opi_register_read` | `session_id` (optional), `name` | read-only |
 | `opi_memory_read` | `session_id` (optional), `address`, `length`, optional `width` (8, 16, 32) | read-only |
-| `opi_memory_write` | `session_id` (optional), `address`, `data` (hex, one or more bytes), optional `width` | destructive; the answer names the board |
+| `opi_memory_write` | `session_id` (optional), `address`, `data` (hex, 1 to 16,384 bytes), optional `width` | destructive; the answer names the board |
 | `opi_flash_program` | `session_id` (optional), `path`, `format` (`elf`, `hex`, `raw`), optional `base_address`, `verify`, `erase` (false when left out), `accept_failed_checks` | destructive; the answer names the board |
 | `opi_events_read` | optional `limit` | read-only |
 | `opi_breakpoint_set` | `session_id` (optional), `address` | not destructive; idempotent |
@@ -175,9 +175,9 @@ folders it was started with; a link inside a folder that points outside is outsi
 `--allow-read` it reads no file at all, not even in its working folder. Every other path gets one text,
 `not a file inside the folders this server may read (<folders>)`, whether it is missing, outside or not a
 regular file, so the agent cannot learn which paths exist; with no folder the text says to start the
-server with `--allow-read <folder>`. A file that passes is read up to a limit, 64 MiB for an image
-(`opi_flash_program`, `opi_flash_and_run`) and 256 MiB for an ELF given to `opi_elf_symbols`, `opi_debug_stop_reason` or
-`opi_debug_run_to`, and an image must fit its format before anything is sent: an `elf` image starts with the ELF magic, a `hex` image has `:` as its first character after white space,
+server with `--allow-read <folder>`. A file that passes is read up to a limit. For an image
+(`opi_flash_program`, `opi_flash_and_run`) that is about 12 MiB, what one request to opi-hub can carry. For an ELF given to
+`opi_elf_symbols`, `opi_debug_stop_reason` or `opi_debug_run_to` it is 256 MiB. An image must fit its format before anything is sent: an `elf` image starts with the ELF magic, a `hex` image has `:` as its first character after white space,
 and a `raw` image must be a file named `.bin` (any case), since raw bytes carry no signature and the name
 is the only sign the file is meant as an image. Format `raw` needs `base_address`. After the check, a
 failed open or read says `cannot read <path>: <reason>`. `opi_elf_symbols` starts each error with a name a

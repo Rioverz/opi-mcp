@@ -1,0 +1,1 @@
+`opi_flash_program` and `opi_flash_and_run` now refuse an image over about 12 MiB, the most one request to opi-hub can carry, and name the exact limit. The limit they stated before, 64 MiB, was more than a request can hold. `opi_memory_write` now refuses more than 16,384 bytes, opi-hub's limit, before it sends anything.
