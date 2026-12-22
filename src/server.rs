@@ -11,6 +11,7 @@ use rmcp::{ErrorData, RoleServer, ServerHandler};
 
 use crate::accept::Allowed;
 use crate::hub::Hub;
+use crate::progress::Progress;
 use crate::reads::ReadFolders;
 use crate::tools;
 
@@ -73,6 +74,7 @@ impl ServerHandler for Server {
             return Ok(refusal.into());
         }
         let arguments = request.arguments.unwrap_or_default();
+        let progress = Progress::of(&context);
         match tools::call(
             &self.hub,
             &self.folders,
@@ -80,6 +82,7 @@ impl ServerHandler for Server {
             &request.name,
             arguments,
             &context.ct,
+            &progress,
         )
         .await
         {

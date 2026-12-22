@@ -19,7 +19,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::address::Address;
 use super::pick::{Pick, session_schema};
-use super::poll::{Change, Poll, Stop, cancelled, change, read_status, running};
+use super::poll::{Change, Poll, Stop, cancelled, change, millis, read_status, running};
 use super::reader::{self, Connection, Cut, Opened, RttReader, RttReading};
 use super::rtt::{Floor, check_max_bytes, default_read_bytes, max_bytes_schema, plan};
 use super::run_to::no_run;
@@ -27,7 +27,11 @@ use super::stop::status_info;
 use super::{HALT_POLL, arguments, timeout, timeout_schema};
 use crate::failure::{Failure, block_search_cut};
 use crate::hub::{Hub, RttLast};
+use crate::progress::Progress;
 use search::Found;
+
+/// Progress message of a wait for text
+pub(super) const TEXT_WAIT: &str = "waiting for the text";
 
 /// Most bytes of the text to wait for
 pub(super) const MAX_TEXT_BYTES: usize = 256;
@@ -133,6 +137,7 @@ pub(super) async fn run_to_text(
     pick: &Pick<'_>,
     arguments_: JsonObject,
     cancel: &CancellationToken,
+    progress: &Progress,
 ) -> Result<Value, Failure> {
     let RunToTextArgs {
         session_id,
@@ -149,6 +154,7 @@ pub(super) async fn run_to_text(
     let Some(poll) = Poll::connected(hub, timeout, cancel).await? else {
         return Ok(cancelled());
     };
+    progress.waiting(TEXT_WAIT, millis(timeout));
     let Some(session_id) = pick.session_in(session_id, &poll).await? else {
         return Ok(cancelled());
     };

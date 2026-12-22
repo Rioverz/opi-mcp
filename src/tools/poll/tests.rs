@@ -98,7 +98,14 @@ async fn a_cancelled_run_until_answers_the_cancelled_reply() {
         "debug_run_until",
         &cancel,
     );
-    let reply = Box::pin(run_until(&hub, &pick, arguments, &cancel)).await;
+    let reply = Box::pin(run_until(
+        &hub,
+        &pick,
+        arguments,
+        &cancel,
+        &crate::progress::Progress::off(),
+    ))
+    .await;
     assert_eq!(reply.ok(), Some(cancelled()));
 }
 

@@ -35,6 +35,7 @@ use tokio_util::sync::CancellationToken;
 use crate::accept::Allowed;
 use crate::failure::Failure;
 use crate::hub::{Hub, sent_in};
+use crate::progress::Progress;
 use crate::reads::ReadFolders;
 use address::hex_value;
 use args::{
@@ -427,12 +428,13 @@ pub async fn call(
     name: &str,
     arguments: JsonObject,
     cancel: &CancellationToken,
+    progress: &Progress,
 ) -> Option<CallToolResult> {
     let spec = spec(name)?;
     let pick = &Pick::new(hub, spec.effect, spec.name, cancel);
-    let (outcome, sent) = sent_in(Box::pin(run(
-        hub, pick, folders, allowed, name, arguments, cancel,
-    )))
+    let (outcome, sent) = sent_in(Box::pin(progress.during(run(
+        hub, pick, folders, allowed, name, arguments, cancel, progress,
+    ))))
     .await;
     let outcome = outcome?;
     pick.ended(&outcome, sent);
@@ -443,6 +445,10 @@ pub async fn call(
 }
 
 /// Run named tool to its end, None for unknown name
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the call's progress handle rides beside its cancel token"
+)]
 async fn run(
     hub: &Hub,
     pick: &Pick<'_>,
@@ -451,6 +457,7 @@ async fn run(
     name: &str,
     arguments: JsonObject,
     cancel: &CancellationToken,
+    progress: &Progress,
 ) -> Option<Result<Value, Failure>> {
     let outcome = match name {
         "hub_status" => {
@@ -493,23 +500,37 @@ async fn run(
         "register_read" => register_read(hub, pick, arguments, cancel).await,
         "memory_read" => memory_read(hub, pick, arguments, cancel).await,
         "memory_write" => memory_write(hub, pick, allowed, arguments, cancel).await,
-        "flash_program" => flash_program(hub, pick, folders, allowed, arguments, cancel).await,
+        "flash_program" => {
+            flash_program(hub, pick, folders, allowed, arguments, cancel, progress).await
+        }
         "events_read" => events_read(hub, arguments, cancel).await,
         "breakpoint_set" => breakpoint(hub, pick, arguments, Breakpoint::Set, cancel).await,
         "breakpoint_clear" => breakpoint(hub, pick, arguments, Breakpoint::Clear, cancel).await,
         // Polled tools boxed, their bounded reads make large futures
-        "debug_wait_halt" => Box::pin(poll::wait_halt(hub, pick, arguments, cancel)).await,
-        "debug_run_until" => Box::pin(poll::run_until(hub, pick, arguments, cancel)).await,
+        "debug_wait_halt" => {
+            Box::pin(poll::wait_halt(hub, pick, arguments, cancel, progress)).await
+        }
+        "debug_run_until" => {
+            Box::pin(poll::run_until(hub, pick, arguments, cancel, progress)).await
+        }
         "elf_symbols" => symbols::elf_symbols(folders, arguments).await,
-        "rtt_read" => rtt::read(hub, pick, arguments, cancel).await,
+        "rtt_read" => rtt::read(hub, pick, arguments, cancel, progress).await,
         "debug_stop_reason" => stop::stop_info(hub, pick, folders, arguments, cancel).await,
-        "debug_run_to" => Box::pin(run_to::run_to(hub, pick, folders, arguments, cancel)).await,
+        "debug_run_to" => {
+            Box::pin(run_to::run_to(
+                hub, pick, folders, arguments, cancel, progress,
+            ))
+            .await
+        }
         "debug_run_to_text" => {
-            Box::pin(run_to_text::run_to_text(hub, pick, arguments, cancel)).await
+            Box::pin(run_to_text::run_to_text(
+                hub, pick, arguments, cancel, progress,
+            ))
+            .await
         }
         "flash_and_run" => {
             Box::pin(flash_run::flash_and_run(
-                hub, pick, folders, allowed, arguments, cancel,
+                hub, pick, folders, allowed, arguments, cancel, progress,
             ))
             .await
         }
