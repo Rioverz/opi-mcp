@@ -368,7 +368,7 @@ pub(super) fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 /// Coarse halt lead in counts, 1 until a rising rate is known
-fn lead(previous: Option<(u64, Instant)>, word: u64, now: Instant) -> u64 {
+fn lead(previous: Option<(u64, Instant)>, word: u64, started: Instant, now: Instant) -> u64 {
     let Some((earlier, then)) = previous else {
         return 1;
     };
@@ -376,8 +376,12 @@ fn lead(previous: Option<(u64, Instant)>, word: u64, now: Instant) -> u64 {
     if elapsed == 0 {
         return 1;
     }
+    // The reads stand in for the halt, which takes the same link
+    let reads = now.saturating_duration_since(started).as_millis();
+    let ahead = APPROACH_LEAD.as_millis().max(elapsed + reads);
     let rise = u128::from(word.saturating_sub(earlier));
-    u64::try_from(rise * APPROACH_LEAD.as_millis() / elapsed)
+    // Rounded up, a slow counter rises by only 1 or 2 per poll
+    u64::try_from((rise * ahead).div_ceil(elapsed))
         .unwrap_or(u64::MAX)
         .max(1)
 }
@@ -624,6 +628,7 @@ impl RunUntil<'_> {
         let polled = self
             .poll
             .every(|| async move {
+                let started = Instant::now();
                 let status = self.status().await?;
                 if status.run_state != RunState::Running {
                     let word = locked(last).1.clone();
@@ -637,8 +642,8 @@ impl RunUntil<'_> {
                 let word = self.word().await?;
                 let now = Instant::now();
                 let mut last = locked(last);
-                let near =
-                    self.at_least.saturating_sub(word.value) <= lead(last.0, word.value, now);
+                let near = self.at_least.saturating_sub(word.value)
+                    <= lead(last.0, word.value, started, now);
                 *last = (Some((word.value, now)), Some(word.clone()));
                 drop(last);
                 let flow = if near {

@@ -57,9 +57,10 @@ counter that wraps past its width is not handled. It works in three phases:
   core is not sent a run. A recovering core is waited out like a running one, with no run sent; any
   other run state ends the call;
 - coarse: with no breakpoint set, it reads the status and the word every 100 ms and estimates the
-  rate from the last two reads. When the word is within 200 ms of the value at that rate (or 1 short,
-  before a rate is known), it halts the core. A word already there at that halt ends the call with
-  `overshot` true; a halt it did not ask for ends the call;
+  rate from the last two reads. It halts the core when the word is close to the value (1 short, before a
+  rate is known): within one poll plus its two reads at that rate, as measured in this call, and at least
+  200 ms. A word already there at that halt ends the call with `overshot` true; a halt it did not ask for
+  ends the call;
 - fine: it sets a hardware breakpoint at `address`, then runs, waits for the halt (polling at once,
   then every 100 ms) and reads the word, until the word is there. A halt at any breakpoint counts as a
   hit; a halt for another reason ends the call.
@@ -74,9 +75,9 @@ up to two hub call time limits after the end of its reads (`timeout_ms`, at leas
 the fine phase set is cleared when the call ends, also one the agent had set at that address before;
 after a hub failure while the connection is up, one clear is tried; it is left when the call is
 cancelled or the hub connection is lost (`opi_breakpoint_clear` removes it). The 100 ms poll, also used by `opi_debug_run_to` and `opi_debug_run_to_text`, is the
-same value as the hub's poll; it is not measured in opi-mcp. The 200 ms lead (one poll plus a
-hub round trip) is a chosen value. It was checked on one ST-LINK board (3 runs, no overshoot) and is not tuned for
-other probes or rates; it is a known limit.
+same value as the hub's poll; it is not measured in opi-mcp. The coarse phase's least lead
+of 200 ms is a chosen value. When the lead was always 200 ms, it was checked on one ST-LINK board (3 runs,
+no overshoot). The longer lead of a slow link has not been checked on a board.
 
 ## opi_debug_run_to
 
