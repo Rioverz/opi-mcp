@@ -67,7 +67,7 @@ pub(crate) use rtt::reply;
 const HALT_POLL: Duration = Duration::from_millis(100);
 /// Least opi-hub read time, so a 1 ms wait still hears a working hub
 const READ_FLOOR: Duration = Duration::from_secs(1);
-/// Halt lead of one poll plus hub round trip
+/// Least halt lead, a slower link gets one poll plus its reads
 const APPROACH_LEAD: Duration = Duration::from_millis(200);
 /// Longest halt wait in ms, a chosen bound
 const WAIT_MAX_MS: u64 = 60_000;

@@ -695,6 +695,127 @@ async fn a_slow_halted_start_past_its_deadline_sends_no_run() {
 /// Word read hold: one fits before the read end, two in a row do not
 const HOLD_EACH_READ: Duration = Duration::from_millis(800);
 
+/// Hold on each hub call of the slow-link case (a slow probe link)
+const SLOW_LINK: Duration = Duration::from_millis(300);
+/// Counts the slow-link word rises per coarse word read
+const SLOW_STEP: u32 = 4;
+/// Counts it rises while the coarse halt travels (less than one poll)
+const SLOW_HALT_RISE: u32 = 3;
+/// Value the slow-link word must reach, from 0
+const SLOW_AT_LEAST: u32 = 14;
+/// Timeout of the slow-link call (several held polls and hits)
+const SLOW_WAIT_MS: u64 = 20_000;
+/// How often the slow-link target looks at the requests sent
+const SLOW_WATCH: Duration = Duration::from_millis(5);
+
+/// Word as the hub sends memory: base64 of its 4 little-endian bytes
+fn word_data(value: u32) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let bytes = value.to_le_bytes();
+    let mut text = String::new();
+    for chunk in bytes.chunks(3) {
+        let group = chunk.iter().enumerate().fold(0_u32, |group, (at, byte)| {
+            group | (u32::from(*byte) << (16 - 8 * at))
+        });
+        for at in 0..=chunk.len() {
+            text.push(char::from(
+                ALPHABET[((group >> (18 - 6 * at)) & 0x3f) as usize],
+            ));
+        }
+    }
+    while !text.len().is_multiple_of(4) {
+        text.push('=');
+    }
+    text
+}
+
+/// Slow-link word, moved by the requests sent and not by the clock:
+/// up per coarse read, up while the halt travels, up 1 per fine run
+fn slow_target(frames: &Frames, session: &str, mark: usize) {
+    let sent = frames.since(mark);
+    let at = |method: &str, from: usize| {
+        sent[from..]
+            .iter()
+            .position(|sent| sent == method)
+            .map(|at| at + from)
+    };
+    let reads = |slice: &[String]| {
+        u32::try_from(common::count(slice, "debug.read_memory")).unwrap_or(u32::MAX)
+    };
+    let (word, running) = match at("debug.run", 0).map(|run| (run, at("debug.halt", run))) {
+        None => (0, false),
+        Some((run, None)) => (SLOW_STEP * (reads(&sent[run..]) + 1), true),
+        Some((run, Some(halt))) => {
+            let last = SLOW_STEP * reads(&sent[run..halt]);
+            let runs = u32::try_from(common::count(&sent[halt..], "debug.run")).unwrap_or(u32::MAX);
+            (last + SLOW_HALT_RISE + runs, false)
+        }
+    };
+    frames.answer_instead(
+        "debug.read_memory",
+        session,
+        json!(WORD),
+        "data",
+        json!(word_data(word)),
+    );
+    if running {
+        frames.answer_instead(
+            "session.status",
+            session,
+            Value::Null,
+            "run_state",
+            json!("running"),
+        );
+    } else {
+        frames.unanswer("session.status", session);
+    }
+}
+
+// Slow link: a poll takes about 700 ms and its reads 600 ms
+// (fails when the coarse lead is a fixed 200 ms)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn on_a_slow_link_the_coarse_phase_halts_short_and_the_fine_phase_meets() {
+    let (mut bench, frames) = held_bench(&HITS, json!({})).await;
+    let session = bench.session.clone();
+    for method in [
+        "session.status",
+        "debug.read_memory",
+        "debug.run",
+        "debug.halt",
+    ] {
+        frames.hold(method, &session, SLOW_LINK);
+    }
+    let mark = frames.mark();
+    slow_target(&frames, &session, mark);
+    let id = bench
+        .mcp
+        .send_call(
+            "opi_debug_run_until",
+            bench.until(u64::from(SLOW_AT_LEAST), SLOW_WAIT_MS),
+        )
+        .await;
+    let ran = {
+        let answer = bench.mcp.call_answer(id, "opi_debug_run_until");
+        tokio::pin!(answer);
+        loop {
+            tokio::select! {
+                ran = &mut answer => break ran,
+                () = tokio::time::sleep(SLOW_WATCH) => slow_target(&frames, &session, mark),
+            }
+        }
+    };
+    frames.release();
+    assert!(!ran.is_error(), "{}", ran.0);
+    let ran = ran.json();
+    let sent = frames.since(mark);
+    assert_eq!(ran["overshot"], false, "{ran} {sent:?}");
+    assert_eq!(ran["met"], true, "{ran} {sent:?}");
+    assert!(hits(&ran) >= 1, "{ran}");
+    assert_eq!(common::count(&sent, "debug.set_breakpoint"), 1, "{sent:?}");
+    assert_eq!(ran["word"], "0x0000000e", "{ran}");
+    bench.close().await;
+}
+
 /// Bench with the MCP through a frame relay
 async fn held_bench(args: &[&str], options: Value) -> (Bench, Frames) {
     let (dir, log, hub) = logged_hub(args, 0).await;

@@ -1078,6 +1078,37 @@ impl Frames {
         });
     }
 
+    /// Arm an answer as `answer_with` does, in place of any armed answer
+    /// to the same method, session and address
+    pub fn answer_instead(
+        &self,
+        method: &str,
+        session: &str,
+        address: Value,
+        member: &str,
+        value: Value,
+    ) {
+        let mut answers = self.answers.lock().unwrap();
+        answers.retain(|answer| {
+            !(answer.method == method && answer.session == session && answer.address == address)
+        });
+        answers.push(Answer {
+            method: method.to_owned(),
+            session: session.to_owned(),
+            address,
+            member: member.to_owned(),
+            value,
+        });
+    }
+
+    /// Disarm every answer to method calls on session
+    pub fn unanswer(&self, method: &str, session: &str) {
+        self.answers
+            .lock()
+            .unwrap()
+            .retain(|answer| !(answer.method == method && answer.session == session));
+    }
+
     /// Close the relay connections that have sent a method call, as a
     /// network drop on them would, and keep the others open
     pub fn cut_where_sent(&self, method: &str) {

@@ -72,10 +72,33 @@ async fn a_break_ends_the_loop_at_once() {
 fn the_lead_is_one_until_a_rising_rate_is_known() {
     let then = Instant::now();
     let second = then + Duration::from_secs(1);
-    assert_eq!(lead(None, 5, then), 1);
-    assert_eq!(lead(Some((5, then)), 9, then), 1);
-    assert_eq!(lead(Some((9, then)), 5, second), 1);
-    assert_eq!(lead(Some((0, then)), 1000, second), 200);
+    let tenth = then + Duration::from_millis(100);
+    assert_eq!(lead(None, 5, then, then), 1);
+    assert_eq!(lead(Some((5, then)), 9, then, then), 1);
+    assert_eq!(lead(Some((9, then)), 5, second, second), 1);
+    // 1000 per s over a 100 ms poll with no read time: the 200 ms floor
+    assert_eq!(lead(Some((0, then)), 100, tenth, tenth), 200);
+}
+
+// Lead in counts for a poll period and the time its reads took
+fn lead_at(rise: u64, period_ms: u64, reads_ms: u64) -> u64 {
+    let then = Instant::now();
+    let now = then + Duration::from_millis(period_ms);
+    let started = now - Duration::from_millis(reads_ms);
+    lead(Some((0, then)), rise, started, now)
+}
+
+#[test]
+fn the_lead_covers_the_measured_poll_and_its_reads_rounded_up() {
+    // Slow link, 300 ms of reads in a 400 ms poll: 6 x 700 / 400 = 10.5
+    assert_eq!(lead_at(6, 400, 300), 11);
+    // Whole count: 10 x (500 + 300) / 500
+    assert_eq!(lead_at(10, 500, 300), 16);
+    // Under the floor: 3 x 200 / 120, and a fraction there rounds up too
+    assert_eq!(lead_at(3, 120, 30), 5);
+    assert_eq!(lead_at(1, 120, 30), 2);
+    // At least 1: 1 x 1000 / 1000
+    assert_eq!(lead_at(1, 1000, 0), 1);
 }
 
 #[tokio::test]
