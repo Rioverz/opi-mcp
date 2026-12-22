@@ -49,7 +49,7 @@ pub(super) struct RttReadArgs {
     idle_ms: Option<u64>,
     #[schemars(schema_with = "timeout_schema")]
     timeout_ms: u64,
-    /// `_SEGGER_RTT` address from `elf_symbols`, a number or 0x hex
+    /// `_SEGGER_RTT` address from `opi_elf_symbols`, a number or 0x hex
     #[serde(default)]
     control_block: Option<Address>,
 }

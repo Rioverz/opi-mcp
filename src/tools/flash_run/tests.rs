@@ -13,15 +13,15 @@ const MAX_DESCRIPTION: usize = 500;
 
 #[test]
 fn the_description_is_at_most_500_characters() {
-    let spec = spec("flash_and_run").unwrap();
+    let spec = spec("opi_flash_and_run").unwrap();
     let length = spec.description.chars().count();
     assert!(length <= MAX_DESCRIPTION, "{length} characters");
 }
 
 #[test]
 fn the_flash_arguments_are_those_of_flash_program() {
-    let flash = properties("flash_program");
-    let run = properties("flash_and_run");
+    let flash = properties("opi_flash_program");
+    let run = properties("opi_flash_and_run");
     for name in [
         "session_id",
         "path",
@@ -166,7 +166,7 @@ fn only_a_found_the_core_runs_on_after_names_halt_when_halt_is_off() {
 
 #[test]
 fn halt_is_a_boolean_named_with_text() {
-    let halt = &properties("flash_and_run")["halt"];
+    let halt = &properties("opi_flash_and_run")["halt"];
     assert!(
         halt["description"]
             .as_str()

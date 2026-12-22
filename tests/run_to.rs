@@ -35,7 +35,7 @@ async fn a_function_is_reached_in_one_call() {
     let result = bench
         .mcp
         .call(
-            "debug_run_to",
+            "opi_debug_run_to",
             json!({"session_id": session, "symbol": "main", "elf": bench.elf,
                 "timeout_ms": SHORT_WAIT_MS}),
         )
@@ -81,7 +81,7 @@ async fn an_address_without_an_elf_names_no_function() {
     let reached = bench
         .mcp
         .ok(
-            "debug_run_to",
+            "opi_debug_run_to",
             json!({"session_id": session, "address": "0x08000260", "timeout_ms": SHORT_WAIT_MS}),
         )
         .await;
@@ -97,7 +97,7 @@ async fn an_odd_arm_address_is_reached_at_the_even_pc() {
     let reached = bench
         .mcp
         .ok(
-            "debug_run_to",
+            "opi_debug_run_to",
             json!({"session_id": session, "address": format!("{MAIN:#010x}"),
                 "timeout_ms": SHORT_WAIT_MS}),
         )
@@ -124,7 +124,7 @@ async fn a_near_address_is_not_reached() {
         let stop = bench
             .mcp
             .ok(
-                "debug_run_to",
+                "opi_debug_run_to",
                 json!({"session_id": session, "address": address, "timeout_ms": SHORT_WAIT_MS}),
             )
             .await;
@@ -140,7 +140,7 @@ async fn a_stop_elsewhere_is_not_reached() {
     let stop = bench
         .mcp
         .ok(
-            "debug_run_to",
+            "opi_debug_run_to",
             json!({"session_id": session, "symbol": "main", "elf": bench.elf,
                 "timeout_ms": SHORT_WAIT_MS}),
         )
@@ -155,7 +155,7 @@ async fn a_stop_elsewhere_is_not_reached() {
     let (mut bench, session) = ElfBench::at_pc(&FAULTS, PC).await;
     let stop = bench
         .mcp
-        .ok("debug_run_to", run_to_main(&session, SHORT_WAIT_MS))
+        .ok("opi_debug_run_to", run_to_main(&session, SHORT_WAIT_MS))
         .await;
     assert_eq!(stop["reached"], false, "{stop}");
     assert_eq!(stop["stop_reason"], "fault", "{stop}");
@@ -169,7 +169,7 @@ async fn a_timeout_leaves_the_target_running_and_clears() {
     let started = Instant::now();
     let ran = bench
         .mcp
-        .ok("debug_run_to", run_to_main(&session, SHORT_WAIT_MS))
+        .ok("opi_debug_run_to", run_to_main(&session, SHORT_WAIT_MS))
         .await;
     let took = started.elapsed();
     assert_eq!(
@@ -178,14 +178,14 @@ async fn a_timeout_leaves_the_target_running_and_clears() {
             "halted": false,
             "reached": false,
             "stop_reason": null,
-            "summary": "still running after 500 ms: debug_halt then debug_stop_reason",
+            "summary": "still running after 500 ms: opi_debug_halt then opi_debug_stop_reason",
         })
     );
     assert!(took < READ_END_BOUND, "{took:?}");
     for command in ["breakpoint_set", "run", "breakpoint_clear"] {
         assert_eq!(commands(&bench.log, command), 1, "{command}");
     }
-    // The one halt is from debug_halt, before the run
+    // The one halt is from opi_debug_halt, before the run
     let lines = log_lines(&bench.log);
     assert_eq!(commands(&bench.log, "halt"), 1, "{lines:?}");
     assert!(
@@ -202,10 +202,10 @@ async fn a_running_start_halts_then_sets_and_runs() {
     let session = attached(&mut bench.mcp, json!({})).await;
     let ran = bench
         .mcp
-        .ok("debug_run_to", run_to_main(&session, SHORT_WAIT_MS))
+        .ok("opi_debug_run_to", run_to_main(&session, SHORT_WAIT_MS))
         .await;
     assert_eq!(
-        ran["summary"], "still running after 500 ms: debug_halt then debug_stop_reason",
+        ran["summary"], "still running after 500 ms: opi_debug_halt then opi_debug_stop_reason",
         "{ran}"
     );
     let order = ["halt", "breakpoint_set", "run", "breakpoint_clear"]
@@ -237,10 +237,10 @@ async fn a_locked_up_start_changes_nothing() {
     let (mut bench, session) = ElfBench::locked_up().await;
     let reply = bench
         .mcp
-        .ok("debug_run_to", run_to_main(&session, SHORT_WAIT_MS))
+        .ok("opi_debug_run_to", run_to_main(&session, SHORT_WAIT_MS))
         .await;
-    assert_unchanged(&reply, "locked up: debug_reset restarts it", &bench.log);
-    // Only the run of debug_run
+    assert_unchanged(&reply, "locked up: opi_debug_reset restarts it", &bench.log);
+    // Only the run of opi_debug_run
     assert_eq!(commands(&bench.log, "run"), 1);
     assert!(bench.mcp.close().await.success());
 }
@@ -251,14 +251,14 @@ async fn a_detached_start_changes_nothing() {
     // A not-halted start changes nothing, so calling until detached is safe
     let reply = call_until(
         &mut bench.mcp,
-        "debug_run_to",
+        "opi_debug_run_to",
         run_to_main(&id, 1),
         "detached",
     )
     .await;
     assert_unchanged(
         &reply,
-        "detached (worker_start_failed): attach again with session_attach",
+        "detached (worker_start_failed): attach again with opi_session_attach",
         &bench.log,
     );
     assert_eq!(commands(&bench.log, "run"), 0);
@@ -290,12 +290,12 @@ async fn a_bad_symbol_or_argument_is_named_and_nothing_is_sent() {
         (
             json!({"symbol": "nothing", "elf": elf}),
             "symbol",
-            "no function nothing in the ELF; elf_symbols lists names",
+            "no function nothing in the ELF; opi_elf_symbols lists names",
         ),
         (
             json!({"symbol": "vector_copy", "elf": elf}),
             "symbol",
-            "no function vector_copy in the ELF; elf_symbols lists names",
+            "no function vector_copy in the ELF; opi_elf_symbols lists names",
         ),
         (
             json!({"symbol": "tick", "elf": ticks}),
@@ -320,7 +320,7 @@ async fn a_bad_symbol_or_argument_is_named_and_nothing_is_sent() {
         if arguments.get("timeout_ms").is_none() {
             arguments["timeout_ms"] = json!(SHORT_WAIT_MS);
         }
-        refused(&mut mcp, "debug_run_to", arguments, name, problem).await;
+        refused(&mut mcp, "opi_debug_run_to", arguments, name, problem).await;
     }
     assert!(mcp.close().await.success());
 }
@@ -333,7 +333,7 @@ async fn a_hub_failure_after_the_set_clears_once() {
         .await;
     let ran = bench
         .mcp
-        .call("debug_run_to", run_to_main(&session, LONG_WAIT_MS))
+        .call("opi_debug_run_to", run_to_main(&session, LONG_WAIT_MS))
         .await;
     assert!(ran.is_error(), "{}", ran.0);
     assert_eq!(commands(&bench.log, "breakpoint_set"), 1);
@@ -344,10 +344,10 @@ async fn a_hub_failure_after_the_set_clears_once() {
         line_of(&bench.log, "run") < line_of(&bench.log, "breakpoint_clear"),
         "{lines:?}"
     );
-    // The refusal is the run refusal, as debug_run gets
+    // The refusal is the run refusal, as opi_debug_run gets
     let run = bench
         .mcp
-        .call("debug_run", json!({"session_id": session}))
+        .call("opi_debug_run", json!({"session_id": session}))
         .await;
     assert!(run.is_error(), "{}", run.0);
     assert!(ran.json()["data"]["code"].is_string(), "{}", ran.0);
@@ -360,7 +360,7 @@ async fn a_cancel_during_the_wait_clears_nothing() {
     let (mut bench, session) = elf_bench(&BREAKPOINTS).await.halted().await;
     let call = bench
         .mcp
-        .send_call("debug_run_to", run_to_main(&session, LONG_WAIT_MS))
+        .send_call("opi_debug_run_to", run_to_main(&session, LONG_WAIT_MS))
         .await;
     until_logged(&bench.log, "run", 1).await;
     bench.mcp.cancel(call).await;
@@ -368,7 +368,7 @@ async fn a_cancel_during_the_wait_clears_nothing() {
     assert_eq!(commands(&bench.log, "breakpoint_clear"), 0);
     // The breakpoint is left for the agent to clear
     let clear = json!({"session_id": session, "address": MAIN_AT});
-    let cleared = once_free(&mut bench.mcp, "breakpoint_clear", clear).await;
+    let cleared = once_free(&mut bench.mcp, "opi_breakpoint_clear", clear).await;
     assert!(!cleared.is_error(), "{}", cleared.0);
     assert!(bench.mcp.close().await.success());
 }
@@ -381,12 +381,12 @@ async fn a_lock_up_during_the_wait_is_not_reached() {
         .await;
     let reply = bench
         .mcp
-        .ok("debug_run_to", run_to_main(&session, LONG_WAIT_MS))
+        .ok("opi_debug_run_to", run_to_main(&session, LONG_WAIT_MS))
         .await;
     assert_eq!(reply["reached"], false, "{reply}");
     assert_eq!(reply["halted"], false, "{reply}");
     assert_eq!(
-        reply["summary"], "locked up: debug_reset restarts it",
+        reply["summary"], "locked up: opi_debug_reset restarts it",
         "{reply}"
     );
     assert_eq!(commands(&bench.log, "breakpoint_clear"), 1);
@@ -406,13 +406,13 @@ async fn a_refused_end_clear_answers_with_may_remain() {
     );
     let ran = bench
         .mcp
-        .call("debug_run_to", run_to_main(&session, READ_WAIT_MS))
+        .call("opi_debug_run_to", run_to_main(&session, READ_WAIT_MS))
         .await;
     assert!(!ran.is_error(), "{}", ran.0);
     assert_eq!(
         ran.json()["summary"],
-        "still running after 1000 ms: debug_halt then debug_stop_reason; breakpoint at \
-         0x08000260 may remain: breakpoint_clear",
+        "still running after 1000 ms: opi_debug_halt then opi_debug_stop_reason; breakpoint at \
+         0x08000260 may remain: opi_breakpoint_clear",
         "{}",
         ran.0
     );
@@ -428,7 +428,7 @@ async fn a_held_status_ends_with_the_timeout_answer_and_one_clear() {
     let started = Instant::now();
     let ran = bench
         .mcp
-        .ok("debug_run_to", run_to_main(&session, READ_WAIT_MS))
+        .ok("opi_debug_run_to", run_to_main(&session, READ_WAIT_MS))
         .await;
     let took = started.elapsed();
     assert!(took < READ_END_BOUND, "{took:?}");
@@ -438,7 +438,7 @@ async fn a_held_status_ends_with_the_timeout_answer_and_one_clear() {
             "halted": false,
             "reached": false,
             "stop_reason": null,
-            "summary": "no status within 1000 ms: debug_stop_reason",
+            "summary": "no status within 1000 ms: opi_debug_stop_reason",
         })
     );
     assert_eq!(commands(&bench.log, "breakpoint_clear"), 1);
@@ -452,7 +452,7 @@ async fn a_held_clear_is_waited_for_not_cut() {
     let started = Instant::now();
     let ran = bench
         .mcp
-        .ok("debug_run_to", run_to_main(&session, READ_WAIT_MS))
+        .ok("opi_debug_run_to", run_to_main(&session, READ_WAIT_MS))
         .await;
     let took = started.elapsed();
     assert!(took >= HOLD_CHANGE, "{took:?}");
@@ -468,7 +468,7 @@ async fn a_set_that_ends_past_the_deadline_runs_nothing_and_is_cleared() {
     frames.hold("debug.set_breakpoint", &session, HOLD_CHANGE);
     let ran = bench
         .mcp
-        .ok("debug_run_to", run_to_main(&session, READ_WAIT_MS))
+        .ok("opi_debug_run_to", run_to_main(&session, READ_WAIT_MS))
         .await;
     assert_eq!(
         ran,
@@ -477,7 +477,7 @@ async fn a_set_that_ends_past_the_deadline_runs_nothing_and_is_cleared() {
             "reached": false,
             "stop_reason": "user_halt",
             "summary": "1000 ms passed before the run: nothing was run, the target is halted; \
-                        debug_run lets it run",
+                        opi_debug_run lets it run",
         })
     );
     assert_eq!(commands(&bench.log, "breakpoint_set"), 1);
@@ -492,12 +492,12 @@ async fn a_session_no_hub_made_is_refused_as_register_read() {
     let unknown = id(UNKNOWN);
     let ran: ToolResult = bench
         .mcp
-        .call("debug_run_to", run_to_main(&unknown, SHORT_WAIT_MS))
+        .call("opi_debug_run_to", run_to_main(&unknown, SHORT_WAIT_MS))
         .await;
     let register = bench
         .mcp
         .call(
-            "register_read",
+            "opi_register_read",
             json!({"session_id": unknown, "name": "pc"}),
         )
         .await;
@@ -521,10 +521,10 @@ async fn an_elf_outside_the_read_folders_with_an_address_fails_as_debug_stop_rea
 
     let mut arguments = run_to_main(&session, SHORT_WAIT_MS);
     arguments["elf"] = json!(elf);
-    let ran = mcp.call("debug_run_to", arguments).await;
+    let ran = mcp.call("opi_debug_run_to", arguments).await;
     let stop = mcp
         .call(
-            "debug_stop_reason",
+            "opi_debug_stop_reason",
             json!({"session_id": session, "elf": elf}),
         )
         .await;
@@ -537,10 +537,10 @@ async fn an_elf_outside_the_read_folders_with_an_address_fails_as_debug_stop_rea
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_held_session_list_in_the_pick_is_cut_at_the_read_end() {
-    common::pick_cut_at_the_read_end("debug_run_to").await;
+    common::pick_cut_at_the_read_end("opi_debug_run_to").await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cancel_in_the_pick_sends_nothing_after_it() {
-    common::pick_cancel_sends_nothing("debug_run_to").await;
+    common::pick_cancel_sends_nothing("opi_debug_run_to").await;
 }

@@ -95,7 +95,7 @@ async fn a_cancelled_run_until_answers_the_cancelled_reply() {
     let pick = Pick::new(
         &hub,
         crate::tools::Effect::Change,
-        "debug_run_until",
+        "opi_debug_run_until",
         &cancel,
     );
     let reply = Box::pin(run_until(

@@ -26,12 +26,12 @@ async fn with_no_hub_a_tool_names_the_url_and_the_server_keeps_serving_until_std
     let url = dead_url();
     let mut mcp = Mcp::at(&url);
     mcp.initialize().await;
-    let result = mcp.call("probe_list", json!({})).await;
+    let result = mcp.call("opi_probe_list", json!({})).await;
     assert!(result.is_error(), "{}", result.0);
     assert!(result.text().contains(&url), "{}", result.text());
     // Still serving
     assert_eq!(mcp.tools().await.len(), TOOLS.len());
-    let again = mcp.call("hub_status", json!({})).await;
+    let again = mcp.call("opi_hub_status", json!({})).await;
     assert!(again.is_error(), "{}", again.0);
     let status = mcp.close().await;
     assert_eq!(status.code(), Some(0));
@@ -43,7 +43,7 @@ async fn closing_stdin_with_a_session_held_ends_the_server_with_exit_0() {
     let mut mcp = Mcp::at(&url(&hub));
     mcp.initialize().await;
     mcp.ok(
-        "session_attach",
+        "opi_session_attach",
         json!({"probe": PROBE, "target": TARGET, "transport": "jtag"}),
     )
     .await;
@@ -66,7 +66,7 @@ async fn the_feed_keeps_the_newest_thousand_events_counts_the_rest_and_still_see
     mcp.initialize().await;
     let attached = mcp
         .ok(
-            "session_attach",
+            "opi_session_attach",
             json!({"probe": PROBE, "target": TARGET, "transport": "jtag"}),
         )
         .await;
@@ -75,7 +75,7 @@ async fn the_feed_keeps_the_newest_thousand_events_counts_the_rest_and_still_see
     for _ in 0..WRITES {
         written = mcp
             .ok(
-                "memory_write",
+                "opi_memory_write",
                 json!({"session_id": session, "address": RAM, "data": "a1b2c3d4"}),
             )
             .await;
@@ -85,10 +85,10 @@ async fn the_feed_keeps_the_newest_thousand_events_counts_the_rest_and_still_see
             && event["params"]["operation"]["operation_id"] == written["operation_id"]
     };
 
-    let first = mcp.ok("events_read", json!({"limit": 1})).await;
+    let first = mcp.ok("opi_events_read", json!({"limit": 1})).await;
     let mut events = first["events"].as_array().unwrap().clone();
     assert_eq!(events.len(), 1, "{first}");
-    let feed = mcp.ok("events_read", json!({})).await;
+    let feed = mcp.ok("opi_events_read", json!({})).await;
     events.extend(feed["events"].as_array().unwrap().iter().cloned());
     // A late result event may land between the two reads
     let rest = events.len() - 1;
@@ -142,7 +142,7 @@ async fn with_no_hub_events_read_names_the_url_rather_than_an_empty_feed() {
     let url = dead_url();
     let mut mcp = Mcp::at(&url);
     mcp.initialize().await;
-    let result = mcp.call("events_read", json!({})).await;
+    let result = mcp.call("opi_events_read", json!({})).await;
     assert!(result.is_error(), "{}", result.0);
     assert!(result.text().contains(&url), "{}", result.text());
     assert!(mcp.close().await.success());
@@ -156,10 +156,10 @@ async fn with_a_hub_that_never_upgrades_each_polled_tool_answers_fix_setup() {
     mcp.initialize().await;
     let session = UNKNOWN.to_string();
     for tool in [
-        "debug_wait_halt",
-        "debug_run_until",
-        "debug_run_to",
-        "debug_run_to_text",
+        "opi_debug_wait_halt",
+        "opi_debug_run_until",
+        "opi_debug_run_to",
+        "opi_debug_run_to_text",
     ] {
         let arguments = polled_arguments(tool, &session, TIMEOUT_MS);
         let result = mcp.call(tool, arguments).await;
@@ -179,9 +179,9 @@ async fn a_hub_that_upgrades_and_never_answers_ends_a_halt_wait_retry_later_in_t
     let url = silent_url().await;
     let mut mcp = Mcp::at(&url);
     mcp.initialize().await;
-    let arguments = polled_arguments("debug_wait_halt", &UNKNOWN.to_string(), TIMEOUT_MS);
+    let arguments = polled_arguments("opi_debug_wait_halt", &UNKNOWN.to_string(), TIMEOUT_MS);
     let started = Instant::now();
-    let result = mcp.call("debug_wait_halt", arguments).await;
+    let result = mcp.call("opi_debug_wait_halt", arguments).await;
     let elapsed = started.elapsed();
     assert!(elapsed < CONNECT_STEP + MARGIN, "{elapsed:?}: {}", result.0);
     assert!(result.is_error(), "{}", result.0);
@@ -201,8 +201,8 @@ async fn the_server_names_its_read_folders_once_at_start() {
     let b = tempfile::tempdir().unwrap();
     let mut mcp = Mcp::capturing_reading(&dead_url(), &[a.path(), b.path()]);
     mcp.initialize().await;
-    let prefix = "opi-mcp: flash_program, flash_and_run, elf_symbols, debug_stop_reason and \
-                  debug_run_to read files only inside: ";
+    let prefix = "opi-mcp: opi_flash_program, opi_flash_and_run, opi_elf_symbols, opi_debug_stop_reason and \
+                  opi_debug_run_to read files only inside: ";
     let lines = stderr_line(&mcp, prefix).await;
     let expected = format!(
         "{prefix}{}, {}",
@@ -221,8 +221,8 @@ async fn the_server_names_its_read_folders_once_at_start() {
 
     let mut mcp = Mcp::capturing(&dead_url());
     mcp.initialize().await;
-    let none = "opi-mcp: no --allow-read folder; flash_program, flash_and_run, elf_symbols, \
-                debug_stop_reason and debug_run_to read no file";
+    let none = "opi-mcp: no --allow-read folder; opi_flash_program, opi_flash_and_run, opi_elf_symbols, \
+                opi_debug_stop_reason and opi_debug_run_to read no file";
     let lines = stderr_line(&mcp, none).await;
     assert_eq!(count(&lines, none), 1, "{lines:?}");
     assert!(mcp.close().await.success());

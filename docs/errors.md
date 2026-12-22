@@ -25,13 +25,13 @@ nothing is sent to the hub.
 
 ## Checks the server makes
 
-An argument a tool does not take is refused the same way. The server
-checks the address shapes, that `target_list`'s `limit` is 1 to 200, that `debug_wait_halt`'s,
-`debug_run_until`'s, `debug_run_to`'s, `debug_run_to_text`'s, `flash_and_run`'s and `rtt_read`'s `timeout_ms` is 1 to
-60,000, that `rtt_read`'s, `debug_run_to_text`'s and `flash_and_run`'s `max_bytes` is 1 to 65,536, that `rtt_read`'s
-and `flash_and_run`'s `idle_ms` is 1 to its `timeout_ms`, that `debug_run_to_text`'s and `flash_and_run`'s `text`
-is 1 to 256 bytes, that `flash_and_run` takes `idle_ms` or `text`, not both, and `halt` only with `text`, and that `until.at_least` fits in
-`until.width` bits.
+An argument a tool does not take is refused the same way. The server checks the address shapes, that `opi_target_list`'s
+`limit` is 1 to 200, that `opi_debug_wait_halt`'s, `opi_debug_run_until`'s, `opi_debug_run_to`'s,
+`opi_debug_run_to_text`'s, `opi_flash_and_run`'s and `opi_rtt_read`'s `timeout_ms` is 1 to 60,000, that
+`opi_rtt_read`'s, `opi_debug_run_to_text`'s and `opi_flash_and_run`'s `max_bytes` is 1 to 65,536, that `opi_rtt_read`'s
+and `opi_flash_and_run`'s `idle_ms` is 1 to its `timeout_ms`, that `opi_debug_run_to_text`'s and `opi_flash_and_run`'s
+`text` is 1 to 256 bytes, that `opi_flash_and_run` takes `idle_ms` or `text`, not both, and `halt` only with `text`, and
+that `until.at_least` fits in `until.width` bits.
 
 ## Failures of the server itself
 
@@ -47,17 +47,17 @@ A failure of this server's own has the same view, with `reason`, `origin` and `d
 | flash readback differs | `check_target` | false |
 | the hub did not accept the key from its run directory | `retry_later` | false |
 | `busy`: another changing call of this server runs on the session, nothing sent; the message names it, call again when it has answered | `retry_later` | false |
-| `outcome_uncertain`: a change on the session ended with its outcome unknown; no further change to the target is sent on it until `debug_stop_reason`, `memory_read` or `register_read` answers on it | `check_target` | true |
+| `outcome_uncertain`: a change on the session ended with its outcome unknown; no further change to the target is sent on it until `opi_debug_stop_reason`, `opi_memory_read` or `opi_register_read` answers on it | `check_target` | true |
 | any other key refusal: the key file or its folder cannot be read or is not safe, the URL is not the hub, the hub did not accept the key from `OPI_HUB_KEY_FILE`, or its saved pin, the pin store or the trusted certificate does not fit | `fix_setup` | false |
 | any other client error, not a key refusal | `stop` | true |
 
 ## One changing call per session
 
 This server runs one changing call per session at a time: a second one, from any tool, is refused `busy`
-before it reaches the hub; reads are not held back. A long wait (`debug_run_until`, `debug_run_to`,
-`debug_run_to_text`, up to 60 s) holds its session to its end; a cancel frees it once the call has ended. A
+before it reaches the hub; reads are not held back. A long wait (`opi_debug_run_until`, `opi_debug_run_to`,
+`opi_debug_run_to_text`, up to 60 s) holds its session to its end; a cancel frees it once the call has ended. A
 change whose outcome is unknown blocks the next change of the target until a read of its state answers;
-`session_acquire`, `session_detach` and `session_attach` still run.
+`opi_session_acquire`, `opi_session_detach` and `opi_session_attach` still run.
 
 ## note and next_step
 
@@ -74,11 +74,11 @@ the refusal's reason where the table names one, whatever its `action`:
 |---|---|
 | `retry` | call the same tool again |
 | `retry_later` | call the same tool again in a moment |
-| `check_target` | `debug_stop_reason` reads the target's state before the next change |
-| `acquire_control` | `session_acquire` acquires control; `session_list` shows who holds it |
-| `reattach` | `session_attach`, or a call without `session_id` |
-| `replug_probe` | a person replugs the probe, `probe_list` shows it, then `session_attach` |
-| `fix_request` | change the call as the message says; `unknown_session`: call the same tool again without `session_id` (a new session is fine), or one from `session_list` if it needs one; ask first only before a write, flash or reset; `probe_in_session`: `session_list` shows the session, `session_acquire` takes control; `breakpoint_not_set`: nothing was cleared, `breakpoint_set` makes one; `rtt_channel_missing`: call again with a channel the firmware has; `rtt_not_subscribed`: call the same tool again; `core_not_halted` from `register_read` or a step: `debug_halt`, then call again |
+| `check_target` | `opi_debug_stop_reason` reads the target's state before the next change |
+| `acquire_control` | `opi_session_acquire` acquires control; `opi_session_list` shows who holds it |
+| `reattach` | `opi_session_attach`, or a call without `session_id` |
+| `replug_probe` | a person replugs the probe, `opi_probe_list` shows it, then `opi_session_attach` |
+| `fix_request` | change the call as the message says; `unknown_session`: call the same tool again without `session_id` (a new session is fine), or one from `opi_session_list` if it needs one; ask first only before a write, flash or reset; `probe_in_session`: `opi_session_list` shows the session, `opi_session_acquire` takes control; `breakpoint_not_set`: nothing was cleared, `opi_breakpoint_set` makes one; `rtt_channel_missing`: call again with a channel the firmware has; `rtt_not_subscribed`: call the same tool again; `core_not_halted` from `opi_register_read` or a step: `opi_debug_halt`, then call again |
 | `fix_setup` | a person changes the hub's or this server's setup |
 | `confirm` | a person starts this server with `--accept-failed-checks` for this probe and chip, or fixes the target |
 | `stop` | a person reads the message before more calls |
@@ -91,7 +91,7 @@ call the same tool again with it. When a pair's probe name matches more than one
 lists their selectors and no receipt is offered.
 
 When the hub's `data.next_step` is `flash.program` (a method name of the hub, kept in `data`), the flash
-may be partly written and `next_step` adds that `flash_program` runs again after it. On a lost or stopped
+may be partly written and `next_step` adds that `opi_flash_program` runs again after it. On a lost or stopped
 change `next_step` comes first (read the target's state), then what `message` says after it.
 
 ## See also

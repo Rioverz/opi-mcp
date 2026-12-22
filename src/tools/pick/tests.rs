@@ -52,9 +52,9 @@ fn coded(code: ErrorCode, reason: Option<&str>) -> Failure {
 fn a_change_picks_with_control_and_a_read_without() {
     let hub = unconnected();
     let cancel = CancellationToken::new();
-    assert!(!Pick::new(&hub, Effect::Read, "memory_read", &cancel).change);
-    assert!(Pick::new(&hub, Effect::Change, "memory_write", &cancel).change);
-    assert!(Pick::new(&hub, Effect::Destroy, "flash_program", &cancel).change);
+    assert!(!Pick::new(&hub, Effect::Read, "opi_memory_read", &cancel).change);
+    assert!(Pick::new(&hub, Effect::Change, "opi_memory_write", &cancel).change);
+    assert!(Pick::new(&hub, Effect::Destroy, "opi_flash_program", &cancel).change);
 }
 
 #[tokio::test]
@@ -62,7 +62,7 @@ async fn a_cancel_ends_a_plain_pick_waiting_on_the_pick_lock() {
     let hub = unconnected();
     let cancel = CancellationToken::new();
     let _held = hub.pick_lock().await;
-    let pick = Pick::new(&hub, Effect::Change, "memory_write", &cancel);
+    let pick = Pick::new(&hub, Effect::Change, "opi_memory_write", &cancel);
     let (picked, heard) = cancelled_wait(&cancel, pick.session(None)).await;
     assert!(matches!(picked, Ok(None)), "{picked:?}");
     assert_heard(heard);
@@ -72,7 +72,7 @@ async fn a_cancel_ends_a_plain_pick_waiting_on_the_pick_lock() {
 async fn a_cancel_in_the_connect_stops_the_acquire_of_a_pick() {
     let (hub, _listener) = stalled_hub();
     let cancel = CancellationToken::new();
-    let pick = Pick::new(&hub, Effect::Change, "memory_write", &cancel);
+    let pick = Pick::new(&hub, Effect::Change, "opi_memory_write", &cancel);
     let (taken, heard) = cancelled_wait(&cancel, pick.take(id(FIRST))).await;
     assert!(matches!(taken, Ok(None)), "{taken:?}");
     assert_heard(heard);
@@ -82,7 +82,7 @@ async fn a_cancel_in_the_connect_stops_the_acquire_of_a_pick() {
 async fn a_cancel_in_the_connect_stops_the_attach_of_a_pick() {
     let (hub, _listener) = stalled_hub();
     let cancel = CancellationToken::new();
-    let pick = Pick::new(&hub, Effect::Change, "memory_write", &cancel);
+    let pick = Pick::new(&hub, Effect::Change, "opi_memory_write", &cancel);
     let (attached, heard) = cancelled_wait(&cancel, pick.attach("probe-a".to_owned())).await;
     assert!(matches!(attached, Ok(None)), "{attached:?}");
     assert_heard(heard);

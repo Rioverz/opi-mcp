@@ -47,7 +47,7 @@ pub(super) struct RunToTextArgs {
     /// Up channel number
     #[serde(default)]
     channel: u32,
-    /// `_SEGGER_RTT` address from `elf_symbols`, a number or 0x hex
+    /// `_SEGGER_RTT` address from `opi_elf_symbols`, a number or 0x hex
     #[serde(default)]
     control_block: Option<Address>,
     #[serde(default = "default_read_bytes")]
@@ -486,7 +486,9 @@ impl<'a> RunToText<'a> {
         let summary = match (&end, stop) {
             (End::Found(..), Some(stop)) => format!("{quoted} seen; {stop}"),
             (End::Found(..), None) => {
-                format!("{quoted} seen; target running: rtt_read for more, debug_halt to stop")
+                format!(
+                    "{quoted} seen; target running: opi_rtt_read for more, opi_debug_halt to stop"
+                )
             }
             // status_info always sets the summary of a status
             (End::Stopped(_) | End::NotStarted(_), stop) => stop.unwrap_or_else(|| unreachable!()),

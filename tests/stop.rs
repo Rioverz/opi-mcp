@@ -25,11 +25,11 @@ fn assert_not_halted(stop: &Value, summary: &str, log: &Path) {
     assert_eq!(commands(log, "list_registers"), 0);
 }
 
-/// Calls `debug_stop_reason` until its summary starts with the prefix
+/// Calls `opi_debug_stop_reason` until its summary starts with the prefix
 async fn stop_until(mcp: &mut Mcp, session: &str, prefix: &str) -> Value {
     call_until(
         mcp,
-        "debug_stop_reason",
+        "opi_debug_stop_reason",
         json!({"session_id": session}),
         prefix,
     )
@@ -42,7 +42,7 @@ async fn a_breakpoint_stop_names_the_pc_and_function_in_one_call() {
     let result = bench
         .mcp
         .call(
-            "debug_stop_reason",
+            "opi_debug_stop_reason",
             json!({"session_id": session, "elf": bench.elf}),
         )
         .await;
@@ -70,7 +70,7 @@ async fn without_an_elf_there_is_no_function() {
     let (mut bench, session) = halted_at(PC).await;
     let stop = bench
         .mcp
-        .ok("debug_stop_reason", json!({"session_id": session}))
+        .ok("opi_debug_stop_reason", json!({"session_id": session}))
         .await;
     assert_eq!(
         stop,
@@ -90,7 +90,7 @@ async fn a_pc_in_no_symbol_gives_a_null_function() {
     let stop = bench
         .mcp
         .ok(
-            "debug_stop_reason",
+            "opi_debug_stop_reason",
             json!({"session_id": session, "elf": bench.elf}),
         )
         .await;
@@ -109,7 +109,7 @@ async fn registers_true_lists_every_core_register_by_name() {
     let stop = bench
         .mcp
         .ok(
-            "debug_stop_reason",
+            "opi_debug_stop_reason",
             json!({"session_id": session, "registers": true}),
         )
         .await;
@@ -129,7 +129,7 @@ async fn an_alias_range_names_the_first_function_and_lists_the_others() {
     let stop = bench
         .mcp
         .ok(
-            "debug_stop_reason",
+            "opi_debug_stop_reason",
             json!({"session_id": session, "elf": bench.elf}),
         )
         .await;
@@ -153,11 +153,11 @@ async fn a_running_target_reads_no_register_and_says_how_to_halt() {
     let session = attached(&mut bench.mcp, json!({})).await;
     let stop = bench
         .mcp
-        .ok("debug_stop_reason", json!({"session_id": session}))
+        .ok("opi_debug_stop_reason", json!({"session_id": session}))
         .await;
     assert_not_halted(
         &stop,
-        "running: call debug_halt, or debug_wait_halt after a breakpoint",
+        "running: call opi_debug_halt, or opi_debug_wait_halt after a breakpoint",
         &bench.log,
     );
     assert!(bench.mcp.close().await.success());
@@ -169,11 +169,11 @@ async fn a_locked_up_core_reads_no_register_and_says_reset() {
     let stop = bench
         .mcp
         .ok(
-            "debug_stop_reason",
+            "opi_debug_stop_reason",
             json!({"session_id": session, "elf": bench.elf, "registers": true}),
         )
         .await;
-    assert_not_halted(&stop, "locked up: debug_reset restarts it", &bench.log);
+    assert_not_halted(&stop, "locked up: opi_debug_reset restarts it", &bench.log);
     assert!(bench.mcp.close().await.success());
 }
 
@@ -183,7 +183,7 @@ async fn a_detached_session_says_attach_again() {
     let stop = stop_until(&mut bench.mcp, &id, "detached").await;
     assert_not_halted(
         &stop,
-        "detached (worker_start_failed): attach again with session_attach",
+        "detached (worker_start_failed): attach again with opi_session_attach",
         &bench.log,
     );
     opener.close().await;
@@ -215,14 +215,14 @@ async fn an_elf_outside_the_read_folders_fails_naming_elf_before_the_hub() {
 
     let stop = mcp
         .call(
-            "debug_stop_reason",
+            "opi_debug_stop_reason",
             json!({"session_id": id(UNKNOWN), "elf": elf}),
         )
         .await;
     assert!(stop.is_error(), "{}", stop.0);
     assert_eq!(stop.json()["argument"], "elf", "{}", stop.0);
     let symbols = mcp
-        .call("elf_symbols", json!({"elf": elf, "name": "main"}))
+        .call("opi_elf_symbols", json!({"elf": elf, "name": "main"}))
         .await;
     assert_eq!(stop.json(), symbols.json());
     assert!(!stop.text().contains("cannot connect"), "{}", stop.text());
@@ -235,11 +235,11 @@ async fn an_unknown_session_fails_as_register_read_does() {
     let mut mcp = bench.mcp;
     let unknown = id(UNKNOWN);
     let stop = mcp
-        .call("debug_stop_reason", json!({"session_id": unknown}))
+        .call("opi_debug_stop_reason", json!({"session_id": unknown}))
         .await;
     let register = mcp
         .call(
-            "register_read",
+            "opi_register_read",
             json!({"session_id": unknown, "name": "pc"}),
         )
         .await;
@@ -266,7 +266,7 @@ async fn a_gone_session_names_the_same_call_without_session_id_as_the_next_step(
     let (mut bench, session) = halted_at(PC).await;
     let never = bench
         .mcp
-        .call("debug_stop_reason", json!({"session_id": id(UNKNOWN)}))
+        .call("opi_debug_stop_reason", json!({"session_id": id(UNKNOWN)}))
         .await;
     assert!(never.is_error(), "{}", never.0);
     assert_pick_a_session(&never.json());
@@ -274,11 +274,11 @@ async fn a_gone_session_names_the_same_call_without_session_id_as_the_next_step(
     // opi-hub removes a detached session, so it no longer knows it
     bench
         .mcp
-        .ok("session_detach", json!({"session_id": session}))
+        .ok("opi_session_detach", json!({"session_id": session}))
         .await;
     let detached = bench
         .mcp
-        .call("debug_stop_reason", json!({"session_id": session}))
+        .call("opi_debug_stop_reason", json!({"session_id": session}))
         .await;
     assert!(detached.is_error(), "{}", detached.0);
     assert_pick_a_session(&detached.json());
@@ -291,19 +291,19 @@ async fn a_cancel_in_the_pc_read_sends_no_register_list() {
     let mut rig = common::rtt_rig(&["rtt"]).await;
     let session = rig.session.clone();
     rig.mcp
-        .ok("debug_halt", json!({"session_id": session}))
+        .ok("opi_debug_halt", json!({"session_id": session}))
         .await;
     rig.frames
         .hold_once("debug.read_register", &session, common::HOLD_CHANGE);
     let arguments = json!({"session_id": session, "registers": true});
     let waiting = common::cancel_in_the_hold(
         &mut rig,
-        "debug_stop_reason",
+        "opi_debug_stop_reason",
         arguments,
         "debug.read_register",
     )
     .await;
-    common::unanswered(&mut rig.mcp, waiting, "debug_stop_reason").await;
+    common::unanswered(&mut rig.mcp, waiting, "opi_debug_stop_reason").await;
     assert_eq!(commands(&rig.log, "list_registers"), 0);
     assert!(rig.mcp.close().await.success());
 }

@@ -13,22 +13,22 @@ fn each_state_but_halted_names_its_next_step() {
         (
             "running",
             Value::Null,
-            "running: call debug_halt, or debug_wait_halt after a breakpoint",
+            "running: call opi_debug_halt, or opi_debug_wait_halt after a breakpoint",
         ),
         (
             "detached",
             json!("worker_start_failed"),
-            "detached (worker_start_failed): attach again with session_attach",
+            "detached (worker_start_failed): attach again with opi_session_attach",
         ),
         (
             "detached",
             Value::Null,
-            "detached: attach again with session_attach",
+            "detached: attach again with opi_session_attach",
         ),
         (
             "locked_up",
             Value::Null,
-            "locked up: debug_reset restarts it",
+            "locked up: opi_debug_reset restarts it",
         ),
         ("recovering", Value::Null, "recovering: call again shortly"),
         ("sleeping", Value::Null, "state sleeping: no stop info"),

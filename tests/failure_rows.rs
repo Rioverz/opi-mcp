@@ -26,13 +26,13 @@ const STALL_CHUNKS: usize = 6;
 /// Steps of the server, word for word
 const RETRY_LATER: &str = "call the same tool again in a moment";
 const CHECK_TARGET: &str =
-    "debug_stop_reason reads the target's state; read it before the next change";
-const ACQUIRE_CONTROL: &str = "session_acquire acquires control when no other client holds it; \
-     session_list shows who holds it";
-const REATTACH: &str = "session_attach, or a call without session_id";
-const REPLUG_PROBE: &str = "a person unplugs and replugs the probe, probe_list shows it, then \
-     session_attach attaches again";
-const FLASH_AGAIN: &str = "; then flash_program again: the flash may be partly written";
+    "opi_debug_stop_reason reads the target's state; read it before the next change";
+const ACQUIRE_CONTROL: &str = "opi_session_acquire acquires control when no other client holds it; \
+     opi_session_list shows who holds it";
+const REATTACH: &str = "opi_session_attach, or a call without session_id";
+const REPLUG_PROBE: &str = "a person unplugs and replugs the probe, opi_probe_list shows it, then \
+     opi_session_attach attaches again";
+const FLASH_AGAIN: &str = "; then opi_flash_program again: the flash may be partial";
 
 /// Assert the code, view members and whole next step of a failed call
 fn assert_row(
@@ -56,7 +56,7 @@ fn assert_row(
 
 /// Raw image flash with the receipt, no session named so the pick runs
 fn picked_flash(image: &Path) -> Value {
-    let mut call = unnamed("flash_program", 0);
+    let mut call = unnamed("opi_flash_program", 0);
     call["path"] = json!(image);
     call["accept_failed_checks"] = receipt();
     call
@@ -74,7 +74,7 @@ async fn a_memory_deadline_gives_retry_later_on_a_read_and_check_target_on_a_wri
     mcp.initialize().await;
     // Stopped read changes nothing
     let read = json!({"address": RAM, "length": STALL_READ_BYTES});
-    let result = mcp.call("memory_read", read).await;
+    let result = mcp.call("opi_memory_read", read).await;
     assert_row(
         &result,
         -32023,
@@ -86,7 +86,7 @@ async fn a_memory_deadline_gives_retry_later_on_a_read_and_check_target_on_a_wri
     // Stopped write after some chunks landed
     let length = STALL_CHUNKS * CHUNK_BYTES;
     let write = json!({"address": RAM, "data": "00".repeat(length)});
-    let result = mcp.call("memory_write", write).await;
+    let result = mcp.call("opi_memory_write", write).await;
     let error = assert_row(
         &result,
         -32023,
@@ -110,7 +110,7 @@ async fn a_worker_crash_gives_reattach_on_a_read_and_check_target_on_a_flash() {
     let mut mcp = Mcp::at(&url(&hub));
     mcp.initialize().await;
     let result = mcp
-        .call("memory_read", json!({"address": RAM, "length": 4}))
+        .call("opi_memory_read", json!({"address": RAM, "length": 4}))
         .await;
     assert_row(
         &result,
@@ -129,7 +129,7 @@ async fn a_worker_crash_gives_reattach_on_a_read_and_check_target_on_a_flash() {
     let mut mcp = Mcp::accepting(&url(&hub), &[dir.path()], &[&pair()]);
     mcp.initialize().await;
     let image = raw_image(dir.path());
-    let result = mcp.call("flash_program", picked_flash(&image)).await;
+    let result = mcp.call("opi_flash_program", picked_flash(&image)).await;
     let step = format!("{CHECK_TARGET}{FLASH_AGAIN}");
     let error = assert_row(
         &result,
@@ -157,7 +157,7 @@ async fn a_rebuild_that_loses_the_probe_gives_the_replug_and_detached_rows() {
     let mut mcp = Mcp::at(&url(&hub));
     mcp.initialize().await;
     let result = mcp
-        .call("memory_read", json!({"address": RAM, "length": 4}))
+        .call("opi_memory_read", json!({"address": RAM, "length": 4}))
         .await;
     assert_row(
         &result,
@@ -174,7 +174,7 @@ async fn a_rebuild_that_loses_the_probe_gives_the_replug_and_detached_rows() {
     );
     // Attach refused until replug
     let attach = json!({"probe": PROBE, "target": TARGET});
-    let result = mcp.call("session_attach", attach).await;
+    let result = mcp.call("opi_session_attach", attach).await;
     let error = assert_row(
         &result,
         -32018,
@@ -195,7 +195,7 @@ async fn a_rebuild_that_loses_the_probe_gives_the_replug_and_detached_rows() {
     mcp.initialize().await;
     until_run_state(&mut mcp, lost, "detached").await;
     let result = mcp
-        .call("debug_halt", json!({"session_id": id(lost)}))
+        .call("opi_debug_halt", json!({"session_id": id(lost)}))
         .await;
     assert_row(
         &result,
@@ -216,7 +216,7 @@ async fn a_write_or_read_cancelled_by_its_client_leaving_shows_its_row_in_the_ev
         let mut mcp = Mcp::at(&url(&hub));
         mcp.initialize().await;
         // Feed starts at the first connect
-        mcp.ok("events_read", json!({})).await;
+        mcp.ok("opi_events_read", json!({})).await;
         let owner = client(&url(&hub), "owner").await;
         let (session, _) = owner
             .attach(PROBE, Some(TARGET), None, true, None)
@@ -270,7 +270,9 @@ async fn a_flash_forced_away_before_its_safe_point_ends_and_next_change_names_ac
     mcp.initialize().await;
     // This server takes control by its pick
     let image = raw_image(held.dir.path());
-    let flashing = mcp.send_call("flash_program", picked_flash(&image)).await;
+    let flashing = mcp
+        .send_call("opi_flash_program", picked_flash(&image))
+        .await;
     // Seize while worker holds flash
     until_logged(&held.log, "flash_program", 1).await;
     let taker = client(&url(&held.hub), "taker").await;
@@ -280,7 +282,7 @@ async fn a_flash_forced_away_before_its_safe_point_ends_and_next_change_names_ac
         .await
         .unwrap();
     held.release();
-    let result = mcp.call_answer(flashing, "flash_program").await;
+    let result = mcp.call_answer(flashing, "opi_flash_program").await;
     assert!(!result.is_error(), "{}", result.0);
     // The force event makes this server forget the session first
     let forced = |event: &Value| {
@@ -289,7 +291,7 @@ async fn a_flash_forced_away_before_its_safe_point_ends_and_next_change_names_ac
     let (events, lost) = mcp.events_until(forced).await;
     assert_eq!(lost, 0, "{events:?}");
     let result = mcp
-        .call("debug_halt", json!({"session_id": id(session)}))
+        .call("opi_debug_halt", json!({"session_id": id(session)}))
         .await;
     assert_row(
         &result,

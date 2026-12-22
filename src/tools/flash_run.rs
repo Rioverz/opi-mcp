@@ -41,7 +41,7 @@ struct FlashRunArgs {
     /// Up channel number
     #[serde(default)]
     channel: u32,
-    /// `_SEGGER_RTT` address from `elf_symbols`, a number or 0x hex
+    /// `_SEGGER_RTT` address from `opi_elf_symbols`, a number or 0x hex
     #[serde(default)]
     control_block: Option<Address>,
     #[serde(default = "default_read_bytes")]
@@ -245,7 +245,7 @@ fn read_reply(flashed: Value, mut gathered: Gathered) -> Value {
     };
     reply.insert("skipped".into(), Value::from(skipped));
     let summary = format!(
-        "{}; target running: rtt_read from next for more",
+        "{}; target running: opi_rtt_read from next for more",
         flashed_summary(&flashed)
     );
     with_flash(reply, flashed, summary)

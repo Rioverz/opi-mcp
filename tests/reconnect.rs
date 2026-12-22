@@ -32,7 +32,10 @@ async fn attached(relay: &Relay) -> (Mcp, SessionId) {
     let mut mcp = Mcp::at(&relay.url());
     mcp.initialize().await;
     let attached = mcp
-        .ok("session_attach", json!({"probe": PROBE, "target": TARGET}))
+        .ok(
+            "opi_session_attach",
+            json!({"probe": PROBE, "target": TARGET}),
+        )
         .await;
     let session = serde_json::from_value(attached["status"]["session_id"].clone()).unwrap();
     (mcp, session)
@@ -45,7 +48,10 @@ async fn a_write_after_the_hub_is_replaced_is_not_resent_and_control_comes_back_
     publish(data.path(), &url(&first));
     let mut mcp = discovering(data.path()).await;
     let attached = mcp
-        .ok("session_attach", json!({"probe": PROBE, "target": TARGET}))
+        .ok(
+            "opi_session_attach",
+            json!({"probe": PROBE, "target": TARGET}),
+        )
         .await;
     let old = attached["status"]["session_id"].clone();
 
@@ -64,7 +70,7 @@ async fn a_write_after_the_hub_is_replaced_is_not_resent_and_control_comes_back_
 
     let result = mcp
         .call(
-            "memory_write",
+            "opi_memory_write",
             json!({"session_id": old, "address": RAM, "data": "a1b2c3d4"}),
         )
         .await;
@@ -80,14 +86,14 @@ async fn a_write_after_the_hub_is_replaced_is_not_resent_and_control_comes_back_
     assert_eq!(commands(&log, "write_memory"), 0);
 
     // Next call answered by second hub
-    let list = mcp.ok("session_list", json!({})).await;
+    let list = mcp.ok("opi_session_list", json!({})).await;
     let sessions = list["sessions"].as_array().unwrap();
     assert_eq!(sessions.len(), 1, "{list}");
     assert_eq!(sessions[0]["session_id"], id(held), "{list}");
 
     // Write refused until agent acquires freed session
     let write = json!({"session_id": id(held), "address": RAM, "data": "a1b2c3d4"});
-    let refused = mcp.call("memory_write", write.clone()).await;
+    let refused = mcp.call("opi_memory_write", write.clone()).await;
     assert!(refused.is_error(), "{}", refused.0);
     assert_eq!(
         refused.json()["code"],
@@ -98,14 +104,14 @@ async fn a_write_after_the_hub_is_replaced_is_not_resent_and_control_comes_back_
     assert_eq!(commands(&log, "write_memory"), 0);
     holder.close().await;
     until_unheld(&mut mcp, held).await;
-    mcp.ok("session_acquire", json!({"session_id": id(held)}))
+    mcp.ok("opi_session_acquire", json!({"session_id": id(held)}))
         .await;
     let held_status = status(&mut mcp, held).await;
     assert_eq!(
         held_status["controller"]["client_id"], "opi-mcp",
         "{held_status}"
     );
-    mcp.ok("memory_write", write).await;
+    mcp.ok("opi_memory_write", write).await;
     assert_eq!(commands(&log, "write_memory"), 1);
     assert!(mcp.close().await.success());
 }
@@ -116,7 +122,7 @@ async fn the_first_read_after_the_hub_is_replaced_answers_from_the_new_hub() {
     let first = hub(&["success"]).await;
     publish(data.path(), &url(&first));
     let mut mcp = discovering(data.path()).await;
-    let list = mcp.ok("session_list", json!({})).await;
+    let list = mcp.ok("opi_session_list", json!({})).await;
     assert_eq!(list["sessions"], json!([]), "{list}");
 
     first.shutdown().await;
@@ -124,7 +130,7 @@ async fn the_first_read_after_the_hub_is_replaced_answers_from_the_new_hub() {
     let waiting = unowned_session(&url(&second)).await;
     publish(data.path(), &url(&second));
 
-    let list = mcp.ok("session_list", json!({})).await;
+    let list = mcp.ok("opi_session_list", json!({})).await;
     let sessions = list["sessions"].as_array().unwrap();
     assert_eq!(sessions.len(), 1, "{list}");
     assert_eq!(sessions[0]["session_id"], id(waiting), "{list}");
@@ -142,13 +148,13 @@ async fn a_write_the_drop_cuts_off_is_reported_lost_and_never_sent_again() {
 
     let write = mcp
         .send_call(
-            "memory_write",
+            "opi_memory_write",
             json!({"session_id": id(session), "address": RAM, "data": "a1b2c3d4"}),
         )
         .await;
     until_logged(&log, "write_memory", 1).await;
     relay.cut();
-    let result = mcp.call_answer(write, "memory_write").await;
+    let result = mcp.call_answer(write, "opi_memory_write").await;
     assert!(result.is_error(), "{}", result.0);
     let failure = result.json();
     assert!(failure.get("code").is_none(), "no Hub answered: {failure}");
@@ -176,14 +182,14 @@ async fn a_read_the_drop_cuts_off_is_sent_once_more_and_answered() {
 
     let read = mcp
         .send_call(
-            "memory_read",
+            "opi_memory_read",
             json!({"session_id": id(session), "address": RAM, "length": 4}),
         )
         .await;
     until_logged(&log, "read_memory", 1).await;
     relay.cut();
     // Resent read answered with data, or in flight while first still runs
-    let result = mcp.call_answer(read, "memory_read").await;
+    let result = mcp.call_answer(read, "opi_memory_read").await;
     let answer = result.json();
     if result.is_error() {
         assert!(answer["code"].is_i64(), "the Hub answered: {answer}");
@@ -201,7 +207,7 @@ async fn a_session_taken_back_after_a_drop_is_refused_later_without_the_drop_not
     relay.cut();
     until_unheld(&mut mcp, session).await;
 
-    mcp.ok("session_acquire", json!({"session_id": id(session)}))
+    mcp.ok("opi_session_acquire", json!({"session_id": id(session)}))
         .await;
     let taken = status(&mut mcp, session).await;
     assert_eq!(taken["controller"]["client_id"], "opi-mcp", "{taken}");
@@ -215,7 +221,7 @@ async fn a_session_taken_back_after_a_drop_is_refused_later_without_the_drop_not
         .unwrap();
     let refused = mcp
         .call(
-            "memory_write",
+            "opi_memory_write",
             json!({"session_id": id(session), "address": RAM, "data": "a1b2c3d4"}),
         )
         .await;
@@ -237,14 +243,14 @@ async fn a_session_detached_before_a_drop_is_refused_later_without_the_drop_note
     let hub = hub(&["success"]).await;
     let relay = Relay::to(&hub).await;
     let (mut mcp, session) = attached(&relay).await;
-    mcp.ok("session_detach", json!({"session_id": id(session)}))
+    mcp.ok("opi_session_detach", json!({"session_id": id(session)}))
         .await;
     relay.cut();
 
     // Resent read refused, session not held at drop, plain refusal
     let refused = mcp
         .call(
-            "memory_read",
+            "opi_memory_read",
             json!({"session_id": id(session), "address": RAM, "length": 4}),
         )
         .await;
@@ -293,7 +299,7 @@ async fn events_missed_while_the_connection_was_down_are_counted_on_reconnect() 
     let relay = Relay::to(&hub).await;
     let mut mcp = Mcp::at(&relay.url());
     mcp.initialize().await;
-    let first = mcp.ok("events_read", json!({})).await;
+    let first = mcp.ok("opi_events_read", json!({})).await;
     // The status reply of the connect came before this
     let connected = Instant::now();
     assert_eq!(first["lost"], 0, "{first}");
@@ -324,7 +330,7 @@ async fn a_reconnect_to_a_hub_started_later_says_the_loss_is_unknown() {
     let first_up = Instant::now();
     publish(data.path(), &url(&first));
     let mut mcp = discovering(data.path()).await;
-    mcp.ok("events_read", json!({})).await;
+    mcp.ok("opi_events_read", json!({})).await;
 
     let direct = client(&url(&first), "direct").await;
     let session = scripted_session(&direct).await;
@@ -351,7 +357,7 @@ async fn a_reconnect_to_a_hub_started_later_says_the_loss_is_unknown() {
     let second_seq = hub_seq(&second_client).await;
     publish(data.path(), &url(&second));
 
-    let read = mcp.ok("events_read", json!({})).await;
+    let read = mcp.ok("opi_events_read", json!({})).await;
     assert_eq!(read["lost_unknown"], true, "{read}");
     events.extend(read["events"].as_array().unwrap().iter().cloned());
     // Unknown by start time alone
@@ -371,9 +377,9 @@ async fn each_connection_to_a_hub_without_budgets_warns_once() {
     let url = old_shape_hub().await;
     let mut mcp = Mcp::capturing(&url);
     mcp.initialize().await;
-    mcp.ok("hub_status", json!({})).await;
+    mcp.ok("opi_hub_status", json!({})).await;
     // First connection closed after its status, this call reconnects
-    mcp.ok("hub_status", json!({})).await;
+    mcp.ok("opi_hub_status", json!({})).await;
     let warning = |line: &String| line.starts_with("opi-mcp: warning:");
     let lines = mcp
         .stderr_until(|lines| lines.iter().filter(|line| warning(line)).count() >= 2)
@@ -620,7 +626,7 @@ async fn a_read_cut_by_a_hub_stop_fails_with_the_cause_once_and_the_notice_is_an
     mcp.initialize().await;
     let result = mcp
         .call(
-            "memory_read",
+            "opi_memory_read",
             json!({"session_id": UNKNOWN, "address": RAM, "length": 4}),
         )
         .await;
@@ -637,7 +643,7 @@ async fn a_read_cut_by_a_hub_stop_fails_with_the_cause_once_and_the_notice_is_an
     assert_eq!(hub.connections(), 1);
 
     // Next call reconnects and reads the notice as an event
-    let events = mcp.ok("events_read", json!({})).await;
+    let events = mcp.ok("opi_events_read", json!({})).await;
     assert_eq!(hub.connections(), 2);
     assert_eq!(
         events["events"],
@@ -662,7 +668,7 @@ async fn a_change_cut_by_a_hub_stop_fails_lost_with_the_cause_and_the_next_call_
     mcp.initialize().await;
     let result = mcp
         .call(
-            "memory_write",
+            "opi_memory_write",
             json!({"session_id": UNKNOWN, "address": RAM, "data": "a1b2c3d4"}),
         )
         .await;
@@ -677,7 +683,7 @@ async fn a_change_cut_by_a_hub_stop_fails_lost_with_the_cause_and_the_next_call_
     // No hub runs now: the next call tries to connect and says so
     let result = mcp
         .call(
-            "memory_read",
+            "opi_memory_read",
             json!({"session_id": UNKNOWN, "address": RAM, "length": 4}),
         )
         .await;
@@ -700,11 +706,11 @@ async fn an_rtt_read_cut_by_a_hub_stop_fails_with_the_cause_once_and_the_next_on
     let mut mcp = Mcp::at(&hub.url);
     mcp.initialize().await;
     let arguments = json!({"session_id": UNKNOWN, "timeout_ms": 1000, "idle_ms": 300});
-    let first = mcp.ok("rtt_read", arguments.clone()).await;
+    let first = mcp.ok("opi_rtt_read", arguments.clone()).await;
     assert_eq!(first["text"], "tick 0\n", "{first}");
     let before = hub.connections();
 
-    let result = mcp.call("rtt_read", arguments.clone()).await;
+    let result = mcp.call("opi_rtt_read", arguments.clone()).await;
     assert!(result.is_error(), "{}", result.0);
     assert_eq!(
         result.json(),
@@ -719,7 +725,7 @@ async fn an_rtt_read_cut_by_a_hub_stop_fails_with_the_cause_once_and_the_next_on
 
     // The next read connects again and subscribes on the new connection
     let subscribes = hub.sent("rtt.subscribe");
-    let next = mcp.ok("rtt_read", arguments).await;
+    let next = mcp.ok("opi_rtt_read", arguments).await;
     assert_eq!(next["text"], "tick 0\n", "{next}");
     assert_eq!(hub.connections(), before + 1);
     assert_eq!(hub.sent("rtt.subscribe"), subscribes + 1);
@@ -741,7 +747,7 @@ async fn a_resent_read_that_meets_a_hub_stop_fails_with_the_cause_and_connects_a
     let mut mcp = Mcp::at(&hub.url);
     mcp.initialize().await;
     let arguments = json!({"session_id": UNKNOWN, "address": RAM, "length": 4});
-    let result = mcp.call("memory_read", arguments.clone()).await;
+    let result = mcp.call("opi_memory_read", arguments.clone()).await;
     assert!(result.is_error(), "{}", result.0);
     assert_eq!(
         result.json(),
@@ -755,7 +761,7 @@ async fn a_resent_read_that_meets_a_hub_stop_fails_with_the_cause_and_connects_a
     assert_eq!(hub.connections(), 2);
 
     // The stop marked the resend connection lost: next call connects
-    let result = mcp.call("memory_read", arguments).await;
+    let result = mcp.call("opi_memory_read", arguments).await;
     assert_eq!(hub.connections(), 3, "{}", result.0);
     assert_eq!(hub.sent("debug.read_memory"), 3);
     assert!(mcp.close().await.success());
@@ -783,11 +789,11 @@ async fn a_hub_stop_during_the_read_after_the_flash_keeps_the_flash_and_its_own_
     let mut mcp = Mcp::reading(&hub.url, &[dir.path()]);
     mcp.initialize().await;
     let flash = flash_on(json!(UNKNOWN), &path, None);
-    let expected = mcp.ok("flash_program", flash.clone()).await;
+    let expected = mcp.ok("opi_flash_program", flash.clone()).await;
 
     let mut run = flash;
     run["timeout_ms"] = json!(READ_WAIT_MS);
-    let result = mcp.call("flash_and_run", run).await;
+    let result = mcp.call("opi_flash_and_run", run).await;
     assert!(result.is_error(), "{}", result.0);
     let error = result.json();
     assert_eq!(error["message"], STOPPED, "{error}");
@@ -844,7 +850,7 @@ async fn a_run_until_stopped_after_its_breakpoint_fails_with_the_cause_and_sends
     mcp.initialize().await;
     let result = mcp
         .call(
-            "debug_run_until",
+            "opi_debug_run_until",
             json!({"session_id": UNKNOWN, "address": "0x08000100",
                 "until": {"address": RAM, "at_least": UNTIL_AT_LEAST}, "timeout_ms": 5000}),
         )
@@ -882,7 +888,7 @@ async fn a_run_to_stopped_after_its_run_fails_with_the_cause_and_sends_no_clear(
     mcp.initialize().await;
     let result = mcp
         .call(
-            "debug_run_to",
+            "opi_debug_run_to",
             json!({"session_id": UNKNOWN, "address": "0x08000100", "timeout_ms": 5000}),
         )
         .await;
@@ -920,7 +926,7 @@ async fn a_run_to_whose_end_clear_meets_a_hub_stop_fails_with_the_cause_and_clea
     mcp.initialize().await;
     let result = mcp
         .call(
-            "debug_run_to",
+            "opi_debug_run_to",
             json!({"session_id": UNKNOWN, "address": "0x08000100", "timeout_ms": 500}),
         )
         .await;
@@ -950,8 +956,8 @@ async fn dropping_hub(
 async fn connected(hub: &StoppingHub) -> (Mcp, usize) {
     let mut mcp = Mcp::at(&hub.url);
     mcp.initialize().await;
-    // Any call connects, the stub answers no hub_status
-    mcp.call("hub_status", json!({})).await;
+    // Any call connects, the stub answers no opi_hub_status
+    mcp.call("opi_hub_status", json!({})).await;
     assert_eq!(hub.connections(), 1);
     (mcp, hub.attempts())
 }
@@ -987,7 +993,7 @@ async fn a_run_until_whose_reconnect_is_not_the_hub_sends_no_clear() {
     let (mut mcp, before) = swapped(&hub).await;
     let result = mcp
         .call(
-            "debug_run_until",
+            "opi_debug_run_until",
             json!({"session_id": UNKNOWN, "address": "0x08000100",
                 "until": {"address": RAM, "at_least": UNTIL_AT_LEAST}, "timeout_ms": LONG_WAIT_MS}),
         )
@@ -1017,7 +1023,7 @@ async fn a_run_to_whose_reconnect_is_not_the_hub_sends_no_clear() {
     let (mut mcp, before) = swapped(&hub).await;
     let result = mcp
         .call(
-            "debug_run_to",
+            "opi_debug_run_to",
             json!({"session_id": UNKNOWN, "address": "0x08000100", "timeout_ms": LONG_WAIT_MS}),
         )
         .await;
@@ -1045,7 +1051,7 @@ async fn a_run_to_whose_end_clear_is_dropped_says_lost_not_may_remain_and_connec
     let (mut mcp, before) = connected(&hub).await;
     let result = mcp
         .call(
-            "debug_run_to",
+            "opi_debug_run_to",
             json!({"session_id": UNKNOWN, "address": "0x08000100", "timeout_ms": LONG_WAIT_MS}),
         )
         .await;
@@ -1091,7 +1097,7 @@ async fn a_change_whose_result_does_not_read_is_named_not_sent_again_and_keeps_t
     mcp.initialize().await;
     let result = mcp
         .call(
-            "memory_write",
+            "opi_memory_write",
             json!({"session_id": UNKNOWN, "address": RAM, "data": "a1b2c3d4"}),
         )
         .await;
@@ -1102,7 +1108,7 @@ async fn a_change_whose_result_does_not_read_is_named_not_sent_again_and_keeps_t
     // Not marked lost: the next call goes on the same connection
     let read = mcp
         .call(
-            "memory_read",
+            "opi_memory_read",
             json!({"session_id": UNKNOWN, "address": RAM, "length": 4}),
         )
         .await;
@@ -1118,7 +1124,7 @@ async fn a_read_whose_result_does_not_read_is_named_and_not_sent_again() {
     mcp.initialize().await;
     let result = mcp
         .call(
-            "memory_read",
+            "opi_memory_read",
             json!({"session_id": UNKNOWN, "address": RAM, "length": 4}),
         )
         .await;
@@ -1135,14 +1141,14 @@ async fn an_rtt_read_whose_result_does_not_read_is_not_sent_again_and_keeps_its_
     let mut mcp = Mcp::at(&hub.url);
     mcp.initialize().await;
     let arguments = json!({"session_id": UNKNOWN, "timeout_ms": 1000, "idle_ms": 300});
-    let result = mcp.call("rtt_read", arguments.clone()).await;
+    let result = mcp.call("opi_rtt_read", arguments.clone()).await;
     assert!(result.is_error(), "{}", result.0);
     assert_unreadable(&result.json(), "rtt.read");
     assert_eq!(hub.sent("rtt.read"), 1, "the read was sent again");
     let before = hub.connections();
 
     // The reader stays subscribed on its connection
-    let result = mcp.call("rtt_read", arguments).await;
+    let result = mcp.call("opi_rtt_read", arguments).await;
     assert_eq!(hub.sent("rtt.read"), 2, "{}", result.0);
     assert_eq!(hub.sent("rtt.subscribe"), 1);
     assert_eq!(hub.connections(), before);
@@ -1160,7 +1166,7 @@ async fn every_notice_before_a_hub_stop_is_read_after_it_in_order() {
     mcp.initialize().await;
     let result = mcp
         .call(
-            "memory_read",
+            "opi_memory_read",
             json!({"session_id": UNKNOWN, "address": RAM, "length": 4}),
         )
         .await;
@@ -1168,7 +1174,7 @@ async fn every_notice_before_a_hub_stop_is_read_after_it_in_order() {
     assert_eq!(result.json()["message"], STOPPED, "{}", result.0);
 
     // The reconnect lets the old connection's events reach the feed first
-    let feed = mcp.ok("events_read", json!({})).await;
+    let feed = mcp.ok("opi_events_read", json!({})).await;
     let mut expected: Vec<Value> = (0..NOTICES)
         .map(|n| json!({"method": "stub.notice", "params": {"n": n}}))
         .collect();
@@ -1200,7 +1206,9 @@ async fn a_write_on_an_identity_word_this_server_does_not_know_writes_and_shows_
     let mut mcp = Mcp::at(&hub.url);
     mcp.initialize().await;
 
-    let written = mcp.ok("memory_write", write_on(json!(UNKNOWN), None)).await;
+    let written = mcp
+        .ok("opi_memory_write", write_on(json!(UNKNOWN), None))
+        .await;
     assert_eq!(written["board"]["target"], TARGET, "{written}");
     assert_eq!(
         written["board"]["identity_warning"], "newer_warning",
@@ -1267,25 +1275,25 @@ fn session_shapes() -> Vec<Fixed> {
     };
     vec![
         fixed(
-            "target_list",
+            "opi_target_list",
             json!({"limit": 1}),
             ("target.search", targets.clone()),
             r#"{"next_offset":1,"offset":0,"targets":[{"family":"A","provenance":"builtin","target":"A1"}],"total":2}"#,
         ),
         fixed(
-            "target_list",
+            "opi_target_list",
             json!({"offset": 1}),
             ("target.search", targets),
             r#"{"offset":1,"targets":[{"family":"A","provenance":"newer_word","target":"A2"}],"total":2}"#,
         ),
         fixed(
-            "session_acquire",
+            "opi_session_acquire",
             on(&json!({})),
             ("session.acquire_control", owner(json!({}))),
             r#"{"client_id":null,"connection_id":5,"role":"controller"}"#,
         ),
         fixed(
-            "session_acquire",
+            "opi_session_acquire",
             on(&json!({})),
             (
                 "session.acquire_control",
@@ -1294,13 +1302,13 @@ fn session_shapes() -> Vec<Fixed> {
             r#"{"client_id":"bench","connection_id":5,"kind":"newer_kind","role":"controller"}"#,
         ),
         fixed(
-            "session_detach",
+            "opi_session_detach",
             on(&json!({})),
             ("session.detach", detached("released_running", json!({}))),
             r#"{"initial_state":"running","ok":true,"operation_id":9,"outcome":"released_running","resulting_state":"running","target_state_uncertain":false}"#,
         ),
         fixed(
-            "session_detach",
+            "opi_session_detach",
             on(&json!({})),
             (
                 "session.detach",
@@ -1309,13 +1317,13 @@ fn session_shapes() -> Vec<Fixed> {
             r#"{"initial_state":"running","ok":true,"operation_id":9,"outcome":"newer_outcome","reason":"newer_reason","resulting_state":"running","target_state_uncertain":false}"#,
         ),
         fixed(
-            "events_read",
+            "opi_events_read",
             json!({}),
             ("hub.status", Value::Null),
             r#"{"events":[],"lost":0,"lost_unknown":false}"#,
         ),
         fixed(
-            "rtt_read",
+            "opi_rtt_read",
             on(&json!({"timeout_ms": 1000, "idle_ms": 300})),
             (
                 "rtt.read",
@@ -1331,43 +1339,43 @@ fn session_shapes() -> Vec<Fixed> {
 fn control_shapes() -> Vec<Fixed> {
     vec![
         fixed(
-            "debug_halt",
+            "opi_debug_halt",
             on(&json!({})),
             ("debug.halt", done(11)),
             r#"{"ok":true,"operation_id":11}"#,
         ),
         fixed(
-            "debug_run",
+            "opi_debug_run",
             on(&json!({})),
             ("debug.run", done(12)),
             r#"{"ok":true,"operation_id":12}"#,
         ),
         fixed(
-            "debug_run",
+            "opi_debug_run",
             on(&json!({"step": true})),
             ("debug.step", done(13)),
             r#"{"ok":true,"operation_id":13}"#,
         ),
         fixed(
-            "breakpoint_set",
+            "opi_breakpoint_set",
             on(&json!({"address": BP})),
             ("debug.set_breakpoint", done(14)),
             r#"{"ok":true,"operation_id":14}"#,
         ),
         fixed(
-            "breakpoint_clear",
+            "opi_breakpoint_clear",
             on(&json!({"address": BP})),
             ("debug.clear_breakpoint", done(15)),
             r#"{"ok":true,"operation_id":15}"#,
         ),
         fixed(
-            "debug_reset",
+            "opi_debug_reset",
             on(&json!({})),
             ("debug.reset", done(16)),
             r#"{"board":{"probe":"stub-probe","target":"STM32F072RB"},"ok":true,"operation_id":16}"#,
         ),
         fixed(
-            "debug_reset",
+            "opi_debug_reset",
             on(&json!({"halt": true})),
             ("debug.reset_halt", done(17)),
             r#"{"board":{"probe":"stub-probe","target":"STM32F072RB"},"ok":true,"operation_id":17}"#,
@@ -1380,7 +1388,7 @@ fn data_shapes(image: &Path) -> Vec<Fixed> {
     let flash = flash_on(json!(UNKNOWN), image, None);
     vec![
         fixed(
-            "register_read",
+            "opi_register_read",
             on(&json!({"name": "pc"})),
             (
                 "debug.read_register",
@@ -1389,7 +1397,7 @@ fn data_shapes(image: &Path) -> Vec<Fixed> {
             r#"{"available":true,"name":"pc","value":"0x08000274"}"#,
         ),
         fixed(
-            "register_read",
+            "opi_register_read",
             on(&json!({"name": "d0"})),
             (
                 "debug.read_register",
@@ -1398,7 +1406,7 @@ fn data_shapes(image: &Path) -> Vec<Fixed> {
             r#"{"available":false,"name":"d0","value":"0xffffffffffffffff"}"#,
         ),
         fixed(
-            "memory_read",
+            "opi_memory_read",
             on(&json!({"address": RAM, "length": 4, "width": 32})),
             (
                 "debug.read_memory",
@@ -1407,13 +1415,13 @@ fn data_shapes(image: &Path) -> Vec<Fixed> {
             r#"{"address":"0x20000000","data":"01020304","truncated":false,"words":["0x04030201"]}"#,
         ),
         fixed(
-            "memory_write",
+            "opi_memory_write",
             write_on(json!(UNKNOWN), None),
             ("debug.write_memory", done(18)),
             r#"{"board":{"probe":"stub-probe","target":"STM32F072RB"},"ok":true,"operation_id":18}"#,
         ),
         fixed(
-            "flash_program",
+            "opi_flash_program",
             flash.clone(),
             (
                 "flash.program",
@@ -1422,7 +1430,7 @@ fn data_shapes(image: &Path) -> Vec<Fixed> {
             r#"{"affected_address":null,"affected_region":null,"board":{"probe":"stub-probe","target":"STM32F072RB"},"operation_id":19,"outcome":"programmed"}"#,
         ),
         fixed(
-            "flash_program",
+            "opi_flash_program",
             flash,
             (
                 "flash.program",
@@ -1486,11 +1494,11 @@ async fn a_board_of_a_session_with_no_probe_and_no_target_is_empty_and_typed() {
     let mut mcp = Mcp::at(&hub.url);
     mcp.initialize().await;
     let result = mcp
-        .call("memory_write", write_on(json!(UNKNOWN), None))
+        .call("opi_memory_write", write_on(json!(UNKNOWN), None))
         .await;
     assert!(!result.is_error(), "{}", result.0);
     assert_eq!(result.text(), r#"{"board":{},"ok":true,"operation_id":1}"#);
-    assert_form("memory_write", &result);
+    assert_form("opi_memory_write", &result);
     assert!(mcp.close().await.success());
 }
 
@@ -1499,9 +1507,11 @@ async fn events_of_methods_the_server_does_not_know_are_typed() {
     let hub = StoppingHub::start_with("debug.halt", 1, false, None, Vec::new(), 2).await;
     let mut mcp = Mcp::at(&hub.url);
     mcp.initialize().await;
-    let halted = mcp.call("debug_halt", json!({"session_id": UNKNOWN})).await;
+    let halted = mcp
+        .call("opi_debug_halt", json!({"session_id": UNKNOWN}))
+        .await;
     assert!(halted.is_error(), "{}", halted.0);
-    let feed = mcp.call("events_read", json!({})).await;
+    let feed = mcp.call("opi_events_read", json!({})).await;
     assert!(!feed.is_error(), "{}", feed.0);
     let events = feed.json()["events"].clone();
     assert_eq!(
@@ -1510,6 +1520,6 @@ async fn events_of_methods_the_server_does_not_know_are_typed() {
         "{events}"
     );
     assert_eq!(events.as_array().unwrap().len(), 3, "{events}");
-    assert_form("events_read", &feed);
+    assert_form("opi_events_read", &feed);
     assert!(mcp.close().await.success());
 }

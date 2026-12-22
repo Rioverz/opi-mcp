@@ -144,7 +144,7 @@ fn function_address(symbols: &Symbols, name: &str) -> Result<u64, Failure> {
         [address] => Ok(address),
         [] => Err(Failure::argument(
             "symbol",
-            format!("no function {name} in the ELF; elf_symbols lists names"),
+            format!("no function {name} in the ELF; opi_elf_symbols lists names"),
         )),
         _ => {
             let listed: Vec<String> = addresses.into_iter().map(hex_value).collect();
@@ -282,29 +282,31 @@ fn timed_out_reply(last: Option<&SessionStatus>, timeout_ms: u64) -> Map<String,
 }
 
 pub(super) fn no_run(timeout_ms: u64) -> String {
-    format!("{}; debug_run lets it run", nothing_run(timeout_ms))
+    format!("{}; opi_debug_run lets it run", nothing_run(timeout_ms))
 }
 
 /// Timeout summary by the last state read, naming the next step
 fn timed_out(last: Option<&RunState>, timeout_ms: u64) -> String {
     match last {
         Some(RunState::Running) => {
-            format!("still running after {timeout_ms} ms: debug_halt then debug_stop_reason")
+            format!(
+                "still running after {timeout_ms} ms: opi_debug_halt then opi_debug_stop_reason"
+            )
         }
         Some(RunState::Recovering) => {
-            format!("still recovering after {timeout_ms} ms: debug_stop_reason shortly")
+            format!("still recovering after {timeout_ms} ms: opi_debug_stop_reason shortly")
         }
-        None => format!("no status within {timeout_ms} ms: debug_stop_reason"),
+        None => format!("no status within {timeout_ms} ms: opi_debug_stop_reason"),
         // A wait times out only while the core moves
         Some(RunState::Halted | RunState::Detached | RunState::LockedUp | RunState::Unknown(_)) => {
-            format!("{timeout_ms} ms passed: debug_stop_reason")
+            format!("{timeout_ms} ms passed: opi_debug_stop_reason")
         }
     }
 }
 
 fn may_remain(address: u64) -> String {
     format!(
-        "; breakpoint at {} may remain: breakpoint_clear",
+        "; breakpoint at {} may remain: opi_breakpoint_clear",
         hex_value(address)
     )
 }

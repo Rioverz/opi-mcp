@@ -366,12 +366,16 @@ fn each_action_names_its_next_step_and_a_flash_left_uncertain_adds_flash_program
     let cases: [(&str, &[&str], &[&str]); 10] = [
         ("retry", &[], &["same tool"]),
         ("retry_later", &[], &["same tool", "in a moment"]),
-        ("check_target", &["debug_stop_reason"], &[]),
-        ("acquire_control", &["session_acquire", "session_list"], &[]),
-        ("reattach", &["session_attach"], &[]),
+        ("check_target", &["opi_debug_stop_reason"], &[]),
+        (
+            "acquire_control",
+            &["opi_session_acquire", "opi_session_list"],
+            &[],
+        ),
+        ("reattach", &["opi_session_attach"], &[]),
         (
             "replug_probe",
-            &["probe_list", "session_attach"],
+            &["opi_probe_list", "opi_session_attach"],
             &["a person"],
         ),
         ("fix_request", &[], &["tool list"]),
@@ -398,14 +402,14 @@ fn each_action_names_its_next_step_and_a_flash_left_uncertain_adds_flash_program
             "{action}: {tailed}"
         );
     }
-    assert!(served.contains(&"flash_program"));
-    assert!(FLASH_AGAIN.contains("flash_program again"));
+    assert!(served.contains(&"opi_flash_program"));
+    assert!(FLASH_AGAIN.contains("opi_flash_program again"));
     for action in ["check_target", "replug_probe"] {
         let tailed = step_of(action, json!({"next_step": "flash.program"}));
         assert!(tailed.ends_with(FLASH_AGAIN), "{action}: {tailed}");
         for other in [json!({}), json!({"next_step": "flash.erase"})] {
             let step = step_of(action, other);
-            assert!(!step.contains("flash_program"), "{action}: {step}");
+            assert!(!step.contains("opi_flash_program"), "{action}: {step}");
         }
     }
     assert!(NO_CONTROL_BLOCK.chars().count() <= NEXT_STEP_MAX);
@@ -476,7 +480,9 @@ fn rtt_not_found_after_the_flash_keeps_its_action_text_unless_the_action_is_fix_
     }
     let json = rtt("fix_request").to_json();
     assert_eq!(json["next_step"], NO_CONTROL_BLOCK, "{json}");
-    assert!(NO_CONTROL_BLOCK.contains("rtt_read") && NO_CONTROL_BLOCK.contains("control block"));
+    assert!(
+        NO_CONTROL_BLOCK.contains("opi_rtt_read") && NO_CONTROL_BLOCK.contains("control block")
+    );
     assert_eq!(json["flash"], flash, "{json}");
     assert_eq!(json["action"], "fix_request", "{json}");
 }
@@ -609,7 +615,7 @@ fn a_gone_session_names_its_step_through_the_wrappers_unless_noted() {
     assert_eq!(other["next_step"], step_of("retry_later", json!({})));
     assert!(PICK_STEP.chars().count() <= NEXT_STEP_MAX);
     let retry = PICK_STEP.find("call the same tool again without session_id");
-    let list = PICK_STEP.find("session_list");
+    let list = PICK_STEP.find("opi_session_list");
     assert!(retry.is_some() && retry < list, "{PICK_STEP}");
     assert!(
         PICK_STEP.contains("ask first only before a write, flash or reset"),
@@ -662,7 +668,7 @@ fn a_marked_refusal_on_a_core_not_halted_names_debug_halt_unless_noted() {
     assert!(noted.get("next_step").is_none(), "{noted}");
     assert!(HALT_FIRST_STEP.chars().count() <= NEXT_STEP_MAX);
     assert!(
-        HALT_FIRST_STEP.contains("debug_halt halts it"),
+        HALT_FIRST_STEP.contains("opi_debug_halt halts it"),
         "{HALT_FIRST_STEP}"
     );
     assert!(
@@ -728,7 +734,7 @@ fn a_block_search_cut_names_control_block_within_the_step_bound() {
         summary.contains("search of RAM for the RTT block"),
         "{summary}"
     );
-    assert!(!summary.contains("debug_run"), "{summary}");
+    assert!(!summary.contains("opi_debug_run"), "{summary}");
     assert!(BLOCK_SEARCH.contains("control_block"));
     assert!(BLOCK_SEARCH.contains("_SEGGER_RTT"));
     assert!(
@@ -740,11 +746,11 @@ fn a_block_search_cut_names_control_block_within_the_step_bound() {
 
 #[test]
 fn a_tool_read_only_mode_hides_is_a_setup_step_for_a_person() {
-    let failure = Failure::ReadOnly("memory_write");
+    let failure = Failure::ReadOnly("opi_memory_write");
     let json = failure.to_json();
     assert_eq!(
         json["message"],
-        "memory_write is not run: this server runs read-only (--read-only)"
+        "opi_memory_write is not run: this server runs read-only (--read-only)"
     );
     assert_eq!(
         view_of(&failure),
@@ -1001,17 +1007,17 @@ fn own_samples() -> Vec<(&'static str, &'static str, Failure)> {
         (
             "read_only",
             "tool hidden by read-only mode",
-            Failure::ReadOnly("memory_write"),
+            Failure::ReadOnly("opi_memory_write"),
         ),
         (
             "busy",
             "another changing call runs on the session",
-            Failure::Busy("flash_program"),
+            Failure::Busy("opi_flash_program"),
         ),
         (
             "outcome_uncertain",
             "a change on the session ended with its outcome unknown",
-            Failure::OutcomeUncertain("flash_program"),
+            Failure::OutcomeUncertain("opi_flash_program"),
         ),
         ("flash.readback", "flash readback differs", flash(None)),
         (
@@ -1031,7 +1037,7 @@ fn own_samples() -> Vec<(&'static str, &'static str, Failure)> {
         ),
         (
             "after_flash",
-            "refusal after the flash of flash_and_run",
+            "refusal after the flash of opi_flash_and_run",
             known().after_flash(json!({"outcome": "verified"})),
         ),
         (

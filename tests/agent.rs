@@ -12,7 +12,7 @@ async fn an_agent_attaches_writes_reads_flashes_sees_the_flash_and_detaches() {
     let mut mcp = Mcp::reading(&url(&hub), &[dir.path()]);
     mcp.initialize().await;
 
-    let probes = mcp.ok("probe_list", json!({})).await;
+    let probes = mcp.ok("opi_probe_list", json!({})).await;
     assert!(
         probes["probes"]
             .as_array()
@@ -24,7 +24,7 @@ async fn an_agent_attaches_writes_reads_flashes_sees_the_flash_and_detaches() {
 
     let attached = mcp
         .ok(
-            "session_attach",
+            "opi_session_attach",
             json!({"probe": PROBE, "target": TARGET, "transport": "jtag"}),
         )
         .await;
@@ -34,13 +34,13 @@ async fn an_agent_attaches_writes_reads_flashes_sees_the_flash_and_detaches() {
         .to_owned();
 
     mcp.ok(
-        "memory_write",
+        "opi_memory_write",
         json!({"session_id": session, "address": RAM, "data": "a1b2c3d4"}),
     )
     .await;
     let block = mcp
         .ok(
-            "memory_read",
+            "opi_memory_read",
             json!({"session_id": session, "address": RAM, "length": 4}),
         )
         .await;
@@ -49,7 +49,7 @@ async fn an_agent_attaches_writes_reads_flashes_sees_the_flash_and_detaches() {
 
     let register = mcp
         .ok(
-            "register_read",
+            "opi_register_read",
             json!({"session_id": session, "name": "pc"}),
         )
         .await;
@@ -66,9 +66,9 @@ async fn an_agent_attaches_writes_reads_flashes_sees_the_flash_and_detaches() {
         "no flash.progress: lost {lost_count}, {events:?}"
     );
 
-    mcp.ok("session_detach", json!({"session_id": session}))
+    mcp.ok("opi_session_detach", json!({"session_id": session}))
         .await;
-    let list = mcp.ok("session_list", json!({})).await;
+    let list = mcp.ok("opi_session_list", json!({})).await;
     assert_eq!(list["sessions"], json!([]), "{list}");
 
     let lines = mcp.stdout_lines();

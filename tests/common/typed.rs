@@ -13,20 +13,20 @@ use super::{ToolResult, type_name};
 
 /// Tools whose success is typed, the other tools answer text only
 pub const TYPED_TOOLS: [&str; 14] = [
-    "target_list",
-    "session_acquire",
-    "session_detach",
-    "debug_halt",
-    "debug_run",
-    "debug_reset",
-    "register_read",
-    "memory_read",
-    "memory_write",
-    "flash_program",
-    "events_read",
-    "breakpoint_set",
-    "breakpoint_clear",
-    "rtt_read",
+    "opi_target_list",
+    "opi_session_acquire",
+    "opi_session_detach",
+    "opi_debug_halt",
+    "opi_debug_run",
+    "opi_debug_reset",
+    "opi_register_read",
+    "opi_memory_read",
+    "opi_memory_write",
+    "opi_flash_program",
+    "opi_events_read",
+    "opi_breakpoint_set",
+    "opi_breakpoint_clear",
+    "opi_rtt_read",
 ];
 
 /// Dialect a tool schema names

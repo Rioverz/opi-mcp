@@ -1,9 +1,9 @@
 <!--
-  Read-only eval for opi-mcp: 10 questions a client answers with elf_symbols and target_list.
+  Read-only eval for opi-mcp: 10 questions a client answers with opi_elf_symbols and opi_target_list.
   No question needs a probe, a session or a board.
 
   To run it:
-  - Start opi-mcp with its allow-read flag naming this folder, so elf_symbols can read sample.elf.
+  - Start opi-mcp with its allow-read flag naming this folder, so opi_elf_symbols can read sample.elf.
   - Have opi-hub running with no probe connected and its user-target-dir flag naming an empty folder.
     A user target file can change the family or provenance that questions 9 and 10 ask for.
 

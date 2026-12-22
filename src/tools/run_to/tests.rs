@@ -16,13 +16,13 @@ fn a_timeout_names_the_next_step_by_the_last_state() {
     for (last, summary) in [
         (
             Some(RunState::Running),
-            "still running after 500 ms: debug_halt then debug_stop_reason",
+            "still running after 500 ms: opi_debug_halt then opi_debug_stop_reason",
         ),
         (
             Some(RunState::Recovering),
-            "still recovering after 500 ms: debug_stop_reason shortly",
+            "still recovering after 500 ms: opi_debug_stop_reason shortly",
         ),
-        (None, "no status within 500 ms: debug_stop_reason"),
+        (None, "no status within 500 ms: opi_debug_stop_reason"),
     ] {
         assert_eq!(timed_out(last.as_ref(), 500), summary);
     }
@@ -53,7 +53,7 @@ fn the_pc_is_at_an_address_or_its_even_half_word() {
 fn a_refused_clear_names_the_address_and_the_tool() {
     assert_eq!(
         may_remain(0x0800_0260),
-        "; breakpoint at 0x08000260 may remain: breakpoint_clear"
+        "; breakpoint at 0x08000260 may remain: opi_breakpoint_clear"
     );
 }
 
@@ -81,7 +81,7 @@ fn a_noted_refusal_clears_as_the_bare_refusal() {
 fn no_run_says_the_target_is_halted() {
     assert_eq!(
         no_run(1),
-        "1 ms passed before the run: nothing was run, the target is halted; debug_run lets it run"
+        "1 ms passed before the run: nothing was run, the target is halted; opi_debug_run lets it run"
     );
 }
 

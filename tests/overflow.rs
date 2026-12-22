@@ -109,7 +109,7 @@ async fn after_an_overflow_the_server_subscribes_again_counts_the_gap_and_keeps_
     let start = Instant::now();
     let mut lost = 0;
     let events = loop {
-        let feed = mcp.ok("events_read", json!({})).await;
+        let feed = mcp.ok("opi_events_read", json!({})).await;
         lost += feed["lost"].as_u64().unwrap();
         let events = feed["events"].as_array().unwrap().clone();
         if !events.is_empty() {

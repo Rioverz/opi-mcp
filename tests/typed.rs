@@ -33,7 +33,7 @@ const BOARD_ACK: [&str; 7] = [
 /// ? for one the answer may leave out, null for one it writes as null
 const MEMBERS: [(&str, &[&str]); 14] = [
     (
-        "target_list",
+        "opi_target_list",
         &[
             "next_offset?: integer",
             "offset: integer",
@@ -46,7 +46,7 @@ const MEMBERS: [(&str, &[&str]); 14] = [
         ],
     ),
     (
-        "session_acquire",
+        "opi_session_acquire",
         &[
             "client_id: null|string",
             "connection_id: integer",
@@ -55,7 +55,7 @@ const MEMBERS: [(&str, &[&str]); 14] = [
         ],
     ),
     (
-        "session_detach",
+        "opi_session_detach",
         &[
             "initial_state: string",
             "ok: boolean",
@@ -66,15 +66,15 @@ const MEMBERS: [(&str, &[&str]); 14] = [
             "target_state_uncertain: boolean",
         ],
     ),
-    ("debug_halt", &ACK),
-    ("debug_run", &ACK),
-    ("debug_reset", &BOARD_ACK),
+    ("opi_debug_halt", &ACK),
+    ("opi_debug_run", &ACK),
+    ("opi_debug_reset", &BOARD_ACK),
     (
-        "register_read",
+        "opi_register_read",
         &["available: boolean", "name: string", "value: string"],
     ),
     (
-        "memory_read",
+        "opi_memory_read",
         &[
             "address: string",
             "data: string",
@@ -83,9 +83,9 @@ const MEMBERS: [(&str, &[&str]); 14] = [
             "words[]: string",
         ],
     ),
-    ("memory_write", &BOARD_ACK),
+    ("opi_memory_write", &BOARD_ACK),
     (
-        "flash_program",
+        "opi_flash_program",
         &[
             "affected_address: null|string",
             "affected_region: null|string",
@@ -103,7 +103,7 @@ const MEMBERS: [(&str, &[&str]); 14] = [
         ],
     ),
     (
-        "events_read",
+        "opi_events_read",
         &[
             "events: array",
             "events[].method: string",
@@ -113,10 +113,10 @@ const MEMBERS: [(&str, &[&str]); 14] = [
             "lost_unknown: boolean",
         ],
     ),
-    ("breakpoint_set", &ACK),
-    ("breakpoint_clear", &ACK),
+    ("opi_breakpoint_set", &ACK),
+    ("opi_breakpoint_clear", &ACK),
     (
-        "rtt_read",
+        "opi_rtt_read",
         &[
             "attached: boolean|null",
             "busy?: boolean",
@@ -163,7 +163,7 @@ async fn exactly_the_fixed_shape_tools_have_an_output_schema() {
 async fn each_output_schema_has_the_members_types_and_marks_of_the_code() {
     let schemas = served().await;
     assert_eq!(BTreeMap::from(MEMBERS).len(), TYPED_TOOLS.len());
-    let error = schema_of(&schemas, "target_list").error();
+    let error = schema_of(&schemas, "opi_target_list").error();
     for (tool, members) in MEMBERS {
         assert_eq!(schema_of(&schemas, tool).error(), error, "{tool}: error");
         assert_eq!(schema_of(&schemas, tool).members(), members, "{tool}");
@@ -270,61 +270,68 @@ async fn each_fixed_shape_success_is_structured_and_its_text_is_the_same_json() 
 
     // First read of the session holds the reader, the second finds it busy
     let held = with(json!({"timeout_ms": HELD_READ_MS}));
-    let held = checked.mcp.send_call("rtt_read", held).await;
+    let held = checked.mcp.send_call("opi_rtt_read", held).await;
     tokio::time::sleep(WAITING).await;
     let queued = with(json!({"timeout_ms": SHORT_WAIT_MS}));
-    let queued = checked.ok("rtt_read", queued).await;
+    let queued = checked.ok("opi_rtt_read", queued).await;
     assert_eq!(queued["busy"], true, "{queued}");
     // No reply was read, so the members opi-hub fills are null
     for member in ["next", "epoch", "attached"] {
         assert_eq!(queued[member], Value::Null, "{queued}");
     }
-    let held = checked.answered(held, "rtt_read").await;
+    let held = checked.answered(held, "opi_rtt_read").await;
     assert!(held.get("busy").is_none(), "{held}");
 
     let all = checked
-        .ok("target_list", json!({"query": TARGET, "limit": 100}))
+        .ok("opi_target_list", json!({"query": TARGET, "limit": 100}))
         .await;
     assert!(all.get("next_offset").is_none(), "{all}");
-    let page = checked.ok("target_list", json!({"limit": 1})).await;
+    let page = checked.ok("opi_target_list", json!({"limit": 1})).await;
     assert_eq!(page["next_offset"], 1, "{page}");
-    checked.ok("session_acquire", on.clone()).await;
-    checked.ok("debug_halt", on.clone()).await;
+    checked.ok("opi_session_acquire", on.clone()).await;
+    checked.ok("opi_debug_halt", on.clone()).await;
     checked
-        .ok("register_read", with(json!({"name": "pc"})))
+        .ok("opi_register_read", with(json!({"name": "pc"})))
         .await;
     checked
-        .ok("memory_read", with(json!({"address": RAM, "length": 5})))
+        .ok(
+            "opi_memory_read",
+            with(json!({"address": RAM, "length": 5})),
+        )
         .await;
     let written = checked
-        .ok("memory_write", write_on(json!(rig.session), None))
+        .ok("opi_memory_write", write_on(json!(rig.session), None))
         .await;
     assert!(written["board"]["serial"].is_string(), "{written}");
     let flash = flash_on(json!(rig.session), &image, None);
-    checked.ok("flash_program", flash.clone()).await;
+    checked.ok("opi_flash_program", flash.clone()).await;
     let erased = checked
-        .ok("flash_program", merged(flash, &json!({"erase": true})))
+        .ok("opi_flash_program", merged(flash, &json!({"erase": true})))
         .await;
     assert_eq!(erased["erased"], true, "{erased}");
-    checked.ok("debug_reset", with(json!({"halt": true}))).await;
-    checked.ok("debug_run", with(json!({"step": true}))).await;
-    checked.ok("debug_run", on.clone()).await;
-    let feed = checked.ok("events_read", json!({})).await;
+    checked
+        .ok("opi_debug_reset", with(json!({"halt": true})))
+        .await;
+    checked
+        .ok("opi_debug_run", with(json!({"step": true})))
+        .await;
+    checked.ok("opi_debug_run", on.clone()).await;
+    let feed = checked.ok("opi_events_read", json!({})).await;
     assert_ne!(feed["events"], json!([]), "{feed}");
 
     // Text-only tools on the same server
-    for tool in ["hub_status", "probe_list", "session_list"] {
+    for tool in ["opi_hub_status", "opi_probe_list", "opi_session_list"] {
         checked.ok(tool, json!({})).await;
     }
-    checked.ok("debug_stop_reason", on.clone()).await;
-    checked.ok("session_detach", on).await;
+    checked.ok("opi_debug_stop_reason", on.clone()).await;
+    checked.ok("opi_session_detach", on).await;
 
     let breakpoints = hub(&BREAKPOINTS).await;
     let mut mcp = Mcp::at(&url(&breakpoints));
     mcp.initialize().await;
     let session = attached(&mut mcp, json!({})).await;
     let mut second = Checked::new(mcp).await;
-    for tool in ["breakpoint_set", "breakpoint_clear"] {
+    for tool in ["opi_breakpoint_set", "opi_breakpoint_clear"] {
         let at = json!({"session_id": session, "address": BP});
         second.ok(tool, at).await;
     }
@@ -346,11 +353,11 @@ async fn a_failure_of_a_fixed_shape_tool_keeps_its_error_shape() {
     // One failure opi-hub answers, one the server finds itself
     for (tool, arguments, member) in [
         (
-            "register_read",
+            "opi_register_read",
             json!({"session_id": UNKNOWN, "name": "pc"}),
             "code",
         ),
-        ("target_list", json!({"limit": 0}), "argument"),
+        ("opi_target_list", json!({"limit": 0}), "argument"),
     ] {
         let result = mcp.call(tool, arguments).await;
         assert!(result.is_error(), "{tool}: {}", result.0);
@@ -362,7 +369,7 @@ async fn a_failure_of_a_fixed_shape_tool_keeps_its_error_shape() {
     assert!(mcp.close().await.success());
 }
 
-/// Refusal of a `target_list` page size, as it was before the schemas
+/// Refusal of a `opi_target_list` page size, as it was before the schemas
 const LIMIT_REFUSED: &str = r#"{"action":"fix_request","argument":"limit","detail":null,"message":"argument `limit`: 0 is not from 1 to 200; nothing was sent to opi-hub","next_step":"change the call as the message says; the tool list shows each tool's arguments","origin":null,"reason":null,"target_state_uncertain":false}"#;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -373,21 +380,25 @@ async fn each_fixed_shape_failure_fits_the_schema_a_client_checks_it_against() {
     mcp.initialize().await;
     let schemas = output_schemas(&mcp.tools().await);
 
-    let refused = mcp.call("target_list", json!({"limit": 0})).await;
-    assert_error_form_of("target_list", schemas["target_list"].as_ref(), &refused);
+    let refused = mcp.call("opi_target_list", json!({"limit": 0})).await;
+    assert_error_form_of(
+        "opi_target_list",
+        schemas["opi_target_list"].as_ref(),
+        &refused,
+    );
     assert_eq!(refused.text(), LIMIT_REFUSED);
 
     // No opi-hub listens, so every call fails to connect
     let on = |extra: Value| merged(json!({"session_id": UNKNOWN}), &extra);
     for tool in TYPED_TOOLS {
         let arguments = match tool {
-            "target_list" | "events_read" => json!({}),
-            "register_read" => on(json!({"name": "pc"})),
-            "memory_read" => on(json!({"address": RAM, "length": 4})),
-            "memory_write" => write_on(json!(UNKNOWN), None),
-            "flash_program" => flash_on(json!(UNKNOWN), &image, None),
-            "breakpoint_set" | "breakpoint_clear" => on(json!({"address": BP})),
-            "rtt_read" => on(json!({"timeout_ms": SHORT_WAIT_MS})),
+            "opi_target_list" | "opi_events_read" => json!({}),
+            "opi_register_read" => on(json!({"name": "pc"})),
+            "opi_memory_read" => on(json!({"address": RAM, "length": 4})),
+            "opi_memory_write" => write_on(json!(UNKNOWN), None),
+            "opi_flash_program" => flash_on(json!(UNKNOWN), &image, None),
+            "opi_breakpoint_set" | "opi_breakpoint_clear" => on(json!({"address": BP})),
+            "opi_rtt_read" => on(json!({"timeout_ms": SHORT_WAIT_MS})),
             _ => on(json!({})),
         };
         let result = mcp.call(tool, arguments).await;
@@ -407,11 +418,12 @@ async fn a_cancelled_events_read_gets_no_answer_and_the_next_call_is_typed() {
     let mut rig = rtt_rig_unattached(&["rtt"], &[]).await;
     // The first call waits for the connection's subscribe
     rig.frames.hold_once("session.subscribe", "", HOLD_CHANGE);
-    let waiting = cancel_in_the_hold(&mut rig, "events_read", json!({}), "session.subscribe").await;
+    let waiting =
+        cancel_in_the_hold(&mut rig, "opi_events_read", json!({}), "session.subscribe").await;
     let next = json!({"query": TARGET});
-    let found = rig.mcp.ok("target_list", next).await;
+    let found = rig.mcp.ok("opi_target_list", next).await;
     assert_ne!(found["total"], 0, "{found}");
-    unanswered(&mut rig.mcp, waiting, "events_read").await;
+    unanswered(&mut rig.mcp, waiting, "opi_events_read").await;
     assert!(rig.mcp.close().await.success());
 }
 

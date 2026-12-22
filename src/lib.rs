@@ -37,9 +37,10 @@ a usage error), else OPI_HUB_URL. With OPI_HUB_KEY_FILE set, that key file and
 its saved pins (opi hub trust saves them) reach the URL, and a key file with no
 URL is a usage error; else the URL with the key in the hub's run directory;
 else the hub named in its run directory (OPI_HUB_DATA_DIR, else the user's).
-flash_program, flash_and_run, elf_symbols, debug_stop_reason and debug_run_to
-read files only inside the --allow-read folders; with none they read no file.
-flash_program and flash_and_run refuse a failed target check unless a
+opi_flash_program, opi_flash_and_run, opi_elf_symbols, opi_debug_stop_reason
+and opi_debug_run_to read files only inside the --allow-read folders; with none
+they read no file.
+opi_flash_program and opi_flash_and_run refuse a failed target check unless a
 --accept-failed-checks pair names the session's probe and target; the call then
 also sends accept_failed_checks.
 --read-only lists and runs only the tools that read; it refuses
@@ -111,13 +112,13 @@ pub async fn run(
     };
     if allow_read.is_empty() {
         eprintln!(
-            "opi-mcp: no --allow-read folder; flash_program, flash_and_run, elf_symbols, \
-             debug_stop_reason and debug_run_to read no file"
+            "opi-mcp: no --allow-read folder; opi_flash_program, opi_flash_and_run, opi_elf_symbols, \
+             opi_debug_stop_reason and opi_debug_run_to read no file"
         );
     } else {
         eprintln!(
-            "opi-mcp: flash_program, flash_and_run, elf_symbols, debug_stop_reason and \
-             debug_run_to read files only inside: {}",
+            "opi-mcp: opi_flash_program, opi_flash_and_run, opi_elf_symbols, opi_debug_stop_reason and \
+             opi_debug_run_to read files only inside: {}",
             folders.describe()
         );
     }

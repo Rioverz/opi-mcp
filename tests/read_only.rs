@@ -76,17 +76,20 @@ async fn every_tool_the_default_list_marks_as_changing_is_refused_without_a_conn
 async fn a_write_flash_reset_halt_or_attach_is_refused_and_the_target_keeps_its_bytes() {
     let (_hub, frames, mut mcp) = held_bench_with(&["success"], read_only_server).await;
     let before = mcp
-        .ok("memory_read", unnamed("memory_read", READ_WAIT_MS))
+        .ok("opi_memory_read", unnamed("opi_memory_read", READ_WAIT_MS))
         .await["data"]
         .clone();
     assert_ne!(before, write()["data"], "the write would not show");
 
     let changes = [
-        ("memory_write", write()),
-        ("flash_program", json!({"path": "firmware.bin"})),
-        ("debug_reset", json!({})),
-        ("debug_halt", json!({})),
-        ("session_attach", json!({"probe": PROBE, "target": TARGET})),
+        ("opi_memory_write", write()),
+        ("opi_flash_program", json!({"path": "firmware.bin"})),
+        ("opi_debug_reset", json!({})),
+        ("opi_debug_halt", json!({})),
+        (
+            "opi_session_attach",
+            json!({"probe": PROBE, "target": TARGET}),
+        ),
     ];
     for (tool, arguments) in changes {
         let mark = frames.mark();
@@ -94,7 +97,7 @@ async fn a_write_flash_reset_halt_or_attach_is_refused_and_the_target_keeps_its_
         assert_eq!(frames.since(mark), Vec::<String>::new(), "{tool} sent");
     }
     assert_eq!(
-        mcp.ok("memory_read", unnamed("memory_read", READ_WAIT_MS))
+        mcp.ok("opi_memory_read", unnamed("opi_memory_read", READ_WAIT_MS))
             .await["data"],
         before
     );
@@ -104,12 +107,12 @@ async fn a_write_flash_reset_halt_or_attach_is_refused_and_the_target_keeps_its_
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reads_run_and_a_read_with_no_session_watches_without_control() {
     let (_hub, frames, mut mcp) = held_bench_with(&["success"], read_only_server).await;
-    let probes = mcp.ok("probe_list", json!({})).await;
+    let probes = mcp.ok("opi_probe_list", json!({})).await;
     assert!(probes.to_string().contains(PROBE), "{probes}");
-    mcp.ok("memory_read", unnamed("memory_read", READ_WAIT_MS))
+    mcp.ok("opi_memory_read", unnamed("opi_memory_read", READ_WAIT_MS))
         .await;
     assert_eq!(count(&frames.sent(), "session.attach"), 1);
-    let listed = mcp.ok("session_list", json!({})).await;
+    let listed = mcp.ok("opi_session_list", json!({})).await;
     let sessions = listed["sessions"].as_array().unwrap();
     assert_eq!(sessions.len(), 1, "{listed}");
     assert!(sessions[0]["controller"].is_null(), "{listed}");

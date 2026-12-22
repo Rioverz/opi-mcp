@@ -80,14 +80,14 @@ async fn first_line_only(rig: &mut Rig) {
     let first = rig
         .mcp
         .ok(
-            "rtt_read",
+            "opi_rtt_read",
             json!({"session_id": rig.session, "max_bytes": 7, "timeout_ms": LONG_WAIT_MS}),
         )
         .await;
     assert_eq!(first["text"], "tick 0\n", "{first}");
     assert_eq!(first["epoch"], 1, "{first}");
     // The core runs, so the opi-hub ring took the unread ticks
-    let list = rig.mcp.ok("session_list", json!({})).await;
+    let list = rig.mcp.ok("opi_session_list", json!({})).await;
     assert_eq!(list["sessions"][0]["run_state"], "running", "{list}");
 }
 
@@ -103,7 +103,7 @@ async fn the_first_lines_of_the_new_image_come_in_one_call() {
     let result = rig
         .mcp
         .call(
-            "flash_and_run",
+            "opi_flash_and_run",
             arguments(&rig.session, &path, &json!({"idle_ms": IDLE_MS})),
         )
         .await;
@@ -115,7 +115,7 @@ async fn the_first_lines_of_the_new_image_come_in_one_call() {
     assert_eq!(reply["skipped"], 0, "{reply}");
     assert_eq!(
         reply["summary"],
-        "flashed 64 bytes, verified; target running: rtt_read from next for more"
+        "flashed 64 bytes, verified; target running: opi_rtt_read from next for more"
     );
     let bytes = result.text().len();
     assert!(bytes < FIRST_LINES_BUDGET, "{bytes} bytes: {reply}");
@@ -129,7 +129,7 @@ async fn the_first_lines_of_the_new_image_come_in_one_call() {
         "{:?}",
         log_lines(&rig.log)
     );
-    // One attach of the new image, as flash_program then rtt_read
+    // One attach of the new image, as opi_flash_program then opi_rtt_read
     assert_eq!(
         commands(&rig.log, "rtt_attach"),
         attaches + 1,
@@ -140,7 +140,7 @@ async fn the_first_lines_of_the_new_image_come_in_one_call() {
     let next = rig
         .mcp
         .ok(
-            "rtt_read",
+            "opi_rtt_read",
             json!({"session_id": rig.session, "from": reply["next"],
                 "timeout_ms": SHORT_WAIT_MS, "idle_ms": IDLE_MS}),
         )
@@ -157,7 +157,7 @@ async fn a_flash_and_run_with_no_text_keeps_the_reader_for_the_next_read() {
     let reply = rig
         .mcp
         .ok(
-            "flash_and_run",
+            "opi_flash_and_run",
             arguments(&rig.session, &path, &json!({"idle_ms": IDLE_MS})),
         )
         .await;
@@ -166,7 +166,7 @@ async fn a_flash_and_run_with_no_text_keeps_the_reader_for_the_next_read() {
     let mark = rig.frames.mark();
     rig.mcp
         .ok(
-            "rtt_read",
+            "opi_rtt_read",
             json!({"session_id": rig.session, "timeout_ms": SHORT_WAIT_MS}),
         )
         .await;
@@ -184,7 +184,7 @@ async fn an_old_epochs_text_never_matches() {
     let reply = rig
         .mcp
         .ok(
-            "flash_and_run",
+            "opi_flash_and_run",
             arguments(&rig.session, &path, &json!({"text": "tick 1"})),
         )
         .await;
@@ -195,8 +195,8 @@ async fn an_old_epochs_text_never_matches() {
     assert_eq!(reply["flash"]["outcome"], "verified", "{reply}");
     assert_eq!(
         reply["summary"],
-        "flashed 64 bytes, verified; \"tick 1\" seen; target running: rtt_read for more, \
-         debug_halt to stop; halt: true stops the core on the match"
+        "flashed 64 bytes, verified; \"tick 1\" seen; target running: opi_rtt_read for more, \
+         opi_debug_halt to stop; halt: true stops the core on the match"
     );
     assert_eq!(commands(&rig.log, "halt"), 0);
     assert!(rig.mcp.close().await.success());
@@ -212,7 +212,7 @@ async fn a_found_with_halt_halts_right_after_the_matching_read() {
     let reply = rig
         .mcp
         .ok(
-            "flash_and_run",
+            "opi_flash_and_run",
             arguments(
                 &rig.session,
                 &path,
@@ -247,7 +247,7 @@ async fn a_text_never_printed_times_out_and_leaves_it_running() {
     let reply = rig
         .mcp
         .ok(
-            "flash_and_run",
+            "opi_flash_and_run",
             arguments(
                 &rig.session,
                 &path,
@@ -275,7 +275,7 @@ async fn a_breakpoint_stop_before_the_text_answers_with_the_stop() {
     let reply = rig
         .mcp
         .ok(
-            "flash_and_run",
+            "opi_flash_and_run",
             arguments(&rig.session, &path, &json!({"text": NEVER})),
         )
         .await;
@@ -297,13 +297,16 @@ async fn fails_as_flash_program(scenario: &str) {
         held_bench_with(&[scenario], |url| Mcp::reading(url, &[dir.path()])).await;
     let session = attached(&mut mcp, scenario_chip()).await;
     let expected = mcp
-        .call("flash_program", flash_program_arguments(&session, &path))
+        .call(
+            "opi_flash_program",
+            flash_program_arguments(&session, &path),
+        )
         .await;
     assert!(expected.is_error(), "{}", expected.0);
 
     let mark = frames.mark();
     let result = mcp
-        .call("flash_and_run", arguments(&session, &path, &json!({})))
+        .call("opi_flash_and_run", arguments(&session, &path, &json!({})))
         .await;
     assert!(result.is_error(), "{}", result.0);
     let (mut got, mut want) = (result.json(), expected.json());
@@ -339,11 +342,14 @@ async fn fails_after_the_flash(extra: &Value) {
     mcp.initialize().await;
     let session = attached(&mut mcp, scenario_chip()).await;
     let mut expected = mcp
-        .ok("flash_program", flash_program_arguments(&session, &path))
+        .ok(
+            "opi_flash_program",
+            flash_program_arguments(&session, &path),
+        )
         .await;
 
     let result = mcp
-        .call("flash_and_run", arguments(&session, &path, extra))
+        .call("opi_flash_and_run", arguments(&session, &path, extra))
         .await;
     assert!(result.is_error(), "{}", result.0);
     let mut error = result.json();
@@ -354,7 +360,7 @@ async fn fails_after_the_flash(extra: &Value) {
 
     let read = mcp
         .call(
-            "rtt_read",
+            "opi_rtt_read",
             json!({"session_id": session, "timeout_ms": SHORT_WAIT_MS}),
         )
         .await;
@@ -373,7 +379,7 @@ async fn fails_after_the_flash(extra: &Value) {
     assert_eq!(error["data"]["code"], "rtt_not_found", "{error}");
     let step = error["next_step"].as_str().unwrap_or_default();
     assert!(
-        step.contains("rtt_read") && step.contains("control block"),
+        step.contains("opi_rtt_read") && step.contains("control block"),
         "{error}"
     );
     assert!(mcp.close().await.success());
@@ -428,11 +434,11 @@ async fn bad_arguments_are_refused_before_any_hub_call() {
     ];
     for (extra, name, problem) in cases {
         let call = arguments(&session, &path, &extra);
-        refused(&mut mcp, "flash_and_run", call, name, problem).await;
+        refused(&mut mcp, "opi_flash_and_run", call, name, problem).await;
     }
     let result = mcp
         .call(
-            "flash_and_run",
+            "opi_flash_and_run",
             arguments(&session, &path, &json!({"text": ""})),
         )
         .await;
@@ -458,7 +464,7 @@ async fn unread_text_behind_a_kept_cursor_is_skipped() {
     let refused = rig
         .mcp
         .call(
-            "flash_and_run",
+            "opi_flash_and_run",
             arguments(
                 &rig.session,
                 &path,
@@ -472,7 +478,7 @@ async fn unread_text_behind_a_kept_cursor_is_skipped() {
     let reply = rig
         .mcp
         .ok(
-            "flash_and_run",
+            "opi_flash_and_run",
             arguments(&rig.session, &path, &json!({"idle_ms": IDLE_MS})),
         )
         .await;
@@ -496,7 +502,7 @@ async fn with_no_read_before_only_the_epoch_after_the_flash_is_taken() {
     let reply = rig
         .mcp
         .ok(
-            "flash_and_run",
+            "opi_flash_and_run",
             arguments(&rig.session, &path, &json!({"idle_ms": IDLE_MS})),
         )
         .await;
@@ -516,7 +522,7 @@ async fn a_cancel_in_the_rtt_wait_frees_the_reader_and_the_next_read_is_on_time(
     let waiting = rig
         .mcp
         .send_call(
-            "flash_and_run",
+            "opi_flash_and_run",
             arguments(&rig.session, &path, &json!({"text": NEVER})),
         )
         .await;
@@ -524,7 +530,8 @@ async fn a_cancel_in_the_rtt_wait_frees_the_reader_and_the_next_read_is_on_time(
     tokio::time::sleep(QUIET).await;
     let started = Instant::now();
     rig.mcp.cancel(waiting).await;
-    let next = next_read_on_time_and_no_answer(&mut rig, "flash_and_run", waiting, started).await;
+    let next =
+        next_read_on_time_and_no_answer(&mut rig, "opi_flash_and_run", waiting, started).await;
     assert!(next["epoch"].as_u64() >= Some(2), "{next}");
     assert!(rig.mcp.close().await.success());
 }
@@ -543,14 +550,14 @@ async fn a_second_client_reading_first_takes_none_of_the_new_lines_away() {
     let waiting = rig
         .mcp
         .send_call(
-            "flash_and_run",
+            "opi_flash_and_run",
             arguments(&rig.session, &path, &json!({"idle_ms": IDLE_MS})),
         )
         .await;
     until_logged(&rig.log, "rtt_attach", 2).await;
     let seen = other
         .ok(
-            "rtt_read",
+            "opi_rtt_read",
             json!({"session_id": rig.session, "timeout_ms": LONG_WAIT_MS, "idle_ms": IDLE_MS}),
         )
         .await;
@@ -558,7 +565,7 @@ async fn a_second_client_reading_first_takes_none_of_the_new_lines_away() {
     assert_eq!(seen["text"], TICKS, "{seen}");
     // Read while the flash answer, and so the first read of the tool, waits
     assert!(started.elapsed() < HOLD_CHANGE, "{seen}");
-    let reply = rig.mcp.call_answer(waiting, "flash_and_run").await;
+    let reply = rig.mcp.call_answer(waiting, "opi_flash_and_run").await;
     assert!(!reply.is_error(), "{}", reply.0);
     let reply = reply.json();
     assert_eq!(reply["text"], TICKS, "{reply}");
@@ -578,7 +585,7 @@ async fn a_slow_flash_answer_does_not_eat_the_rtt_wait() {
     let reply = rig
         .mcp
         .ok(
-            "flash_and_run",
+            "opi_flash_and_run",
             arguments(
                 &rig.session,
                 &path,
@@ -607,7 +614,7 @@ async fn slow_flash_searching(text: &str) -> (Value, Duration) {
         &json!({"text": text, "timeout_ms": SHORT_WAIT_MS}),
     );
     let started = Instant::now();
-    let reply = rig.mcp.ok("flash_and_run", call).await;
+    let reply = rig.mcp.ok("opi_flash_and_run", call).await;
     let elapsed = started.elapsed();
     assert_eq!(reply["flash"]["outcome"], "verified", "{reply}");
     rig.frames.release();
@@ -632,7 +639,7 @@ async fn with_no_text_a_held_rtt_read_is_cut_one_read_floor_after_timeout_ms() {
     let reply = rig
         .mcp
         .ok(
-            "flash_and_run",
+            "opi_flash_and_run",
             arguments(&rig.session, &path, &json!({"timeout_ms": SHORT_WAIT_MS})),
         )
         .await;
@@ -660,14 +667,14 @@ async fn held_ends_on_time(method: &str, skip: usize) {
     let summary = format!(
         "flashed 64 bytes, verified; \"{NEVER}\" not seen after {SHORT_WAIT_MS} ms; target running"
     );
-    common::held_ends_on_time(rig, method, skip, "flash_and_run", arguments, &summary).await;
+    common::held_ends_on_time(rig, method, skip, "opi_flash_and_run", arguments, &summary).await;
 }
 
 /// One read of the flood so the reader holds a live subscription
 async fn drained_flood(rig: &mut Rig) {
     rig.mcp
         .ok(
-            "rtt_read",
+            "opi_rtt_read",
             json!({"session_id": rig.session, "max_bytes": 64, "timeout_ms": LONG_WAIT_MS}),
         )
         .await;
@@ -695,7 +702,7 @@ async fn a_failed_epoch_query_closes_the_reader_before_the_flash() {
     let reply = rig
         .mcp
         .ok(
-            "flash_and_run",
+            "opi_flash_and_run",
             arguments(&rig.session, &path, &json!({"idle_ms": IDLE_MS})),
         )
         .await;
@@ -722,7 +729,7 @@ async fn flash_with_the_epoch_query_held(
     rig.frames.hold_once("rtt.subscribe", &rig.session, hold);
     let call = arguments(&rig.session, path, &json!({"idle_ms": IDLE_MS}));
     let started = Instant::now();
-    let (mark, id) = send_into_the_hold(rig, "flash_and_run", call, "rtt.subscribe").await;
+    let (mark, id) = send_into_the_hold(rig, "opi_flash_and_run", call, "rtt.subscribe").await;
     (mark, started, id)
 }
 
@@ -736,7 +743,7 @@ async fn a_held_epoch_query_is_cut_one_read_floor_after_the_start_and_the_flash_
     let took = started.elapsed();
     assert!(took >= Duration::from_millis(READ_FLOOR_MS), "{took:?}");
     assert!(took < READ_END_BOUND, "{took:?}");
-    let result = rig.mcp.call_answer(flashing, "flash_and_run").await;
+    let result = rig.mcp.call_answer(flashing, "opi_flash_and_run").await;
     assert!(!result.is_error(), "{}", result.0);
     let reply = result.json();
     assert_eq!(reply["flash"]["outcome"], "verified", "{reply}");
@@ -770,7 +777,8 @@ async fn a_cancel_while_the_epoch_query_is_held_flashes_nothing_and_frees_the_re
         log_lines(&rig.log)
     );
     let next =
-        next_read_on_time_and_no_answer(&mut rig, "flash_and_run", waiting, Instant::now()).await;
+        next_read_on_time_and_no_answer(&mut rig, "opi_flash_and_run", waiting, Instant::now())
+            .await;
     assert_eq!(next["stopped"], "idle", "{next}");
     assert!(rig.mcp.close().await.success());
 }
@@ -788,7 +796,7 @@ async fn a_cancel_in_the_connect_before_the_flash_flashes_nothing_and_keeps_the_
     cancel_already_held(&mut rig, flashing).await;
     // Reader kept, so next read sends no subscribe before its read
     let next_mark = rig.frames.mark();
-    next_read_on_time_and_no_answer(&mut rig, "flash_and_run", flashing, Instant::now()).await;
+    next_read_on_time_and_no_answer(&mut rig, "opi_flash_and_run", flashing, Instant::now()).await;
     let sent = rtt_only(&rig.frames.since(next_mark));
     assert_eq!(
         sent.first().map(String::as_str),
@@ -811,7 +819,7 @@ async fn a_cut_first_read_keeps_the_first_epoch_of_the_new_image() {
     let reply = rig
         .mcp
         .ok(
-            "flash_and_run",
+            "opi_flash_and_run",
             arguments(&rig.session, &path, &json!({"idle_ms": IDLE_MS})),
         )
         .await;
@@ -833,7 +841,7 @@ async fn a_changed_block_sends_nothing_before_the_flash() {
     let reply = rig
         .mcp
         .ok(
-            "flash_and_run",
+            "opi_flash_and_run",
             arguments(
                 &rig.session,
                 &path,
@@ -854,7 +862,7 @@ async fn the_tool_is_listed_with_the_flash_arguments() {
     let mut mcp = Mcp::at(&url(&hub));
     mcp.initialize().await;
     let tools = mcp.tools().await;
-    let tool = tool_named(&tools, "flash_and_run");
+    let tool = tool_named(&tools, "opi_flash_and_run");
     let required = &tool["inputSchema"]["required"];
     assert_eq!(*required, json!(["path", "format", "timeout_ms"]), "{tool}");
     assert_eq!(tool["annotations"]["destructiveHint"], true, "{tool}");
@@ -878,7 +886,7 @@ fn picked(path: &str, timeout_ms: u64) -> Value {
 async fn cut_before_the_flash(rig: &mut Rig, arguments: Value) -> Value {
     let mark = rig.frames.mark();
     let started = Instant::now();
-    let result = rig.mcp.call("flash_and_run", arguments).await;
+    let result = rig.mcp.call("opi_flash_and_run", arguments).await;
     let took = started.elapsed();
     assert!(took >= Duration::from_millis(READ_FLOOR_MS), "{took:?}");
     assert!(took < READ_END_BOUND, "{took:?}");
@@ -938,7 +946,7 @@ async fn a_pick_held_by_another_call_is_cut_at_the_read_end_with_a_note() {
     let note = error["note"].as_str().unwrap_or_default();
     assert!(note.contains("another call's session pick"), "{error}");
     assert!(note.contains("session_id"), "{error}");
-    let written = rig.mcp.call_answer(writing, "memory_write").await;
+    let written = rig.mcp.call_answer(writing, "opi_memory_write").await;
     assert!(!written.is_error(), "{}", written.0);
     assert!(rig.mcp.close().await.success());
 }
@@ -956,8 +964,8 @@ async fn a_cancel_in_the_guard_status_flashes_nothing() {
         &path,
         &json!({"accept_failed_checks": receipt}),
     );
-    let waiting = cancel_in_the_hold(&mut rig, "flash_and_run", call, "session.status").await;
-    next_read_on_time_and_no_answer(&mut rig, "flash_and_run", waiting, Instant::now()).await;
+    let waiting = cancel_in_the_hold(&mut rig, "opi_flash_and_run", call, "session.status").await;
+    next_read_on_time_and_no_answer(&mut rig, "opi_flash_and_run", waiting, Instant::now()).await;
     assert!(rig.mcp.close().await.success());
 }
 
@@ -970,12 +978,12 @@ async fn a_cancel_in_the_session_list_acquires_nothing() {
     rig.frames.hold_once("session.list", "", HOLD_CHANGE);
     let waiting = cancel_in_the_hold(
         &mut rig,
-        "flash_and_run",
+        "opi_flash_and_run",
         picked(&path, LONG_WAIT_MS),
         "session.list",
     )
     .await;
-    next_read_on_time_and_no_answer(&mut rig, "flash_and_run", waiting, Instant::now()).await;
+    next_read_on_time_and_no_answer(&mut rig, "opi_flash_and_run", waiting, Instant::now()).await;
     assert!(rig.mcp.close().await.success());
 }
 
@@ -984,7 +992,8 @@ async fn a_cancel_in_the_probe_list_attaches_nothing() {
     let (dir, path) = image();
     let (rig, hub_url) = unpicked(&[dir.path()]).await;
     let arguments = picked(&path, LONG_WAIT_MS);
-    common::cancel_in_a_held_pick(rig, &hub_url, "flash_and_run", arguments, "probe.list").await;
+    common::cancel_in_a_held_pick(rig, &hub_url, "opi_flash_and_run", arguments, "probe.list")
+        .await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -995,11 +1004,11 @@ async fn a_cancel_while_another_call_holds_the_pick_flashes_nothing() {
     let mark = rig.frames.mark();
     let flashing = rig
         .mcp
-        .send_call("flash_and_run", picked(&path, LONG_WAIT_MS))
+        .send_call("opi_flash_and_run", picked(&path, LONG_WAIT_MS))
         .await;
     tokio::time::sleep(QUIET).await;
     rig.mcp.cancel(flashing).await;
-    let written = rig.mcp.call_answer(writing, "memory_write").await;
+    let written = rig.mcp.call_answer(writing, "opi_memory_write").await;
     assert!(!written.is_error(), "{}", written.0);
     tokio::time::sleep(QUIET).await;
     // One status, from the write call, and no flash
@@ -1007,12 +1016,12 @@ async fn a_cancel_while_another_call_holds_the_pick_flashes_nothing() {
     assert_eq!(count(&sent, "session.status"), 1, "{sent:?}");
     assert_eq!(count(&sent, "flash.program"), 0, "{sent:?}");
     assert_eq!(commands(&rig.log, "flash_program"), 0);
-    let sessions = rig.mcp.ok("session_list", json!({})).await;
+    let sessions = rig.mcp.ok("opi_session_list", json!({})).await;
     rig.session = sessions["sessions"][0]["session_id"]
         .as_str()
         .unwrap()
         .to_owned();
-    next_read_on_time_and_no_answer(&mut rig, "flash_and_run", flashing, Instant::now()).await;
+    next_read_on_time_and_no_answer(&mut rig, "opi_flash_and_run", flashing, Instant::now()).await;
     assert!(rig.mcp.close().await.success());
 }
 
@@ -1024,7 +1033,7 @@ async fn a_cancel_in_the_attach_lets_it_complete_and_the_next_call_keeps_the_ses
     // Attach answered, guard heard cancel before its read
     let waiting = cancel_in_the_hold(
         &mut rig,
-        "flash_and_run",
+        "opi_flash_and_run",
         picked(&path, LONG_WAIT_MS),
         "session.attach",
     )
@@ -1034,13 +1043,13 @@ async fn a_cancel_in_the_attach_lets_it_complete_and_the_next_call_keeps_the_ses
     let mark = rig.frames.mark();
     let reply = rig
         .mcp
-        .ok("flash_and_run", picked(&path, LONG_WAIT_MS))
+        .ok("opi_flash_and_run", picked(&path, LONG_WAIT_MS))
         .await;
     assert_eq!(reply["text"], TICKS, "{reply}");
     let sent = rig.frames.since(mark);
     assert_eq!(count(&sent, "session.list"), 0, "{sent:?}");
     assert_eq!(count(&sent, "session.attach"), 0, "{sent:?}");
-    unanswered(&mut rig.mcp, waiting, "flash_and_run").await;
+    unanswered(&mut rig.mcp, waiting, "opi_flash_and_run").await;
     assert!(rig.mcp.close().await.success());
 }
 
@@ -1067,8 +1076,8 @@ async fn a_cancel_in_the_receipt_probe_list_flashes_nothing() {
     let mut rig = common::rtt_rig_accepting(&["rtt"], &[dir.path()], &[&common::pair()]).await;
     rig.frames.hold_once("probe.list", "", HOLD_CHANGE);
     let call = with_receipt(&rig, &path, LONG_WAIT_MS);
-    let waiting = cancel_in_the_hold(&mut rig, "flash_and_run", call, "probe.list").await;
-    next_read_on_time_and_no_answer(&mut rig, "flash_and_run", waiting, Instant::now()).await;
+    let waiting = cancel_in_the_hold(&mut rig, "opi_flash_and_run", call, "probe.list").await;
+    next_read_on_time_and_no_answer(&mut rig, "opi_flash_and_run", waiting, Instant::now()).await;
     assert!(rig.mcp.close().await.success());
 }
 
@@ -1092,7 +1101,7 @@ async fn flash_and_run_with_erase_erases_before_the_program() {
     let extra = json!({"idle_ms": IDLE_MS, "erase": true});
     let result = rig
         .mcp
-        .call("flash_and_run", arguments(&rig.session, &path, &extra))
+        .call("opi_flash_and_run", arguments(&rig.session, &path, &extra))
         .await;
     assert!(!result.is_error(), "{}", result.0);
     assert_eq!(result.json()["flash"]["erased"], true, "{}", result.0);

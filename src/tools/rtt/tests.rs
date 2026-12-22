@@ -185,7 +185,7 @@ fn the_answer_has_no_start_field() {
     );
 }
 
-/// `rtt_read` arguments with one `control_block` value
+/// `opi_rtt_read` arguments with one `control_block` value
 fn with_block(block: &Value) -> Result<RttReadArgs, Failure> {
     let Value::Object(object) = json!({
         "session_id": UNKNOWN_SESSION,
@@ -224,11 +224,11 @@ fn a_call_reads_until_one_read_floor_past_its_deadline() {
     let wait = Call::check(&args).unwrap();
     let session_id = args.session_id.unwrap();
     let call = Call::new(&args, session_id, wait, ends(wait));
-    assert_eq!(call.read_end, call.deadline + READ_FLOOR, "rtt_read");
+    assert_eq!(call.read_end, call.deadline + READ_FLOOR, "opi_rtt_read");
     let flashed = Call::after_flash(session_id, 0, BYTES, None, Duration::from_millis(500));
     assert_eq!(
         flashed.read_end,
         flashed.deadline + READ_FLOOR,
-        "flash_and_run"
+        "opi_flash_and_run"
     );
 }

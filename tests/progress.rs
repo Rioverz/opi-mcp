@@ -17,9 +17,9 @@ use serde_json::{Value, json};
 const VERIFY_RISING: &str = "verify-progress-past-idle";
 /// Wait timeout of eight intervals
 const WAIT_MS: u64 = 2000;
-/// Text wait of `flash_and_run`, four intervals
+/// Text wait of `opi_flash_and_run`, four intervals
 const RUN_WAIT_MS: u64 = 1000;
-/// `flash_and_run` rounds of the finals check
+/// `opi_flash_and_run` rounds of the finals check
 const ROUNDS: usize = 3;
 /// Flash stage messages
 const STAGES: [&str; 3] = ["flash: erase", "flash: program", "flash: verify"];
@@ -96,7 +96,8 @@ async fn running(args: &[&str]) -> (opi_hub::HubServerTask, Mcp, String) {
     let mut mcp = Mcp::at(&url(&hub));
     mcp.initialize().await;
     let session = attached(&mut mcp, json!({})).await;
-    mcp.ok("debug_run", json!({"session_id": session})).await;
+    mcp.ok("opi_debug_run", json!({"session_id": session}))
+        .await;
     (hub, mcp, session)
 }
 
@@ -138,7 +139,7 @@ fn flash(session: &str, folder: &Path, extra: &Value) -> Value {
 async fn plain_flash(frames: &Frames, mcp: &mut Mcp, arguments: Value) -> usize {
     let mark = frames.mark();
     let (calls, _) = mcp
-        .progressed(&[("flash_program", arguments, Value::Null)])
+        .progressed(&[("opi_flash_program", arguments, Value::Null)])
         .await;
     assert!(!calls[0].result.is_error(), "{}", calls[0].result.0);
     count(&frames.since(mark), STATUS)
@@ -148,7 +149,7 @@ async fn plain_flash(frames: &Frames, mcp: &mut Mcp, arguments: Value) -> usize 
 async fn watched_flash(frames: &Frames, mcp: &mut Mcp, arguments: Value) -> (Progressed, usize) {
     let mark = frames.mark();
     let call = mcp
-        .progressed_one("flash_program", arguments, "flash")
+        .progressed_one("opi_flash_program", arguments, "flash")
         .await;
     assert!(!call.result.is_error(), "{}", call.result.0);
     assert!(call.late.is_empty(), "after the answer: {:?}", call.late);
@@ -160,14 +161,22 @@ async fn long_calls_without_a_token_send_no_progress() {
     let (_hub, mut mcp, session) = running(&["success"]).await;
     let (calls, notes) = mcp
         .progressed(&[
-            ("debug_wait_halt", wait_halt(&session, WAIT_MS), Value::Null),
-            ("memory_read", memory_read(&session), Value::Null),
+            (
+                "opi_debug_wait_halt",
+                wait_halt(&session, WAIT_MS),
+                Value::Null,
+            ),
+            ("opi_memory_read", memory_read(&session), Value::Null),
         ])
         .await;
     assert!(notes.is_empty(), "{notes:#?}");
     assert!(calls[0].took >= Duration::from_millis(WAIT_MS), "{calls:?}");
     let (_, notes) = mcp
-        .progressed(&[("debug_run_until", run_until(&session, WAIT_MS), Value::Null)])
+        .progressed(&[(
+            "opi_debug_run_until",
+            run_until(&session, WAIT_MS),
+            Value::Null,
+        )])
         .await;
     assert!(notes.is_empty(), "{notes:#?}");
     assert!(mcp.close().await.success());
@@ -195,7 +204,7 @@ async fn long_calls_without_a_token_send_no_progress() {
 async fn a_wait_for_halt_reports_time_waited_against_its_timeout() {
     let (_hub, mut mcp, session) = running(&["success"]).await;
     let call = mcp
-        .progressed_one("debug_wait_halt", wait_halt(&session, WAIT_MS), "halt")
+        .progressed_one("opi_debug_wait_halt", wait_halt(&session, WAIT_MS), "halt")
         .await;
     assert_wait(&call, "waiting for halt", WAIT_MS);
     assert_eq!(call.result.json()["halted"], false, "{}", call.result.0);
@@ -205,9 +214,10 @@ async fn a_wait_for_halt_reports_time_waited_against_its_timeout() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_run_until_reports_time_waited_against_its_timeout() {
     let (_hub, mut mcp, session) = running(&["success"]).await;
-    mcp.ok("debug_halt", json!({"session_id": session})).await;
+    mcp.ok("opi_debug_halt", json!({"session_id": session}))
+        .await;
     let call = mcp
-        .progressed_one("debug_run_until", run_until(&session, WAIT_MS), "until")
+        .progressed_one("opi_debug_run_until", run_until(&session, WAIT_MS), "until")
         .await;
     assert_wait(&call, "waiting for the condition", WAIT_MS);
     assert_eq!(call.result.json()["met"], false, "{}", call.result.0);
@@ -218,7 +228,7 @@ async fn a_run_until_reports_time_waited_against_its_timeout() {
 async fn a_quick_read_with_a_token_sends_none() {
     let (_hub, mut mcp, session) = running(&["success"]).await;
     let (calls, notes) = mcp
-        .progressed(&[("memory_read", memory_read(&session), json!("read"))])
+        .progressed(&[("opi_memory_read", memory_read(&session), json!("read"))])
         .await;
     assert!(!calls[0].result.is_error(), "{}", calls[0].result.0);
     assert!(notes.is_empty(), "{notes:#?}");
@@ -279,7 +289,7 @@ async fn flash_and_run_sends_the_flash_finals_together_then_its_wait_on_top() {
     for _ in 0..ROUNDS {
         let call = rig
             .mcp
-            .progressed_one("flash_and_run", arguments.clone(), "run")
+            .progressed_one("opi_flash_and_run", arguments.clone(), "run")
             .await;
         assert!(!call.result.is_error(), "{}", call.result.0);
         assert!(call.late.is_empty(), "after the answer: {:?}", call.late);
@@ -318,7 +328,11 @@ async fn two_sessions_flashing_at_once_each_see_only_their_own_flash() {
     let b = attached_id(&attach(&mut mcp, on("scripted-probe-1")).await).to_owned();
 
     let alone = mcp
-        .progressed_one("flash_program", flash(&a, dir.path(), &json!({})), "alone")
+        .progressed_one(
+            "opi_flash_program",
+            flash(&a, dir.path(), &json!({})),
+            "alone",
+        )
         .await;
     let end = assert_flash(&alone.notes);
     assert_eq!(end, VERIFY_RISING_END, "{:#?}", alone.notes);
@@ -326,12 +340,12 @@ async fn two_sessions_flashing_at_once_each_see_only_their_own_flash() {
     let (calls, notes) = mcp
         .progressed(&[
             (
-                "flash_program",
+                "opi_flash_program",
                 flash(&a, dir.path(), &json!({})),
                 json!("a"),
             ),
             (
-                "flash_program",
+                "opi_flash_program",
                 flash(&b, dir.path(), &json!({})),
                 json!("b"),
             ),

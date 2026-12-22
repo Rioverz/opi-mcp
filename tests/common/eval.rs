@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 
 use super::{OTHER_TARGET, STB_GLOBAL, STT_FUNC, STT_OBJECT, TARGET, TEXT};
 
-const ELF_SYMBOLS: &str = "elf_symbols";
-const TARGET_LIST: &str = "target_list";
+const ELF_SYMBOLS: &str = "opi_elf_symbols";
+const TARGET_LIST: &str = "opi_target_list";
 
 const RESET_HANDLER: &str = "reset_handler";
 const MAIN: &str = "main";

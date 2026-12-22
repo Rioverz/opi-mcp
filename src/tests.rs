@@ -376,7 +376,7 @@ fn the_usage_names_wss_and_the_key_file() {
 }
 
 // Tool-call line with no arguments member
-const HUB_STATUS_LINE: &str = r#"{"name":"hub_status"}"#;
+const HUB_STATUS_LINE: &str = r#"{"name":"opi_hub_status"}"#;
 
 // One tool-call input line
 fn tool_line(name: &str, arguments: &Value) -> String {
@@ -409,42 +409,42 @@ pub(crate) fn on_thread<T: Send + 'static>(
 #[test]
 fn fuzz_calls_carry_a_valid_call_to_the_hub_step() {
     let arguments = json!({"session_id": UNKNOWN_SESSION, "address": "0x20000000", "length": 4});
-    let read = one_call("memory_read", &arguments);
+    let read = one_call("opi_memory_read", &arguments);
     assert_eq!(read.run, 1);
     assert_eq!(read.refused_arguments, 0);
     assert_eq!(read.other_errors, 1);
     assert_eq!(read.successes, 0);
-    assert_text(&read, "cannot connect", "memory_read");
-    assert_text(&read, "opi-mcp-fuzz-no-hub", "memory_read");
+    assert_text(&read, "cannot connect", "opi_memory_read");
+    assert_text(&read, "opi-mcp-fuzz-no-hub", "opi_memory_read");
 }
 
 #[test]
 fn fuzz_calls_classify_each_line() {
     let arguments = json!({"session_id": UNKNOWN_SESSION, "address": "nope", "length": 4});
-    let read = one_call("memory_read", &arguments);
+    let read = one_call("opi_memory_read", &arguments);
     assert_eq!(read.run, 1);
     assert_eq!(read.refused_arguments, 1);
     assert_eq!(read.last_argument, "address");
 
     let lines = [
-        tool_line("memory_read", &arguments),
+        tool_line("opi_memory_read", &arguments),
         HUB_STATUS_LINE.to_owned(),
     ];
     let read = tool_calls_for_fuzzing(&input(&lines));
     assert_eq!(read.refused_arguments, 1);
     assert_eq!(read.other_errors, 1);
     assert_eq!(read.last_argument, "address");
-    assert_text(&read, "cannot connect", "hub_status");
+    assert_text(&read, "cannot connect", "opi_hub_status");
 
     let lines = [
         r#"{"name":"no_such_tool"}"#,
         "",
         "not json",
-        r#"["hub_status"]"#,
+        r#"["opi_hub_status"]"#,
         r#"{"arguments":{}}"#,
         r#"{"name":7}"#,
-        r#"{"name":"hub_status","arguments":[]}"#,
-        r#"{"name":"hub_status","id":1}"#,
+        r#"{"name":"opi_hub_status","arguments":[]}"#,
+        r#"{"name":"opi_hub_status","id":1}"#,
     ]
     .map(str::to_owned);
     let read = tool_calls_for_fuzzing(&input(&lines));
@@ -491,11 +491,15 @@ fn fuzz_calls_read_no_file() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
     let calls = [
         (
-            "flash_program",
+            "opi_flash_program",
             json!({"session_id": UNKNOWN_SESSION, "path": path, "format": "elf"}),
             "path",
         ),
-        ("elf_symbols", json!({"name": "main", "elf": path}), "elf"),
+        (
+            "opi_elf_symbols",
+            json!({"name": "main", "elf": path}),
+            "elf",
+        ),
     ];
     let folders = reads::ReadFolders::resolve(&[]).expect("no folders resolve");
     let not_allowed = reads::ReadError::NotAllowed {
@@ -515,14 +519,14 @@ fn fuzz_calls_read_no_file() {
 #[test]
 fn fuzz_calls_to_waiting_tools_end_at_the_hub_step() {
     let calls = [
-        ("debug_wait_halt", json!({})),
+        ("opi_debug_wait_halt", json!({})),
         (
-            "debug_run_until",
+            "opi_debug_run_until",
             json!({"address": "0x08000000", "until": {"address": "0x20000000", "at_least": 1}}),
         ),
-        ("debug_run_to", json!({"address": "0x08000000"})),
-        ("debug_run_to_text", json!({"text": "ready"})),
-        ("rtt_read", json!({})),
+        ("opi_debug_run_to", json!({"address": "0x08000000"})),
+        ("opi_debug_run_to_text", json!({"text": "ready"})),
+        ("opi_rtt_read", json!({})),
     ];
     for (tool, mut arguments) in calls {
         arguments["session_id"] = json!(UNKNOWN_SESSION);

@@ -88,7 +88,7 @@ impl ServerHandler for Server {
         {
             Some(result) => Ok(result.into()),
             None => Err(ErrorData::invalid_params(
-                format!("no tool named {}", request.name),
+                tools::no_tool(&request.name),
                 None,
             )),
         }

@@ -18,7 +18,7 @@
       "title": "DetailArgs",
       "type": "object"
     },
-    "name": "hub_status"
+    "name": "opi_hub_status"
   },
   {
     "annotations": {
@@ -39,7 +39,7 @@
       "title": "DetailArgs",
       "type": "object"
     },
-    "name": "probe_list"
+    "name": "opi_probe_list"
   },
   {
     "annotations": {
@@ -77,7 +77,7 @@
       "title": "TargetListArgs",
       "type": "object"
     },
-    "name": "target_list",
+    "name": "opi_target_list",
     "outputSchema": {
       "$defs": {
         "CatalogTarget": {
@@ -168,7 +168,7 @@
       "title": "DetailArgs",
       "type": "object"
     },
-    "name": "session_list"
+    "name": "opi_session_list"
   },
   {
     "annotations": {
@@ -189,7 +189,7 @@
         },
         "probe": {
           "default": null,
-          "description": "The probe's selector, as `probe_list` gives it; left out, the one available probe.",
+          "description": "The probe's selector, as `opi_probe_list` gives it; left out, the one available probe.",
           "type": [
             "string",
             "null"
@@ -231,7 +231,7 @@
       "title": "AttachArgs",
       "type": "object"
     },
-    "name": "session_attach"
+    "name": "opi_session_attach"
   },
   {
     "annotations": {
@@ -256,7 +256,7 @@
       "title": "SessionArgs",
       "type": "object"
     },
-    "name": "session_acquire",
+    "name": "opi_session_acquire",
     "outputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "anyOf": [
@@ -325,7 +325,7 @@
       "title": "SessionArgs",
       "type": "object"
     },
-    "name": "session_detach",
+    "name": "opi_session_detach",
     "outputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "anyOf": [
@@ -411,7 +411,7 @@
       "title": "HaltArgs",
       "type": "object"
     },
-    "name": "debug_halt",
+    "name": "opi_debug_halt",
     "outputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "anyOf": [
@@ -473,7 +473,7 @@
       "title": "RunArgs",
       "type": "object"
     },
-    "name": "debug_run",
+    "name": "opi_debug_run",
     "outputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "anyOf": [
@@ -545,7 +545,7 @@
       "title": "ResetArgs",
       "type": "object"
     },
-    "name": "debug_reset",
+    "name": "opi_debug_reset",
     "outputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "anyOf": [
@@ -625,7 +625,7 @@
       "title": "RegisterArgs",
       "type": "object"
     },
-    "name": "register_read",
+    "name": "opi_register_read",
     "outputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "anyOf": [
@@ -716,7 +716,7 @@
       "title": "ReadArgs",
       "type": "object"
     },
-    "name": "memory_read",
+    "name": "opi_memory_read",
     "outputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "anyOf": [
@@ -813,7 +813,7 @@
       "title": "WriteArgs",
       "type": "object"
     },
-    "name": "memory_write",
+    "name": "opi_memory_write",
     "outputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "anyOf": [
@@ -968,7 +968,7 @@
       "title": "FlashArgs",
       "type": "object"
     },
-    "name": "flash_program",
+    "name": "opi_flash_program",
     "outputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "anyOf": [
@@ -1075,7 +1075,7 @@
       "title": "EventsArgs",
       "type": "object"
     },
-    "name": "events_read",
+    "name": "opi_events_read",
     "outputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "anyOf": [
@@ -1167,7 +1167,7 @@
       "title": "BreakpointArgs",
       "type": "object"
     },
-    "name": "breakpoint_set",
+    "name": "opi_breakpoint_set",
     "outputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "anyOf": [
@@ -1240,7 +1240,7 @@
       "title": "BreakpointArgs",
       "type": "object"
     },
-    "name": "breakpoint_clear",
+    "name": "opi_breakpoint_clear",
     "outputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "anyOf": [
@@ -1281,7 +1281,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Waits until the target halts, for at most timeout_ms. Call it after debug_run with a breakpoint set. Returns halted and the session status with run_state and stop_reason. A timeout, a locked-up core or a detached session returns halted false. opi-hub reads get at least 1 s; one still unanswered then is dropped: halted false with the last status, or a timeout error before any status. The status is short by default; detail true gives the hub's whole status.",
+    "description": "Waits until the target halts, for at most timeout_ms. Call it after opi_debug_run with a breakpoint set. Returns halted and the session status with run_state and stop_reason. A timeout, a locked-up core or a detached session returns halted false. opi-hub reads get at least 1 s; one still unanswered then is dropped: halted false with the last status, or a timeout error before any status. The status is short by default; detail true gives the hub's whole status.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1309,7 +1309,7 @@
       "title": "WaitArgs",
       "type": "object"
     },
-    "name": "debug_wait_halt"
+    "name": "opi_debug_wait_halt"
   },
   {
     "annotations": {
@@ -1318,7 +1318,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Runs the target until the word at until.address is at least until.at_least, for at most timeout_ms. The word is unsigned and little-endian, width 8, 16 or 32 bits; a counter that wraps is not handled. It polls the word while the target runs, halts just short of the value, then sets a hardware breakpoint at address and runs hit by hit. A halt at any breakpoint counts as a hit. The breakpoint is cleared at the end, also one set there before the call; after an opi-hub failure while the connection is up, one clear is tried; it is left when the call is cancelled or the hub connection is lost. breakpoint_clear removes it. Returns met, overshot, hits, the last word, halted and the session status; overshot means the word was already past the value when first read at a halt. opi-hub reads end by timeout_ms (at least 1 s); a run, halt or breakpoint change is never cut, so the call can take up to two opi-hub call bounds longer. The status is short by default; detail true gives the hub's whole status.",
+    "description": "Runs the target until the word at until.address is at least until.at_least, for at most timeout_ms. The word is unsigned and little-endian, width 8, 16 or 32 bits; a counter that wraps is not handled. It polls the word while the target runs, halts just short of the value, then sets a hardware breakpoint at address and runs hit by hit. A halt at any breakpoint counts as a hit. The breakpoint is cleared at the end, also one set there before the call; after an opi-hub failure while the connection is up, one clear is tried; it is left when the call is cancelled or the hub connection is lost. opi_breakpoint_clear removes it. Returns met, overshot, hits, the last word, halted and the session status; overshot means the word was already past the value when first read at a halt. opi-hub reads end by timeout_ms (at least 1 s); a run, halt or breakpoint change is never cut, so the call can take up to two opi-hub call bounds longer. The status is short by default; detail true gives the hub's whole status.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1408,7 +1408,7 @@
       "title": "RunUntilArgs",
       "type": "object"
     },
-    "name": "debug_run_until"
+    "name": "opi_debug_run_until"
   },
   {
     "annotations": {
@@ -1459,14 +1459,14 @@
       "title": "SymbolsArgs",
       "type": "object"
     },
-    "name": "elf_symbols"
+    "name": "opi_elf_symbols"
   },
   {
     "annotations": {
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Reads text a target printed on an RTT up channel, as an observer that never takes control. Returns at the first of max_bytes taken, idle_ms with no new byte after at least one, an epoch change or a gap, or timeout_ms; an epoch change means the target's RTT attached again, and text never spans two epochs. from defaults to next, which continues after this server's last rtt_read of the session and channel and is oldest on the first call; oldest is the oldest text opi-hub kept; latest reads only what comes next; a number is a byte offset. Returns text, next, lost, epoch, stopped and attached, and busy when set: next is the offset after the text, lost the bytes the hub no longer had, and attached is false while the hub waits for the target's RTT control block; busy is true when another call held the session and channel until timeout_ms ended, so nothing was read. control_block is the address elf_symbols gives for _SEGGER_RTT, needed on a chip with a large RAM where the scan of all RAM is too slow; the server keeps it for the session and channel. A wrong address leaves attached false or is refused as a corrupted block.",
+    "description": "Reads text a target printed on an RTT up channel, as an observer that never takes control. Returns at the first of max_bytes taken, idle_ms with no new byte after at least one, an epoch change or a gap, or timeout_ms; an epoch change means the target's RTT attached again, and text never spans two epochs. from defaults to next, which continues after this server's last opi_rtt_read of the session and channel and is oldest on the first call; oldest is the oldest text opi-hub kept; latest reads only what comes next; a number is a byte offset. Returns text, next, lost, epoch, stopped and attached, and busy when set: next is the offset after the text, lost the bytes the hub no longer had, and attached is false while the hub waits for the target's RTT control block; busy is true when another call held the session and channel until timeout_ms ended, so nothing was read. control_block is the address opi_elf_symbols gives for _SEGGER_RTT, needed on a chip with a large RAM where the scan of all RAM is too slow; the server keeps it for the session and channel. A wrong address leaves attached false or is refused as a corrupted block.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1496,7 +1496,7 @@
               "type": "null"
             }
           ],
-          "description": "`_SEGGER_RTT` address from `elf_symbols`, a number or 0x hex"
+          "description": "`_SEGGER_RTT` address from `opi_elf_symbols`, a number or 0x hex"
         },
         "from": {
           "anyOf": [
@@ -1547,7 +1547,7 @@
       "title": "RttReadArgs",
       "type": "object"
     },
-    "name": "rtt_read",
+    "name": "opi_rtt_read",
     "outputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "anyOf": [
@@ -1651,7 +1651,7 @@
       "title": "StopArgs",
       "type": "object"
     },
-    "name": "debug_stop_reason"
+    "name": "opi_debug_stop_reason"
   },
   {
     "annotations": {
@@ -1660,7 +1660,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Runs the target to a function (symbol, needs elf) or an instruction address, for at most timeout_ms, and says where it stopped: reached plus debug_stop_reason's fields. A running target is halted briefly first; one halted at the address goes round once. elf: inside the --allow-read folders, at most 256 MiB. The breakpoint is cleared at the end, also one set there before; not after a cancel or a lost opi-hub. On timeout the target keeps running.",
+    "description": "Runs the target to a function (symbol, needs elf) or an instruction address, for at most timeout_ms, and says where it stopped: reached plus opi_debug_stop_reason's fields. A running target is halted briefly first; one halted at the address goes round once. elf: inside the --allow-read folders, at most 256 MiB. The breakpoint is cleared at the end, also one set there before; not after a cancel or a lost opi-hub. On timeout the target keeps running.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1719,7 +1719,7 @@
       "title": "RunToArgs",
       "type": "object"
     },
-    "name": "debug_run_to"
+    "name": "opi_debug_run_to"
   },
   {
     "annotations": {
@@ -1728,7 +1728,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Runs a halted target (a running one is not halted first) until RTT output holds text (plain, 1 to 256 bytes), at most timeout_ms; counts output the opi-hub gets after the start, on a halted one also earlier text. Returns found, text (newest max_bytes to the matching line end; skipped: bytes left out), next, lost, epoch, attached, summary. Found: halts the core, adds debug_stop_reason's fields and halt_ms (halt false: runs on). Stops first: found false plus debug_stop_reason's fields; a breakpoint stop may lose the last lines.",
+    "description": "Runs a halted target (a running one is not halted first) until RTT output holds text (plain, 1 to 256 bytes), at most timeout_ms; counts output the opi-hub gets after the start, on a halted one also earlier text. Returns found, text (newest max_bytes to the matching line end; skipped: bytes left out), next, lost, epoch, attached, summary. Found: halts the core, adds opi_debug_stop_reason's fields and halt_ms (halt false: runs on). Stops first: found false plus opi_debug_stop_reason's fields; a breakpoint stop may lose the last lines.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1758,7 +1758,7 @@
               "type": "null"
             }
           ],
-          "description": "`_SEGGER_RTT` address from `elf_symbols`, a number or 0x hex"
+          "description": "`_SEGGER_RTT` address from `opi_elf_symbols`, a number or 0x hex"
         },
         "halt": {
           "default": true,
@@ -1795,7 +1795,7 @@
       "title": "RunToTextArgs",
       "type": "object"
     },
-    "name": "debug_run_to_text"
+    "name": "opi_debug_run_to_text"
   },
   {
     "annotations": {
@@ -1804,7 +1804,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Flashes as flash_program (its arguments, image at most 64 MiB; the reset after the write runs the image), then reads RTT text of the epochs after the flash only: as rtt_read (max_bytes, idle_ms), or with text until it shows (halt true: halts on it). timeout_ms counts from the flash's answer. Returns flash (flash_program's result), the RTT fields, skipped (older bytes left out) and summary. After a raw or hex image, or an ELF without _SEGGER_RTT, the first epoch can hold the old image's text.",
+    "description": "Flashes as opi_flash_program (its arguments, image at most 64 MiB; the reset after the write runs the image), then reads RTT text of the epochs after the flash only: as opi_rtt_read (max_bytes, idle_ms), or with text until it shows (halt true: halts on it). timeout_ms counts from the flash's answer. Returns flash (that tool's result), the RTT fields, skipped (older bytes left out) and summary. After a raw or hex image, or an ELF without _SEGGER_RTT, the first epoch can hold the old image's text.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1884,7 +1884,7 @@
               "type": "null"
             }
           ],
-          "description": "`_SEGGER_RTT` address from `elf_symbols`, a number or 0x hex"
+          "description": "`_SEGGER_RTT` address from `opi_elf_symbols`, a number or 0x hex"
         },
         "erase": {
           "default": false,
@@ -1958,6 +1958,6 @@
       "title": "FlashRunArgs",
       "type": "object"
     },
-    "name": "flash_and_run"
+    "name": "opi_flash_and_run"
   }
 ]

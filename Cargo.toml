@@ -17,7 +17,7 @@ opi-client = { git = "https://github.com/Rioverz/opi-hub", rev = "62e6acba872d01
 opi-protocol = { git = "https://github.com/Rioverz/opi-hub", rev = "62e6acba872d018f937fca1f9c0fe06c18486c40" }
 # Panic hook and crash record, pinned to one opi-hub commit
 opi-crash = { git = "https://github.com/Rioverz/opi-hub", rev = "62e6acba872d018f937fca1f9c0fe06c18486c40" }
-# ELF symbol lookup for elf_symbols, pinned to one opi-hub commit
+# ELF symbol lookup for opi_elf_symbols, pinned to one opi-hub commit
 opi-symbols = { git = "https://github.com/Rioverz/opi-hub", rev = "62e6acba872d018f937fca1f9c0fe06c18486c40" }
 # Official MCP SDK, stdio transport needs transport-io feature
 rmcp = { version = "=3.11.0", features = ["server", "transport-io", "macros"] }

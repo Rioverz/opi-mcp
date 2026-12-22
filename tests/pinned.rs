@@ -31,10 +31,10 @@ fn counted(stand_in: TlsStandIn) -> Arc<AtomicUsize> {
     tried
 }
 
-/// `hub_status` of a started server
+/// `opi_hub_status` of a started server
 async fn hub_status(mcp: &mut Mcp) -> ToolResult {
     mcp.initialize().await;
-    mcp.call("hub_status", json!({})).await
+    mcp.call("opi_hub_status", json!({})).await
 }
 
 /// Failure message of an error result
@@ -215,7 +215,7 @@ async fn a_stalled_tls_handshake_fails_within_one_connect_bound() {
     let mut mcp = Mcp::at(&url);
     mcp.initialize().await;
     let start = Instant::now();
-    let result = mcp.call("hub_status", json!({})).await;
+    let result = mcp.call("opi_hub_status", json!({})).await;
     let elapsed = start.elapsed();
     let text = message(&result);
     assert!(text.starts_with("cannot connect to opi-hub at "), "{text}");
@@ -235,7 +235,7 @@ async fn a_hub_with_another_key_is_not_the_hub_within_two_bounds() {
     );
     mcp.initialize().await;
     let start = Instant::now();
-    let result = mcp.call("hub_status", json!({})).await;
+    let result = mcp.call("opi_hub_status", json!({})).await;
     let elapsed = start.elapsed();
     let text = message(&result);
     assert!(text.contains("could not prove it is opi-hub"), "{text}");

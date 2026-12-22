@@ -1,18 +1,18 @@
 # Reading RTT text
 
-`rtt_read` reads the text a target prints over RTT (Real-Time Transfer, a debug channel that moves text through a RAM
-buffer). `debug_run_to_text` runs the target until a given text shows up. Read this page for cursors, timing and the
-`control_block` argument.
+`opi_rtt_read` reads the text a target prints over RTT (Real-Time Transfer, a debug channel that moves text through a
+RAM buffer). `opi_debug_run_to_text` runs the target until a given text shows up. Read this page for cursors, timing and
+the `control_block` argument.
 
 ## Contents
 
-- [rtt_read](#rtt_read)
+- [opi_rtt_read](#opi_rtt_read)
 - [control_block](#control_block)
-- [debug_run_to_text](#debug_run_to_text)
+- [opi_debug_run_to_text](#opi_debug_run_to_text)
 
-## rtt_read
+## opi_rtt_read
 
-`rtt_read` reads the text a target prints on an RTT up channel as an observer: it never takes control,
+`opi_rtt_read` reads the text a target prints on an RTT up channel as an observer: it never takes control,
 so it works on a session another client controls. The server keeps its own cursor per session and
 channel: `from` `next` (the default) continues where its last read there stopped, and is `oldest`
 on the first call; `oldest` is the oldest text opi-hub still keeps, `latest` only what comes next, and a
@@ -26,19 +26,19 @@ the text taken so far. The reads and waits of the session pick of a call with no
 window: one not ended by then answers `timeout` with no text. Each session and channel
 read gets its own hub connection, so a waiting read never holds up other tools; two calls on the same
 session and channel run one after the other, and the second answers `timeout` with no text and `busy` true
-if its `timeout_ms` ends first. `debug_run_to_text` holds the channel for its whole wait, `flash_and_run` from
+if its `timeout_ms` ends first. `opi_debug_run_to_text` holds the channel for its whole wait, `opi_flash_and_run` from
 before its flash to its end. The server subscribes that
 connection, and a target channel in block mode stalls while nobody is subscribed: before the first
-`rtt_read` or `debug_run_to_text` of a channel, after a cancel until the next, for a
+`opi_rtt_read` or `opi_debug_run_to_text` of a channel, after a cancel until the next, for a
 moment while the block changes (until the next call when that change was cut), and after a refused
 change until a call succeeds.
 
 ## control_block
 
 On a chip with a large RAM, where the scan of all RAM is too slow, pass `control_block`, the address
-`elf_symbols` gives for `_SEGGER_RTT`. A halted `debug_run_to_text` start whose first read runs out of
+`opi_elf_symbols` gives for `_SEGGER_RTT`. A halted `opi_debug_run_to_text` start whose first read runs out of
 `timeout_ms` while the hub searches RAM for the block runs nothing, and its answer says so and names
-`control_block`. An `rtt_read`, or a `flash_and_run` with no `text`, whose first read is cut while the hub
+`control_block`. An `opi_rtt_read`, or a `opi_flash_and_run` with no `text`, whose first read is cut while the hub
 searches answers a timeout error whose note names `control_block`.
 The server keeps the block per session and channel, and a call without one uses it; a
 different block unsubscribes and subscribes again with the cursor kept. The hub refuses a block other than
@@ -46,39 +46,40 @@ the one another client holds for the session, or than the old one it still holds
 change: the error is the hub's text, and the next call tries the named block again.
 A wrong address leaves `attached` false or is refused as a corrupted block.
 
-## debug_run_to_text
+## opi_debug_run_to_text
 
-`debug_run_to_text` runs the target until a text shows on an RTT up channel and answers with it, in one
+`opi_debug_run_to_text` runs the target until a text shows on an RTT up channel and answers with it, in one
 call. `text` is plain text (no pattern), 1 to 256 bytes, and only text the hub gets after the call starts
 counts. Text a halted target printed before the call may first reach the hub during the run, and then it
 counts. The call reads the status once: a halted core is run once the
 start offset is read (one read from `latest`); a running one is not halted first; any other run
-state returns that state's `debug_stop_reason` fields with `found` false, and nothing is read or sent. It
-then reads the channel from that offset as `rtt_read` does, each read waiting at most 100 ms, with one
+state returns that state's `opi_debug_stop_reason` fields with `found` false, and nothing is read or sent. It
+then reads the channel from that offset as `opi_rtt_read` does, each read waiting at most 100 ms, with one
 status read per 100 ms while there is no match, so a match is seen up to one poll after the hub has the
 text. That 100 ms is the same value as the hub's poll; it is not measured in opi-mcp. Every reply has `found`, `text`, `skipped`, `next`, `lost`, `epoch`, `attached` and `summary`. `text`
 is at most `max_bytes`: the newest text up to the end of the matching line, or of the match when its newline
 has not come yet, or of all text read when the reply's offsets are not exact; `skipped` counts the bytes before it that were left out; `next`, the offset after `text`,
-is kept as the cursor, so a following `rtt_read` continues right after it. Found halts the core (`halt`
+is kept as the cursor, so a following `opi_rtt_read` continues right after it. Found halts the core (`halt`
 true, the default): the first hub call after the read that held the match is the halt, then one status read,
-and the reply adds the `debug_stop_reason` fields and `halt_ms`, the ms from this server getting that read's
+and the reply adds the `opi_debug_stop_reason` fields and `halt_ms`, the ms from this server getting that read's
 answer to the halt's answer; it leaves out the time the text waited in the target and the hub before the read
 (up to about one drain tick and one read wait), so the core runs on past the text a little. An exact stop on a
-code location is `debug_run_to` or `breakpoint_set`, not text. The halt and the status read after it have
+code location is `opi_debug_run_to` or `opi_breakpoint_set`, not text. The halt and the status read after it have
 their own bounds (the halt's, one fresh 1 s read end), so a match at the end of `timeout_ms` still halts and
 the call may take that much longer. A halt or status read that fails after the match answers that failure
 with `found`, `text` and the cursor fields added, and `halt_ms` when the halt was answered. No halt is sent
 for a found on the start read of a halted start (nothing was run) or after a seen stop. With `halt` false
 found leaves the target running.
-A target that stops first (halted, locked up, detached) returns `found` false, the `debug_stop_reason` fields
+A target that stops first (halted, locked up, detached) returns `found` false, the `opi_debug_stop_reason` fields
 of that status and the newest text read. A timeout returns `found` false and `halted` false; the target
 keeps running. When `timeout_ms` ends before the run, another call holds the channel the whole
 `timeout_ms`, or the unsubscribe of a block change does not answer in time, nothing is run.
 Known limit: on a breakpoint stop the last lines printed before it may be
 missing; the hub keeps them out of its ring until the core runs again when a client's status read is the
 first to see the stop, and this call's own status poll can be that read. Its status and RTT reads, and
-the unsubscribe of a block change, end as `debug_wait_halt`'s do; the run is never dropped.
+the unsubscribe of a block change, end as `opi_debug_wait_halt`'s do; the run is never dropped.
 
 ## See also
 
-[tools.md](tools.md), [flash_and_run](tools.md#flash_and_run), [cancelling a call](sessions.md#cancelling-a-call).
+[tools.md](tools.md), [opi_flash_and_run](tools.md#opi_flash_and_run), [cancelling a
+call](sessions.md#cancelling-a-call).

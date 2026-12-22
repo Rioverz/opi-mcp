@@ -29,7 +29,8 @@ async fn flash_path(
 ) -> common::ToolResult {
     let mut arguments = flash_on(json!(session), image, None);
     arguments["base_address"] = json!(format!("{FLASH:#010x}"));
-    mcp.call("flash_program", merged(arguments, &extra)).await
+    mcp.call("opi_flash_program", merged(arguments, &extra))
+        .await
 }
 
 /// Message of an argument failure on path
