@@ -133,6 +133,25 @@ fn text_below_the_floor_is_skipped_and_counted_and_moves_the_cursor() {
 }
 
 #[test]
+fn above_the_floor_a_later_epoch_ends_the_call() {
+    let mut gathered = Gathered::default();
+    let mut add = |reply, start| gathered.add_above(reply, start, DEFAULT_READ_BYTES, Some(2));
+    let old = reply("tick 1\n", 14, 0, 1, RttStopped::Epoch);
+    assert_eq!(add(old, Some(7)), ControlFlow::Continue(()));
+    let new = reply("tick 0\n", 21, 0, 2, RttStopped::Timeout);
+    assert_eq!(add(new, Some(14)), ControlFlow::Continue(()));
+    let later = reply("tick 0\n", 28, 0, 3, RttStopped::Timeout);
+    assert_eq!(add(later, Some(21)), ControlFlow::Break(()));
+    assert_eq!(gathered.text, "tick 0\n");
+    assert_eq!(gathered.skipped, 7);
+    assert_eq!(gathered.stopped, Some(RttStopped::Epoch.into()));
+    assert_eq!(
+        gathered.last().map(|last| (last.next, last.epoch)),
+        Some((21, 2))
+    );
+}
+
+#[test]
 fn with_no_floor_every_epoch_is_taken() {
     let mut gathered = Gathered::default();
     let _ = gathered.add_above(

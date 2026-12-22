@@ -225,6 +225,11 @@ impl Gathered {
             stopped,
             attached,
         } = reply;
+        // Text never spans an epoch or a gap, the next call reads this reply
+        if !self.text.is_empty() && (self.epoch != Some(epoch) || lost > 0) {
+            self.stopped = Some(RttStopped::Epoch.into());
+            return ControlFlow::Break(());
+        }
         let counted = match start {
             Some(start) => usize::try_from(next.saturating_sub(start).saturating_sub(lost))
                 .unwrap_or(usize::MAX),
