@@ -91,17 +91,62 @@ fn an_epoch_stop_ends_the_call_with_the_text_so_far() {
     assert_eq!(gathered.add(fresh, Some(7), BYTES), ControlFlow::Break(()));
     assert_eq!(gathered.text, "tick 0\n");
     assert_eq!(gathered.stopped, Some(RttStopped::Epoch.into()));
+    assert_eq!(gathered.epoch, Some(1));
+}
+
+#[test]
+fn text_of_another_epoch_is_left_out_with_its_whole_reply() {
+    let mut gathered = Gathered::default();
+    let _ = gathered.add(reply("tick 0\n", 7, 0, RttStopped::Timeout), None, BYTES);
+    let mut fresh = super::reply("tick 1\n", 17, 3, 2, RttStopped::Timeout);
+    fresh.attached = false;
+    assert_eq!(gathered.add(fresh, Some(7), BYTES), ControlFlow::Break(()));
+    assert_eq!(gathered.text, "tick 0\n");
+    assert_eq!(gathered.next, Some(7));
+    assert_eq!(gathered.lost, 0);
+    assert_eq!(gathered.epoch, Some(1));
+    assert_eq!(gathered.attached, Some(true));
+    assert_eq!(gathered.stopped, Some(RttStopped::Epoch.into()));
+}
+
+#[test]
+fn an_empty_reply_does_not_set_the_epoch_of_the_call() {
+    let mut gathered = Gathered::default();
+    let waited = gathered.add(reply("", 7, 0, RttStopped::Timeout), None, BYTES);
+    assert_eq!(waited, ControlFlow::Continue(()));
+    let fresh = super::reply("tick 0\n", 14, 0, 2, RttStopped::Timeout);
+    assert_eq!(
+        gathered.add(fresh, Some(7), BYTES),
+        ControlFlow::Continue(())
+    );
+    assert_eq!(gathered.text, "tick 0\n");
+    assert_eq!(gathered.next, Some(14));
     assert_eq!(gathered.epoch, Some(2));
 }
 
 #[test]
-fn lost_bytes_are_summed_and_next_is_the_last_reads() {
+fn a_gap_before_the_text_is_counted_and_one_after_it_ends_the_call() {
     let mut gathered = Gathered::default();
-    let _ = gathered.add(reply("a", 15, 5, RttStopped::Timeout), Some(9), BYTES);
-    let _ = gathered.add(reply("b", 30, 7, RttStopped::Timeout), Some(15), BYTES);
-    assert_eq!(gathered.lost, 12);
-    assert_eq!(gathered.next, Some(30));
-    assert_eq!(gathered.text, "ab");
+    let first = gathered.add(reply("a", 15, 5, RttStopped::Timeout), Some(9), BYTES);
+    assert_eq!(first, ControlFlow::Continue(()));
+    let after = gathered.add(reply("b", 30, 7, RttStopped::Timeout), Some(15), BYTES);
+    assert_eq!(after, ControlFlow::Break(()));
+    assert_eq!(gathered.lost, 5);
+    assert_eq!(gathered.next, Some(15));
+    assert_eq!(gathered.text, "a");
+    assert_eq!(gathered.stopped, Some(RttStopped::Epoch.into()));
+}
+
+#[test]
+fn a_gap_with_no_text_yet_after_it_ends_the_call_too() {
+    let mut gathered = Gathered::default();
+    let _ = gathered.add(reply("a", 15, 0, RttStopped::Timeout), Some(14), BYTES);
+    let gap = gathered.add(reply("", 22, 7, RttStopped::Timeout), Some(15), BYTES);
+    assert_eq!(gap, ControlFlow::Break(()));
+    assert_eq!(gathered.lost, 0);
+    assert_eq!(gathered.next, Some(15));
+    assert_eq!(gathered.text, "a");
+    assert_eq!(gathered.stopped, Some(RttStopped::Epoch.into()));
 }
 
 #[test]
