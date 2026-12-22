@@ -232,8 +232,8 @@ const SPECS: [Spec; 25] = [
     },
     Spec {
         name: "opi_memory_write",
-        description: "Writes target memory from a hex string of bytes in memory order; \
-                      address is a number or a 0x hex string.",
+        description: "Writes target memory from a hex string of bytes in memory order, at \
+                      most 16384 bytes; address is a number or a 0x hex string.",
         effect: Effect::Destroy,
         idempotent: false,
         schema: schema::<WriteArgs>,
@@ -242,10 +242,10 @@ const SPECS: [Spec; 25] = [
     Spec {
         name: "opi_flash_program",
         description: "Programs the target's flash from a local image file. The file must be \
-                      inside the folders the server was started with (--allow-read), at most \
-                      64 MiB, and fit its format: an elf image starts with the ELF magic, a hex \
-                      image with ':' after any white space, and a raw image must be a file named \
-                      .bin. Format raw needs base_address, a number or a 0x hex string; \
+                      inside the folders the server was started with (--allow-read), no \
+                      larger than about 12 MiB, and fit its format: an elf image starts with \
+                      the ELF magic, a hex image with ':' after any white space, and a raw \
+                      image must be a file named .bin. Format raw needs base_address, a number or a 0x hex string; \
                       affected_address comes back as 0x hex. The result's outcome is verified \
                       (read back and equal) or programmed (written, not checked; only with \
                       verify false); a readback that differs is an error result holding the \
@@ -401,13 +401,13 @@ const SPECS: [Spec; 25] = [
     },
     Spec {
         name: "opi_flash_and_run",
-        description: "Flashes as opi_flash_program (its arguments, image at most 64 MiB; the reset \
-                      after the write runs the image), then reads RTT text of the epochs after the flash only: as \
+        description: "Flashes as opi_flash_program (its arguments, image up to about 12 MiB; the \
+                      reset after the write runs the image), then reads RTT text of the epochs after the flash only: as \
                       opi_rtt_read (max_bytes, idle_ms), or with text until it shows (halt true: \
                       halts on it). timeout_ms counts from the flash's answer. Returns \
                       flash (that tool's result), the RTT fields, skipped (older bytes left \
                       out) and summary. After a raw or hex image, or an ELF without _SEGGER_RTT, \
-                      the first epoch can hold the old image's text.",
+                      the first epoch can hold old image text.",
         effect: Effect::Destroy,
         idempotent: false,
         schema: flash_run::schema,

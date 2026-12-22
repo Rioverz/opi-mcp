@@ -1,6 +1,6 @@
 //! Target data tools: register and memory reads, memory writes
 
-use opi_protocol::MemoryBlock;
+use opi_protocol::{MAX_MEMORY_BLOCK_BYTES, MemoryBlock};
 use rmcp::model::JsonObject;
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -104,6 +104,14 @@ pub(super) async fn memory_write(
     let data = bytes(&data).map_err(|problem| Failure::argument("data", problem))?;
     if data.is_empty() {
         return Err(Failure::argument("data", NO_BYTES));
+    }
+    // opi-hub takes at most one block per write
+    if data.len() > MAX_MEMORY_BLOCK_BYTES {
+        let length = data.len();
+        return Err(Failure::argument(
+            "data",
+            format!("{length} bytes, over the {MAX_MEMORY_BLOCK_BYTES}-byte limit of one write"),
+        ));
     }
     let Some(session_id) = pick.session(session_id).await? else {
         return Ok(poll::cancelled());

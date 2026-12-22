@@ -6,10 +6,15 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use opi_protocol::ImageFormat;
+use opi_protocol::{ImageFormat, MAX_REQUEST_MESSAGE_BYTES};
 
-/// Largest image file the flash tool reads
-pub(crate) const MAX_IMAGE_FILE_BYTES: u64 = 64 * 1024 * 1024;
+/// Request bytes kept free for the JSON around the file
+const REQUEST_ROOM_BYTES: usize = 4096;
+/// Largest file one request carries (3 bytes are 4 in base64)
+///
+/// opi-client refuses more, which reads as a lost connection
+pub(crate) const MAX_IMAGE_FILE_BYTES: u64 =
+    ((MAX_REQUEST_MESSAGE_BYTES - REQUEST_ROOM_BYTES) / 4 * 3) as u64;
 /// Largest ELF file the symbol tool reads, debug info makes it large
 pub(crate) const MAX_ELF_FILE_BYTES: u64 = 256 * 1024 * 1024;
 

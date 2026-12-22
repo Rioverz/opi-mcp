@@ -226,14 +226,23 @@ fn the_file_tools_state_the_read_limits_from_the_constants() {
     const MIB: u64 = 1024 * 1024;
 
     for (tool, limit) in [
-        ("opi_flash_program", crate::reads::MAX_IMAGE_FILE_BYTES),
-        ("opi_flash_and_run", crate::reads::MAX_IMAGE_FILE_BYTES),
         ("opi_elf_symbols", crate::reads::MAX_ELF_FILE_BYTES),
         ("opi_debug_stop_reason", crate::reads::MAX_ELF_FILE_BYTES),
         ("opi_debug_run_to", crate::reads::MAX_ELF_FILE_BYTES),
     ] {
         let spec = spec(tool).unwrap();
         let stated = format!("at most {} MiB", limit / MIB);
+        assert!(
+            spec.description.contains(&stated),
+            "{tool}: {stated:?} not in {:?}",
+            spec.description
+        );
+    }
+    // Just under a whole number of MiB, so rounded and not exact
+    let image = (crate::reads::MAX_IMAGE_FILE_BYTES + MIB / 2) / MIB;
+    let stated = format!("about {image} MiB");
+    for tool in ["opi_flash_program", "opi_flash_and_run"] {
+        let spec = spec(tool).unwrap();
         assert!(
             spec.description.contains(&stated),
             "{tool}: {stated:?} not in {:?}",
