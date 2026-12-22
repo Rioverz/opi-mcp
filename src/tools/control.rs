@@ -7,9 +7,8 @@ use tokio_util::sync::CancellationToken;
 
 use super::address::Address;
 use super::pick::Pick;
-use super::{
-    BreakpointArgs, HaltArgs, ResetArgs, RunArgs, arguments, json, poll, raced, status, with_board,
-};
+use super::results::{Acked, BoardAcked};
+use super::{BreakpointArgs, HaltArgs, ResetArgs, RunArgs, arguments, json, poll, raced, status};
 use crate::accept;
 use crate::failure::Failure;
 use crate::hub::Hub;
@@ -93,8 +92,8 @@ pub(super) async fn control(
         return Ok(poll::cancelled());
     };
     Ok(match board {
-        Some(board) => with_board(json(ack), board),
-        None => json(ack),
+        Some(board) => json(BoardAcked::of(&ack, board)),
+        None => json(Acked::from(ack)),
     })
 }
 
@@ -135,5 +134,5 @@ pub(super) async fn breakpoint(
     else {
         return Ok(poll::cancelled());
     };
-    Ok(json(ack))
+    Ok(json(Acked::from(ack)))
 }

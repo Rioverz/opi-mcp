@@ -58,6 +58,16 @@ that addresses and values are `0x` hex strings: `register_read`'s `value` and `f
 default, only the members an agent needs with null members left out, and `detail` true gives the hub's whole result.
 This short session is not the session list a refusal gives.
 
+Fourteen tools have one fixed result shape and declare it as `outputSchema` in the tool list: `target_list`,
+`session_acquire`, `session_detach`, `debug_halt`, `debug_run`, `debug_reset`, `register_read`, `memory_read`,
+`memory_write`, `flash_program`, `events_read`, `breakpoint_set`, `breakpoint_clear` and `rtt_read`. Their
+successful results carry the same JSON twice: as `structuredContent`, an object that fits the schema, and as the
+text, unchanged. In a schema, a hub word such as an outcome or a state is a string with no fixed list, so a newer
+opi-hub can send a new word. A member the schema does not require is left out when it has no value, is false or is
+an empty list; a member that can be null is always present. The other eleven tools answer with text only. An error
+result keeps its own shape ([errors.md](errors.md)), and each of the fourteen schemas admits it beside the success
+shape: an object with a string `message`.
+
 `debug_reset`, `memory_write` and `flash_program` add `board`, read from the session status just before the
 change: `probe`, the selector; `serial`, when the probe has one; `target`, the name the session is attached with;
 and `identity_warning`, when the hub gives one, so an unverified chip shows. `flash_and_run`'s `flash` has it too.

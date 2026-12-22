@@ -9,6 +9,7 @@ use opi_protocol::{
     FlashProgress, HubStopping, Notice, SessionControlChanged, SessionOperation,
     SessionStateChanged, SessionTargetRecovered,
 };
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -64,16 +65,31 @@ struct State {
 }
 
 /// Events read result
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Serialize, JsonSchema, PartialEq)]
 pub struct Batch {
+    #[schemars(schema_with = "events_schema")]
     pub events: Vec<Value>,
     /// Events lost since last read
     ///
     /// Pushed out or skipped by overflow
     /// Missed across reconnect to same hub
+    #[schemars(description = "Events lost since the last read")]
     pub lost: u64,
     /// Loss not countable since last read
+    #[schemars(description = "True when some lost events could not be counted")]
     pub lost_unknown: bool,
+}
+
+/// Events as opi-hub notifications, the methods an open list
+fn events_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "type": "array",
+        "items": {
+            "type": "object",
+            "properties": {"method": {"type": "string"}, "params": {}},
+            "required": ["method", "params"],
+        },
+    })
 }
 
 impl Feed {

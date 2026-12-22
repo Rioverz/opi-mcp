@@ -10,7 +10,8 @@ use tokio_util::sync::CancellationToken;
 
 use super::address::Address;
 use super::pick::Pick;
-use super::{FlashArgs, arguments, hex_field, json, poll, with_board};
+use super::results::Flashed;
+use super::{FlashArgs, arguments, hex_field, json, poll};
 use crate::accept::{Allowed, Guarded};
 use crate::failure::{ERASED_NOTE, Failure};
 use crate::hub::Hub;
@@ -133,11 +134,9 @@ pub(super) async fn program(
             return Err(after_erase(failure, erased));
         }
     };
-    let mut reply = flash_reply(flashed).map_err(|failure| after_erase(failure, erased))?;
-    if erased {
-        reply["erased"] = Value::Bool(true);
-    }
-    Ok(Some(with_board(reply, guarded.board.clone())))
+    let flashed = flash_reply(flashed).map_err(|failure| after_erase(failure, erased))?;
+    let board = guarded.board.clone();
+    Ok(Some(json(Flashed::of(flashed, erased, board))))
 }
 
 /// Run one mutating call, its flash progress reported when asked for
@@ -192,28 +191,25 @@ fn erase_stop(result: FlashResult) -> Option<Failure> {
     }
 }
 
-/// Flash result JSON, a bad readback, unknown or erase outcome an error
-fn flash_reply(result: FlashResult) -> Result<Value, Failure> {
+/// Flash result that wrote the image, any other outcome an error
+///
+/// A bad readback, an unknown outcome or an erase outcome is the error
+fn flash_reply(result: FlashResult) -> Result<FlashResult, Failure> {
+    let unknown_outcome = match &result.outcome {
+        Lenient::Known(FlashOutcome::Verified | FlashOutcome::Programmed) => return Ok(result),
+        Lenient::Known(FlashOutcome::VerifyFailed) => None,
+        Lenient::Known(outcome @ FlashOutcome::Erased) => json(outcome).as_str().map(str::to_owned),
+        Lenient::Unknown(outcome) => Some(outcome.clone()),
+    };
     let reply = json(&result);
     let reply = match result.affected_address {
         Some(address) => hex_field(reply, "affected_address", address),
         None => reply,
     };
-    match result.outcome {
-        Lenient::Known(FlashOutcome::Verified | FlashOutcome::Programmed) => Ok(reply),
-        Lenient::Known(FlashOutcome::VerifyFailed) => Err(Failure::Flash {
-            unknown_outcome: None,
-            result: reply,
-        }),
-        Lenient::Known(FlashOutcome::Erased) => Err(Failure::Flash {
-            unknown_outcome: reply["outcome"].as_str().map(str::to_owned),
-            result: reply,
-        }),
-        Lenient::Unknown(outcome) => Err(Failure::Flash {
-            unknown_outcome: Some(outcome),
-            result: reply,
-        }),
-    }
+    Err(Failure::Flash {
+        unknown_outcome,
+        result: reply,
+    })
 }
 
 #[cfg(test)]

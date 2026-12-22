@@ -5,6 +5,7 @@ use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use super::pick::Pick;
+use super::results::{Detached, Owner};
 use super::{AttachArgs, SessionArgs, arguments, json, poll, short};
 use crate::failure::Failure;
 use crate::hub::Hub;
@@ -69,7 +70,7 @@ pub(super) async fn acquire(
         return Ok(poll::cancelled());
     };
     hub.hold(session_id);
-    Ok(json(owner))
+    Ok(json(Owner::from(owner)))
 }
 
 pub(super) async fn detach(
@@ -91,5 +92,5 @@ pub(super) async fn detach(
     };
     hub.forget(session_id);
     hub.forget_rtt(session_id).await;
-    Ok(json(detached))
+    Ok(json(Detached::from(detached)))
 }

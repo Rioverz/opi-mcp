@@ -77,7 +77,77 @@
       "title": "TargetListArgs",
       "type": "object"
     },
-    "name": "target_list"
+    "name": "target_list",
+    "outputSchema": {
+      "$defs": {
+        "CatalogTarget": {
+          "description": "One catalog target of a page",
+          "properties": {
+            "family": {
+              "type": "string"
+            },
+            "provenance": {
+              "type": "string"
+            },
+            "target": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "target",
+            "family",
+            "provenance"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "properties": {
+            "next_offset": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "offset": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "targets": {
+              "items": {
+                "$ref": "#/$defs/CatalogTarget"
+              },
+              "type": "array"
+            },
+            "total": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "targets",
+            "total",
+            "offset"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "message"
+          ],
+          "type": "object"
+        }
+      ],
+      "type": "object"
+    }
   },
   {
     "annotations": {
@@ -186,7 +256,51 @@
       "title": "SessionArgs",
       "type": "object"
     },
-    "name": "session_acquire"
+    "name": "session_acquire",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "properties": {
+            "client_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "connection_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "type": "string"
+            },
+            "role": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "role",
+            "connection_id",
+            "client_id"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "message"
+          ],
+          "type": "object"
+        }
+      ],
+      "type": "object"
+    }
   },
   {
     "annotations": {
@@ -211,7 +325,60 @@
       "title": "SessionArgs",
       "type": "object"
     },
-    "name": "session_detach"
+    "name": "session_detach",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "properties": {
+            "initial_state": {
+              "type": "string"
+            },
+            "ok": {
+              "type": "boolean"
+            },
+            "operation_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "outcome": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "resulting_state": {
+              "type": "string"
+            },
+            "target_state_uncertain": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "ok",
+            "operation_id",
+            "initial_state",
+            "resulting_state",
+            "outcome",
+            "target_state_uncertain"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "message"
+          ],
+          "type": "object"
+        }
+      ],
+      "type": "object"
+    }
   },
   {
     "annotations": {
@@ -244,7 +411,41 @@
       "title": "HaltArgs",
       "type": "object"
     },
-    "name": "debug_halt"
+    "name": "debug_halt",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "properties": {
+            "ok": {
+              "type": "boolean"
+            },
+            "operation_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "ok",
+            "operation_id"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "message"
+          ],
+          "type": "object"
+        }
+      ],
+      "type": "object"
+    }
   },
   {
     "annotations": {
@@ -272,7 +473,41 @@
       "title": "RunArgs",
       "type": "object"
     },
-    "name": "debug_run"
+    "name": "debug_run",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "properties": {
+            "ok": {
+              "type": "boolean"
+            },
+            "operation_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "ok",
+            "operation_id"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "message"
+          ],
+          "type": "object"
+        }
+      ],
+      "type": "object"
+    }
   },
   {
     "annotations": {
@@ -310,7 +545,59 @@
       "title": "ResetArgs",
       "type": "object"
     },
-    "name": "debug_reset"
+    "name": "debug_reset",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "properties": {
+            "board": {
+              "properties": {
+                "identity_warning": {
+                  "type": "string"
+                },
+                "probe": {
+                  "type": "string"
+                },
+                "serial": {
+                  "type": "string"
+                },
+                "target": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "ok": {
+              "type": "boolean"
+            },
+            "operation_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "ok",
+            "operation_id",
+            "board"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "message"
+          ],
+          "type": "object"
+        }
+      ],
+      "type": "object"
+    }
   },
   {
     "annotations": {
@@ -338,7 +625,43 @@
       "title": "RegisterArgs",
       "type": "object"
     },
-    "name": "register_read"
+    "name": "register_read",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "properties": {
+            "available": {
+              "type": "boolean"
+            },
+            "name": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "value",
+            "available"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "message"
+          ],
+          "type": "object"
+        }
+      ],
+      "type": "object"
+    }
   },
   {
     "annotations": {
@@ -393,7 +716,50 @@
       "title": "ReadArgs",
       "type": "object"
     },
-    "name": "memory_read"
+    "name": "memory_read",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "properties": {
+            "address": {
+              "type": "string"
+            },
+            "data": {
+              "type": "string"
+            },
+            "truncated": {
+              "type": "boolean"
+            },
+            "words": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "address",
+            "data",
+            "words",
+            "truncated"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "message"
+          ],
+          "type": "object"
+        }
+      ],
+      "type": "object"
+    }
   },
   {
     "annotations": {
@@ -447,7 +813,59 @@
       "title": "WriteArgs",
       "type": "object"
     },
-    "name": "memory_write"
+    "name": "memory_write",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "properties": {
+            "board": {
+              "properties": {
+                "identity_warning": {
+                  "type": "string"
+                },
+                "probe": {
+                  "type": "string"
+                },
+                "serial": {
+                  "type": "string"
+                },
+                "target": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "ok": {
+              "type": "boolean"
+            },
+            "operation_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "ok",
+            "operation_id",
+            "board"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "message"
+          ],
+          "type": "object"
+        }
+      ],
+      "type": "object"
+    }
   },
   {
     "annotations": {
@@ -550,7 +968,88 @@
       "title": "FlashArgs",
       "type": "object"
     },
-    "name": "flash_program"
+    "name": "flash_program",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "properties": {
+            "affected_address": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "affected_region": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "board": {
+              "properties": {
+                "identity_warning": {
+                  "type": "string"
+                },
+                "probe": {
+                  "type": "string"
+                },
+                "serial": {
+                  "type": "string"
+                },
+                "target": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "bytes_written": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "erased": {
+              "description": "True when the main flash was erased first",
+              "type": "boolean"
+            },
+            "operation_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "outcome": {
+              "type": "string"
+            },
+            "warnings": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "operation_id",
+            "outcome",
+            "affected_address",
+            "affected_region",
+            "board"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "message"
+          ],
+          "type": "object"
+        }
+      ],
+      "type": "object"
+    }
   },
   {
     "annotations": {
@@ -576,7 +1075,60 @@
       "title": "EventsArgs",
       "type": "object"
     },
-    "name": "events_read"
+    "name": "events_read",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "properties": {
+            "events": {
+              "items": {
+                "properties": {
+                  "method": {
+                    "type": "string"
+                  },
+                  "params": {}
+                },
+                "required": [
+                  "method",
+                  "params"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "lost": {
+              "description": "Events lost since the last read",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "lost_unknown": {
+              "description": "True when some lost events could not be counted",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "events",
+            "lost",
+            "lost_unknown"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "message"
+          ],
+          "type": "object"
+        }
+      ],
+      "type": "object"
+    }
   },
   {
     "annotations": {
@@ -615,7 +1167,41 @@
       "title": "BreakpointArgs",
       "type": "object"
     },
-    "name": "breakpoint_set"
+    "name": "breakpoint_set",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "properties": {
+            "ok": {
+              "type": "boolean"
+            },
+            "operation_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "ok",
+            "operation_id"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "message"
+          ],
+          "type": "object"
+        }
+      ],
+      "type": "object"
+    }
   },
   {
     "annotations": {
@@ -654,7 +1240,41 @@
       "title": "BreakpointArgs",
       "type": "object"
     },
-    "name": "breakpoint_clear"
+    "name": "breakpoint_clear",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "properties": {
+            "ok": {
+              "type": "boolean"
+            },
+            "operation_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "ok",
+            "operation_id"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "message"
+          ],
+          "type": "object"
+        }
+      ],
+      "type": "object"
+    }
   },
   {
     "annotations": {
@@ -927,7 +1547,77 @@
       "title": "RttReadArgs",
       "type": "object"
     },
-    "name": "rtt_read"
+    "name": "rtt_read",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "properties": {
+            "attached": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "busy": {
+              "description": "True when another call held the session and channel, so nothing was read",
+              "type": "boolean"
+            },
+            "epoch": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "lost": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "next": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "stopped": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "text",
+            "next",
+            "lost",
+            "epoch",
+            "stopped",
+            "attached"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "message"
+          ],
+          "type": "object"
+        }
+      ],
+      "type": "object"
+    }
   },
   {
     "annotations": {

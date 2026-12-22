@@ -111,16 +111,20 @@ pub(super) fn idle_schema(_: &mut SchemaGenerator) -> Schema {
 }
 
 /// Call result so far, the tool answer
-#[derive(Debug, Default, Serialize, PartialEq, Eq)]
+#[derive(Debug, Default, Serialize, JsonSchema, PartialEq, Eq)]
 pub(super) struct Gathered {
     pub(super) text: String,
     next: Option<u64>,
     lost: u64,
     epoch: Option<u64>,
+    #[schemars(with = "Option<String>")]
     pub(super) stopped: Option<Lenient<RttStopped>>,
     attached: Option<bool>,
     /// Reader held by another call until deadline
     #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[schemars(
+        description = "True when another call held the session and channel, so nothing was read"
+    )]
     busy: bool,
     /// Bytes counted against max bytes
     #[serde(skip)]
