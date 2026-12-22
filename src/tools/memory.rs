@@ -2,15 +2,15 @@
 
 use opi_protocol::MemoryBlock;
 use rmcp::model::JsonObject;
+use schemars::JsonSchema;
 use serde::Serialize;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
 use super::address::{Address, hex_value, hex_words, words_width};
 use super::pick::Pick;
-use super::{
-    ReadArgs, RegisterArgs, WriteArgs, arguments, hex_field, json, poll, raced, with_board,
-};
+use super::results::{BoardAcked, Register};
+use super::{ReadArgs, RegisterArgs, WriteArgs, arguments, json, poll, raced};
 use crate::accept::Allowed;
 use crate::failure::Failure;
 use crate::hub::Hub;
@@ -39,13 +39,12 @@ pub(super) async fn register_read(
     else {
         return Ok(poll::cancelled());
     };
-    let value = register.value;
-    Ok(hex_field(json(register), "value", value))
+    Ok(json(Register::from(register)))
 }
 
 /// Memory block with hex address, bytes and words
-#[derive(Debug, Serialize)]
-struct HexBlock {
+#[derive(Debug, Serialize, JsonSchema)]
+pub(super) struct HexBlock {
     address: String,
     data: String,
     words: Vec<String>,
@@ -124,7 +123,7 @@ pub(super) async fn memory_write(
     else {
         return Ok(poll::cancelled());
     };
-    Ok(with_board(json(ack), guarded.board))
+    Ok(json(BoardAcked::of(&ack, guarded.board)))
 }
 
 /// Bytes as lowercase hex digits

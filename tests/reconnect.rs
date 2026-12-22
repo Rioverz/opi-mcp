@@ -9,10 +9,11 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use common::{
-    ANSWER_BOUND, FLASH, IMAGE_BYTES, LONG_WAIT_MS, Mcp, PROBE, RAM, READ_WAIT_MS, Relay,
-    SCHEDULING, TARGET, UNKNOWN, client, commands, count, fixture, flash_on, hub, id, logging_hub,
-    negotiated, no_sessions, publish, raw_image, recorded_stand_in, scripted_session, status,
-    test_keys, unowned_session, until_logged, until_unheld, url, write_on,
+    ANSWER_BOUND, BP, FLASH, IMAGE_BYTES, LONG_WAIT_MS, Mcp, PROBE, RAM, READ_WAIT_MS, Relay,
+    SCHEDULING, TARGET, TYPED_TOOLS, UNKNOWN, assert_form, client, commands, count, fixture,
+    flash_on, hub, id, logging_hub, negotiated, no_sessions, publish, raw_image, recorded_stand_in,
+    scripted_session, status, test_keys, unowned_session, until_logged, until_unheld, url,
+    write_on,
 };
 use opi_client::{Client, Session};
 use opi_protocol::{ErrorCode, ForceApproval, SessionId};
@@ -1207,5 +1208,308 @@ async fn a_write_on_an_identity_word_this_server_does_not_know_writes_and_shows_
     );
     assert_eq!(hub.sent("debug.write_memory"), 1);
     assert_eq!(hub.sent("probe.list"), 0);
+    assert!(mcp.close().await.success());
+}
+
+/// One success of a fixed-shape tool on the stub hub
+struct Fixed {
+    tool: &'static str,
+    arguments: Value,
+    /// Method the tool sends and the result of the stub hub
+    answer: (&'static str, Value),
+    /// The whole text block, byte for byte
+    text: String,
+}
+
+fn fixed(tool: &'static str, arguments: Value, answer: (&'static str, Value), text: &str) -> Fixed {
+    Fixed {
+        tool,
+        arguments,
+        answer,
+        text: text.to_owned(),
+    }
+}
+
+/// Successes with members left out, null and all present, texts as they
+/// were before the answers were typed
+fn fixed_shapes(image: &Path) -> Vec<Fixed> {
+    let mut cases = session_shapes();
+    cases.extend(control_shapes());
+    cases.extend(data_shapes(image));
+    cases
+}
+
+/// Stub hub answer of a done command with its operation id
+fn done(id: u64) -> Value {
+    json!({"ok": true, "operation_id": id})
+}
+
+/// Arguments on the stub session
+fn on(extra: &Value) -> Value {
+    common::merged(json!({"session_id": UNKNOWN}), extra)
+}
+
+/// Lists, control, events and text
+fn session_shapes() -> Vec<Fixed> {
+    let targets = json!({"targets": [
+        {"target": "A1", "family": "A", "provenance": "builtin"},
+        {"target": "A2", "family": "A", "provenance": "newer_word"}]});
+    let owner = |extra: Value| {
+        common::merged(
+            json!({"role": "controller", "connection_id": 5, "client_id": null}),
+            &extra,
+        )
+    };
+    let detached = |outcome: &str, extra: Value| {
+        let result = json!({"ok": true, "operation_id": 9, "initial_state": "running",
+            "resulting_state": "running", "outcome": outcome, "target_state_uncertain": false});
+        common::merged(result, &extra)
+    };
+    vec![
+        fixed(
+            "target_list",
+            json!({"limit": 1}),
+            ("target.search", targets.clone()),
+            r#"{"next_offset":1,"offset":0,"targets":[{"family":"A","provenance":"builtin","target":"A1"}],"total":2}"#,
+        ),
+        fixed(
+            "target_list",
+            json!({"offset": 1}),
+            ("target.search", targets),
+            r#"{"offset":1,"targets":[{"family":"A","provenance":"newer_word","target":"A2"}],"total":2}"#,
+        ),
+        fixed(
+            "session_acquire",
+            on(&json!({})),
+            ("session.acquire_control", owner(json!({}))),
+            r#"{"client_id":null,"connection_id":5,"role":"controller"}"#,
+        ),
+        fixed(
+            "session_acquire",
+            on(&json!({})),
+            (
+                "session.acquire_control",
+                owner(json!({"client_id": "bench", "kind": "newer_kind"})),
+            ),
+            r#"{"client_id":"bench","connection_id":5,"kind":"newer_kind","role":"controller"}"#,
+        ),
+        fixed(
+            "session_detach",
+            on(&json!({})),
+            ("session.detach", detached("released_running", json!({}))),
+            r#"{"initial_state":"running","ok":true,"operation_id":9,"outcome":"released_running","resulting_state":"running","target_state_uncertain":false}"#,
+        ),
+        fixed(
+            "session_detach",
+            on(&json!({})),
+            (
+                "session.detach",
+                detached("newer_outcome", json!({"reason": "newer_reason"})),
+            ),
+            r#"{"initial_state":"running","ok":true,"operation_id":9,"outcome":"newer_outcome","reason":"newer_reason","resulting_state":"running","target_state_uncertain":false}"#,
+        ),
+        fixed(
+            "events_read",
+            json!({}),
+            ("hub.status", Value::Null),
+            r#"{"events":[],"lost":0,"lost_unknown":false}"#,
+        ),
+        fixed(
+            "rtt_read",
+            on(&json!({"timeout_ms": 1000, "idle_ms": 300})),
+            (
+                "rtt.read",
+                json!({"text": "tick 0\n", "next": 7, "lost": 2, "epoch": 1,
+                    "stopped": "idle", "attached": true}),
+            ),
+            r#"{"attached":true,"epoch":1,"lost":2,"next":7,"stopped":"idle","text":"tick 0\n"}"#,
+        ),
+    ]
+}
+
+/// Run control
+fn control_shapes() -> Vec<Fixed> {
+    vec![
+        fixed(
+            "debug_halt",
+            on(&json!({})),
+            ("debug.halt", done(11)),
+            r#"{"ok":true,"operation_id":11}"#,
+        ),
+        fixed(
+            "debug_run",
+            on(&json!({})),
+            ("debug.run", done(12)),
+            r#"{"ok":true,"operation_id":12}"#,
+        ),
+        fixed(
+            "debug_run",
+            on(&json!({"step": true})),
+            ("debug.step", done(13)),
+            r#"{"ok":true,"operation_id":13}"#,
+        ),
+        fixed(
+            "breakpoint_set",
+            on(&json!({"address": BP})),
+            ("debug.set_breakpoint", done(14)),
+            r#"{"ok":true,"operation_id":14}"#,
+        ),
+        fixed(
+            "breakpoint_clear",
+            on(&json!({"address": BP})),
+            ("debug.clear_breakpoint", done(15)),
+            r#"{"ok":true,"operation_id":15}"#,
+        ),
+        fixed(
+            "debug_reset",
+            on(&json!({})),
+            ("debug.reset", done(16)),
+            r#"{"board":{"probe":"stub-probe","target":"STM32F072RB"},"ok":true,"operation_id":16}"#,
+        ),
+        fixed(
+            "debug_reset",
+            on(&json!({"halt": true})),
+            ("debug.reset_halt", done(17)),
+            r#"{"board":{"probe":"stub-probe","target":"STM32F072RB"},"ok":true,"operation_id":17}"#,
+        ),
+    ]
+}
+
+/// Registers, memory and flash
+fn data_shapes(image: &Path) -> Vec<Fixed> {
+    let flash = flash_on(json!(UNKNOWN), image, None);
+    vec![
+        fixed(
+            "register_read",
+            on(&json!({"name": "pc"})),
+            (
+                "debug.read_register",
+                json!({"name": "pc", "value": 0x0800_0274}),
+            ),
+            r#"{"available":true,"name":"pc","value":"0x08000274"}"#,
+        ),
+        fixed(
+            "register_read",
+            on(&json!({"name": "d0"})),
+            (
+                "debug.read_register",
+                json!({"name": "d0", "value": u64::MAX, "available": false}),
+            ),
+            r#"{"available":false,"name":"d0","value":"0xffffffffffffffff"}"#,
+        ),
+        fixed(
+            "memory_read",
+            on(&json!({"address": RAM, "length": 4, "width": 32})),
+            (
+                "debug.read_memory",
+                json!({"address": RAM, "data": "AQIDBA==", "truncated": false}),
+            ),
+            r#"{"address":"0x20000000","data":"01020304","truncated":false,"words":["0x04030201"]}"#,
+        ),
+        fixed(
+            "memory_write",
+            write_on(json!(UNKNOWN), None),
+            ("debug.write_memory", done(18)),
+            r#"{"board":{"probe":"stub-probe","target":"STM32F072RB"},"ok":true,"operation_id":18}"#,
+        ),
+        fixed(
+            "flash_program",
+            flash.clone(),
+            (
+                "flash.program",
+                json!({"operation_id": 19, "outcome": "programmed"}),
+            ),
+            r#"{"affected_address":null,"affected_region":null,"board":{"probe":"stub-probe","target":"STM32F072RB"},"operation_id":19,"outcome":"programmed"}"#,
+        ),
+        fixed(
+            "flash_program",
+            flash,
+            (
+                "flash.program",
+                json!({"operation_id": 20, "outcome": "verified", "affected_address": FLASH,
+                    "affected_region": "main", "bytes_written": IMAGE_BYTES,
+                    "warnings": ["one", "two"]}),
+            ),
+            r#"{"affected_address":"0x08000000","affected_region":"main","board":{"probe":"stub-probe","target":"STM32F072RB"},"bytes_written":64,"operation_id":20,"outcome":"verified","warnings":["one","two"]}"#,
+        ),
+    ]
+}
+
+/// Answer of each success above, on its own stub hub
+///
+/// The probe has no serial, so the board has none
+async fn fixed_answers() -> Vec<(Fixed, common::ToolResult)> {
+    let dir = tempfile::tempdir().unwrap();
+    let mut status = stub_status("halted");
+    status["probe"] = json!({"selector": "stub-probe", "serial": null, "kind": "stlink",
+        "connection_state": "available"});
+    status["target"] =
+        json!({"probe_rs_target": TARGET, "transport": "swd", "provenance": "builtin"});
+    let mut answers = Vec::new();
+    for case in fixed_shapes(&raw_image(dir.path())) {
+        let served = vec![("session.status", status.clone()), case.answer.clone()];
+        let hub = StoppingHub::start_with("none", 1, false, None, served, 0).await;
+        let mut mcp = Mcp::reading(&hub.url, &[dir.path()]);
+        mcp.initialize().await;
+        let result = mcp.call(case.tool, case.arguments.clone()).await;
+        assert!(!result.is_error(), "{}: {}", case.tool, result.0);
+        assert!(mcp.close().await.success());
+        answers.push((case, result));
+    }
+    let tools: std::collections::BTreeSet<&str> =
+        answers.iter().map(|(case, _)| case.tool).collect();
+    assert_eq!(tools, TYPED_TOOLS.into());
+    answers
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_fixed_shape_text_is_byte_for_byte_what_it_was() {
+    for (case, result) in fixed_answers().await {
+        assert_eq!(result.text(), case.text, "{}", case.tool);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_fixed_shape_fits_its_schema_with_members_left_out_null_and_present() {
+    for (case, result) in fixed_answers().await {
+        assert_form(case.tool, &result);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_board_of_a_session_with_no_probe_and_no_target_is_empty_and_typed() {
+    let answers = vec![
+        ("session.status", stub_status("halted")),
+        ("debug.write_memory", ack()),
+    ];
+    let hub = StoppingHub::start_with("none", 1, false, None, answers, 0).await;
+    let mut mcp = Mcp::at(&hub.url);
+    mcp.initialize().await;
+    let result = mcp
+        .call("memory_write", write_on(json!(UNKNOWN), None))
+        .await;
+    assert!(!result.is_error(), "{}", result.0);
+    assert_eq!(result.text(), r#"{"board":{},"ok":true,"operation_id":1}"#);
+    assert_form("memory_write", &result);
+    assert!(mcp.close().await.success());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn events_of_methods_the_server_does_not_know_are_typed() {
+    let hub = StoppingHub::start_with("debug.halt", 1, false, None, Vec::new(), 2).await;
+    let mut mcp = Mcp::at(&hub.url);
+    mcp.initialize().await;
+    let halted = mcp.call("debug_halt", json!({"session_id": UNKNOWN})).await;
+    assert!(halted.is_error(), "{}", halted.0);
+    let feed = mcp.call("events_read", json!({})).await;
+    assert!(!feed.is_error(), "{}", feed.0);
+    let events = feed.json()["events"].clone();
+    assert_eq!(
+        events[0],
+        json!({"method": "stub.notice", "params": {"n": 0}}),
+        "{events}"
+    );
+    assert_eq!(events.as_array().unwrap().len(), 3, "{events}");
+    assert_form("events_read", &feed);
     assert!(mcp.close().await.success());
 }

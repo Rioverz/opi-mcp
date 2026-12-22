@@ -9,6 +9,7 @@ mod memory;
 mod pick;
 mod poll;
 pub(crate) mod reader;
+mod results;
 mod rtt;
 mod run_to;
 mod run_to_text;
@@ -23,7 +24,7 @@ use std::time::Duration;
 use opi_client::Client;
 use opi_protocol::{
     AccessWidth, HubStatus, ImageFormat, ProbeIdentity, ProbeList, SessionId, SessionList,
-    SessionStatus, TargetCatalogEntry, TargetSearch, TargetSearchParams, TargetTransport,
+    SessionStatus, TargetSearch, TargetSearchParams, TargetTransport,
 };
 use rmcp::model::{CallToolResult, ContentBlock, JsonObject, Tool, ToolAnnotations};
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
@@ -93,10 +94,28 @@ struct Spec {
     /// Same call again changes nothing more, no hint on read tools
     idempotent: bool,
     schema: fn() -> Arc<JsonObject>,
+    /// Schema of the success result, only for a tool with one fixed shape
+    output: Option<fn() -> Arc<JsonObject>>,
 }
 
 fn schema<T: JsonSchema + 'static>() -> Arc<JsonObject> {
     rmcp::handler::server::common::schema_for_type::<T>()
+}
+
+/// Output schema of a typed tool: T on success, or the error result
+fn output<T: JsonSchema + 'static>() -> Arc<JsonObject> {
+    let mut success = JsonObject::clone(&rmcp::handler::server::tool::schema_for_output::<T>());
+    let mut root = JsonObject::new();
+    // References in the success schema point at the root
+    for key in ["$schema", "$defs"] {
+        if let Some(value) = success.remove(key) {
+            root.insert(key.to_owned(), value);
+        }
+    }
+    root.insert("type".to_owned(), Value::from("object"));
+    let branches = vec![Value::Object(success), results::failure_schema()];
+    root.insert("anyOf".to_owned(), Value::from(branches));
+    Arc::new(root)
 }
 
 const SPECS: [Spec; 25] = [
@@ -108,6 +127,7 @@ const SPECS: [Spec; 25] = [
         effect: Effect::Read,
         idempotent: false,
         schema: schema::<DetailArgs>,
+        output: None,
     },
     Spec {
         name: "probe_list",
@@ -116,6 +136,7 @@ const SPECS: [Spec; 25] = [
         effect: Effect::Read,
         idempotent: false,
         schema: schema::<DetailArgs>,
+        output: None,
     },
     Spec {
         name: "target_list",
@@ -126,6 +147,7 @@ const SPECS: [Spec; 25] = [
         effect: Effect::Read,
         idempotent: false,
         schema: schema::<TargetListArgs>,
+        output: Some(output::<TargetPage>),
     },
     Spec {
         name: "session_list",
@@ -134,6 +156,7 @@ const SPECS: [Spec; 25] = [
         effect: Effect::Read,
         idempotent: false,
         schema: schema::<DetailArgs>,
+        output: None,
     },
     Spec {
         name: "session_attach",
@@ -142,6 +165,7 @@ const SPECS: [Spec; 25] = [
         effect: Effect::Control,
         idempotent: false,
         schema: schema::<AttachArgs>,
+        output: None,
     },
     Spec {
         name: "session_acquire",
@@ -150,6 +174,7 @@ const SPECS: [Spec; 25] = [
         effect: Effect::Control,
         idempotent: true,
         schema: schema::<SessionArgs>,
+        output: Some(output::<results::Owner>),
     },
     Spec {
         name: "session_detach",
@@ -157,6 +182,7 @@ const SPECS: [Spec; 25] = [
         effect: Effect::Control,
         idempotent: true,
         schema: schema::<SessionArgs>,
+        output: Some(output::<results::Detached>),
     },
     Spec {
         name: "debug_halt",
@@ -166,6 +192,7 @@ const SPECS: [Spec; 25] = [
         // Stop reason may turn to request, inferred, not measured
         idempotent: true,
         schema: schema::<HaltArgs>,
+        output: Some(output::<results::Acked>),
     },
     Spec {
         name: "debug_run",
@@ -173,6 +200,7 @@ const SPECS: [Spec; 25] = [
         effect: Effect::Change,
         idempotent: false,
         schema: schema::<RunArgs>,
+        output: Some(output::<results::Acked>),
     },
     Spec {
         name: "debug_reset",
@@ -181,6 +209,7 @@ const SPECS: [Spec; 25] = [
         effect: Effect::Destroy,
         idempotent: false,
         schema: schema::<ResetArgs>,
+        output: Some(output::<results::BoardAcked>),
     },
     Spec {
         name: "register_read",
@@ -189,6 +218,7 @@ const SPECS: [Spec; 25] = [
         effect: Effect::Inspect,
         idempotent: false,
         schema: schema::<RegisterArgs>,
+        output: Some(output::<results::Register>),
     },
     Spec {
         name: "memory_read",
@@ -198,6 +228,7 @@ const SPECS: [Spec; 25] = [
         effect: Effect::Inspect,
         idempotent: false,
         schema: schema::<ReadArgs>,
+        output: Some(output::<memory::HexBlock>),
     },
     Spec {
         name: "memory_write",
@@ -206,6 +237,7 @@ const SPECS: [Spec; 25] = [
         effect: Effect::Destroy,
         idempotent: false,
         schema: schema::<WriteArgs>,
+        output: Some(output::<results::BoardAcked>),
     },
     Spec {
         name: "flash_program",
@@ -222,6 +254,7 @@ const SPECS: [Spec; 25] = [
         effect: Effect::Destroy,
         idempotent: false,
         schema: schema::<FlashArgs>,
+        output: Some(output::<results::Flashed>),
     },
     Spec {
         name: "events_read",
@@ -233,6 +266,7 @@ const SPECS: [Spec; 25] = [
         effect: Effect::Read,
         idempotent: false,
         schema: schema::<EventsArgs>,
+        output: Some(output::<crate::feed::Batch>),
     },
     Spec {
         name: "breakpoint_set",
@@ -241,6 +275,7 @@ const SPECS: [Spec; 25] = [
         effect: Effect::Change,
         idempotent: true,
         schema: schema::<BreakpointArgs>,
+        output: Some(output::<results::Acked>),
     },
     Spec {
         name: "breakpoint_clear",
@@ -248,6 +283,7 @@ const SPECS: [Spec; 25] = [
         effect: Effect::Change,
         idempotent: true,
         schema: schema::<BreakpointArgs>,
+        output: Some(output::<results::Acked>),
     },
     Spec {
         name: "debug_wait_halt",
@@ -261,6 +297,7 @@ const SPECS: [Spec; 25] = [
         effect: Effect::Read,
         idempotent: false,
         schema: schema::<WaitArgs>,
+        output: None,
     },
     Spec {
         name: "debug_run_until",
@@ -281,6 +318,7 @@ const SPECS: [Spec; 25] = [
         effect: Effect::Change,
         idempotent: false,
         schema: schema::<RunUntilArgs>,
+        output: None,
     },
     Spec {
         name: "elf_symbols",
@@ -292,6 +330,7 @@ const SPECS: [Spec; 25] = [
         effect: Effect::Read,
         idempotent: false,
         schema: schema::<SymbolsArgs>,
+        output: None,
     },
     Spec {
         name: "rtt_read",
@@ -315,6 +354,7 @@ const SPECS: [Spec; 25] = [
         effect: Effect::Read,
         idempotent: false,
         schema: schema::<rtt::RttReadArgs>,
+        output: Some(output::<rtt::Gathered>),
     },
     Spec {
         name: "debug_stop_reason",
@@ -328,6 +368,7 @@ const SPECS: [Spec; 25] = [
         effect: Effect::Inspect,
         idempotent: false,
         schema: schema::<stop::StopArgs>,
+        output: None,
     },
     Spec {
         name: "debug_run_to",
@@ -341,6 +382,7 @@ const SPECS: [Spec; 25] = [
         effect: Effect::Change,
         idempotent: false,
         schema: schema::<run_to::RunToArgs>,
+        output: None,
     },
     Spec {
         name: "debug_run_to_text",
@@ -355,6 +397,7 @@ const SPECS: [Spec; 25] = [
         effect: Effect::Change,
         idempotent: false,
         schema: schema::<run_to_text::RunToTextArgs>,
+        output: None,
     },
     Spec {
         name: "flash_and_run",
@@ -368,6 +411,7 @@ const SPECS: [Spec; 25] = [
         effect: Effect::Destroy,
         idempotent: false,
         schema: flash_run::schema,
+        output: None,
     },
 ];
 
@@ -417,7 +461,11 @@ fn tool(spec: &Spec) -> Tool {
     };
     // Every tool reaches one opi-hub and its probes, never an open world
     let hints = hints.open_world(false);
-    Tool::new(spec.name, spec.description, (spec.schema)()).annotate(hints)
+    let tool = Tool::new(spec.name, spec.description, (spec.schema)()).annotate(hints);
+    match spec.output {
+        Some(output) => tool.with_raw_output_schema(output()),
+        None => tool,
+    }
 }
 
 /// Run named tool, None for unknown name
@@ -439,6 +487,8 @@ pub async fn call(
     let outcome = outcome?;
     pick.ended(&outcome, sent);
     Some(match outcome {
+        // Text of a structured result is the same JSON as before
+        Ok(value) if spec.output.is_some() => CallToolResult::structured(value),
         Ok(value) => CallToolResult::success(vec![ContentBlock::text(value.to_string())]),
         Err(failure) => failure.result(),
     })
@@ -662,12 +712,13 @@ fn json<T: Serialize>(value: T) -> Value {
 }
 
 /// Matching target page, next offset only when more follow
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, JsonSchema)]
 struct TargetPage {
-    targets: Vec<TargetCatalogEntry>,
+    targets: Vec<results::CatalogTarget>,
     total: usize,
     offset: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "usize")]
     next_offset: Option<usize>,
 }
 
@@ -702,7 +753,13 @@ async fn target_list(
         return Ok(poll::cancelled());
     };
     let total = found.targets.len();
-    let targets: Vec<_> = found.targets.into_iter().skip(offset).take(limit).collect();
+    let targets: Vec<_> = found
+        .targets
+        .into_iter()
+        .skip(offset)
+        .take(limit)
+        .map(results::CatalogTarget::from)
+        .collect();
     let end = offset.saturating_add(targets.len());
     Ok(json(TargetPage {
         targets,
@@ -723,14 +780,6 @@ async fn events_read(
         return Ok(poll::cancelled());
     };
     Ok(json(hub.feed().take(limit)))
-}
-
-/// Reply with the board of the session it changed
-fn with_board(mut reply: Value, board: Value) -> Value {
-    if let Some(fields) = reply.as_object_mut() {
-        fields.insert("board".to_owned(), board);
-    }
-    reply
 }
 
 /// Reply with field as 0x hex

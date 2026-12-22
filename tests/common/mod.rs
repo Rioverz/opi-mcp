@@ -8,6 +8,7 @@ mod golden;
 mod negotiate;
 mod progress;
 mod stall;
+mod typed;
 mod wait;
 
 // Each test file uses its own part
@@ -20,6 +21,11 @@ pub use negotiate::negotiated;
 #[allow(unused_imports)] // not every test file calls it
 pub use progress::{AFTER_ANSWER, Note, PROGRESS_INTERVAL, Progressed};
 pub use stall::test_keys;
+#[allow(unused_imports)] // not every test file calls it
+pub use typed::{
+    OutputSchema, TYPED_TOOLS, assert_error_form, assert_error_form_of, assert_form,
+    assert_form_of, output_schemas,
+};
 #[allow(unused_imports)]
 pub use wait::{CLOSE_BOUND, POLL, until_closed};
 
@@ -2038,7 +2044,11 @@ impl Mcp {
         let result = response
             .get("result")
             .unwrap_or_else(|| panic!("{name} answered no result: {response}"));
-        ToolResult(result.clone())
+        let result = ToolResult(result.clone());
+        if result.is_error() {
+            assert_error_form(name, &result);
+        }
+        result
     }
 
     /// Call tool that must return a result
@@ -2047,13 +2057,18 @@ impl Mcp {
         let result = response
             .get("result")
             .unwrap_or_else(|| panic!("{name} answered no result: {response}"));
-        ToolResult(result.clone())
+        let result = ToolResult(result.clone());
+        if result.is_error() {
+            assert_error_form(name, &result);
+        }
+        result
     }
 
-    /// Call tool that must succeed, returns JSON
+    /// Call tool that must succeed in the form of its tool, returns JSON
     pub async fn ok(&mut self, name: &str, arguments: Value) -> Value {
         let result = self.call(name, arguments).await;
         assert!(!result.is_error(), "{name} failed: {}", result.0);
+        assert_form(name, &result);
         result.json()
     }
 
