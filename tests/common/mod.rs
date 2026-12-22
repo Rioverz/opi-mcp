@@ -5,6 +5,7 @@
 
 mod eval;
 mod golden;
+mod names;
 mod negotiate;
 mod progress;
 mod stall;
@@ -16,6 +17,8 @@ mod wait;
 pub use eval::{EvalCall, eval_calls, sample_elf};
 #[allow(unused_imports)] // not every test file calls it
 pub use golden::{golden, golden_bytes, type_name};
+#[allow(unused_imports)] // not every test file calls it
+pub use names::{OLD_NAMES, assert_new_names, old_names_in};
 #[allow(unused_imports)] // not every test file calls it
 pub use negotiate::negotiated;
 #[allow(unused_imports)] // not every test file calls it
@@ -121,7 +124,7 @@ pub const SCHEDULING: Duration = Duration::from_millis(200);
 /// Read end (max of timeout and the 1 s floor) plus scheduling
 pub const READ_END_BOUND: Duration =
     Duration::from_millis(READ_FLOOR_MS).saturating_add(SCHEDULING);
-/// End of an `rtt_read` of `SHORT_WAIT_MS`: deadline plus the 1 s floor
+/// End of an `opi_rtt_read` of `SHORT_WAIT_MS`: deadline plus 1 s floor
 pub const GATHER_END: Duration = Duration::from_millis(SHORT_WAIT_MS + READ_FLOOR_MS);
 /// Gather read end plus scheduling
 pub const GATHER_END_BOUND: Duration = GATHER_END.saturating_add(SCHEDULING);
@@ -184,54 +187,54 @@ pub const REMOVED: [&str; 7] = [
 
 /// All tools in docs/tools.md order
 pub const TOOLS: [&str; 25] = [
-    "hub_status",
-    "probe_list",
-    "target_list",
-    "session_list",
-    "session_attach",
-    "session_acquire",
-    "session_detach",
-    "debug_halt",
-    "debug_run",
-    "debug_reset",
-    "register_read",
-    "memory_read",
-    "memory_write",
-    "flash_program",
-    "events_read",
-    "breakpoint_set",
-    "breakpoint_clear",
-    "debug_wait_halt",
-    "debug_run_until",
-    "elf_symbols",
-    "rtt_read",
-    "debug_stop_reason",
-    "debug_run_to",
-    "debug_run_to_text",
-    "flash_and_run",
+    "opi_hub_status",
+    "opi_probe_list",
+    "opi_target_list",
+    "opi_session_list",
+    "opi_session_attach",
+    "opi_session_acquire",
+    "opi_session_detach",
+    "opi_debug_halt",
+    "opi_debug_run",
+    "opi_debug_reset",
+    "opi_register_read",
+    "opi_memory_read",
+    "opi_memory_write",
+    "opi_flash_program",
+    "opi_events_read",
+    "opi_breakpoint_set",
+    "opi_breakpoint_clear",
+    "opi_debug_wait_halt",
+    "opi_debug_run_until",
+    "opi_elf_symbols",
+    "opi_rtt_read",
+    "opi_debug_stop_reason",
+    "opi_debug_run_to",
+    "opi_debug_run_to_text",
+    "opi_flash_and_run",
 ];
 
 /// Read-only tools the client may run without asking
 pub const READ_TOOLS: [&str; 11] = [
-    "hub_status",
-    "probe_list",
-    "target_list",
-    "session_list",
-    "events_read",
-    "register_read",
-    "memory_read",
-    "debug_wait_halt",
-    "elf_symbols",
-    "rtt_read",
-    "debug_stop_reason",
+    "opi_hub_status",
+    "opi_probe_list",
+    "opi_target_list",
+    "opi_session_list",
+    "opi_events_read",
+    "opi_register_read",
+    "opi_memory_read",
+    "opi_debug_wait_halt",
+    "opi_elf_symbols",
+    "opi_rtt_read",
+    "opi_debug_stop_reason",
 ];
 
 /// Tools that may destroy target contents
 pub const DESTRUCTIVE_TOOLS: [&str; 4] = [
-    "memory_write",
-    "flash_program",
-    "debug_reset",
-    "flash_and_run",
+    "opi_memory_write",
+    "opi_flash_program",
+    "opi_debug_reset",
+    "opi_flash_and_run",
 ];
 
 pub fn scripted_worker() -> PathBuf {
@@ -1372,7 +1375,7 @@ pub async fn until_logged(log: &Path, command: &str, count: usize) {
 /// Attach to scripted probe with options, returns the answer
 pub async fn attach(mcp: &mut Mcp, options: Value) -> Value {
     let arguments = merged(json!({"probe": PROBE, "target": TARGET}), &options);
-    mcp.ok("session_attach", arguments).await
+    mcp.ok("opi_session_attach", arguments).await
 }
 
 /// Attach answers on two probes, the first short, the second whole
@@ -1395,11 +1398,11 @@ pub fn receipt() -> Value {
 /// Call id of a memory write whose held attach holds the pick lock
 pub async fn pick_held_by_a_write(rig: &mut Rig, hold: Duration) -> i64 {
     rig.frames.hold("session.attach", "", hold);
-    let (_, writing) = send_into_the_hold(rig, "memory_write", write(), "session.attach").await;
+    let (_, writing) = send_into_the_hold(rig, "opi_memory_write", write(), "session.attach").await;
     writing
 }
 
-/// `memory_write` arguments of one word at RAM, no session named
+/// `opi_memory_write` arguments of one word at RAM, no session named
 pub fn write() -> Value {
     json!({"address": RAM, "data": "a1b2c3d4"})
 }
@@ -1414,7 +1417,7 @@ pub fn write_on(session: Value, receipt: Option<Value>) -> Value {
     arguments
 }
 
-/// Raw image `flash_program` on a session with an optional receipt
+/// Raw image `opi_flash_program` on a session with an optional receipt
 pub fn flash_on(session: Value, image: &Path, receipt: Option<Value>) -> Value {
     let mut arguments = json!({"path": image, "format": "raw", "base_address": FLASH});
     arguments["session_id"] = session;
@@ -1480,7 +1483,7 @@ pub fn is_result_of(event: &Value, kind: &str) -> bool {
 pub async fn flash_events(mcp: &mut Mcp, session: &str, folder: &Path) -> (Vec<Value>, u64) {
     let image = raw_image(folder);
     let answer = mcp
-        .ok("flash_program", flash_on(json!(session), &image, None))
+        .ok("opi_flash_program", flash_on(json!(session), &image, None))
         .await;
     assert!(answer.is_object(), "{answer}");
     let flash_result = |event: &Value| is_result_of(event, "flash.program");
@@ -1496,7 +1499,7 @@ pub async fn flash_events(mcp: &mut Mcp, session: &str, folder: &Path) -> (Vec<V
 pub async fn drained(mcp: &mut Mcp, session: &str) -> Value {
     let answer = mcp
         .ok(
-            "rtt_read",
+            "opi_rtt_read",
             json!({"session_id": session, "timeout_ms": 2000, "idle_ms": IDLE_MS}),
         )
         .await;
@@ -1547,17 +1550,17 @@ pub async fn silent_url() -> String {
 /// Valid arguments for one of the four polled tools
 pub fn polled_arguments(tool: &str, session: &str, timeout_ms: u64) -> Value {
     match tool {
-        "debug_wait_halt" => json!({"session_id": session, "timeout_ms": timeout_ms}),
-        "debug_run_until" => json!({
+        "opi_debug_wait_halt" => json!({"session_id": session, "timeout_ms": timeout_ms}),
+        "opi_debug_run_until" => json!({
             "session_id": session,
             "address": RAM,
             "until": {"address": RAM, "at_least": 1},
             "timeout_ms": timeout_ms
         }),
-        "debug_run_to" => {
+        "opi_debug_run_to" => {
             json!({"session_id": session, "address": FLASH, "timeout_ms": timeout_ms})
         }
-        "debug_run_to_text" => {
+        "opi_debug_run_to_text" => {
             json!({"session_id": session, "text": "ready", "timeout_ms": timeout_ms})
         }
         other => panic!("{other} is not a polled tool"),
@@ -1569,7 +1572,7 @@ pub fn polled_arguments(tool: &str, session: &str, timeout_ms: u64) -> Value {
 /// Server connected, rig session left empty
 pub async fn unpicked(folders: &[&Path]) -> (Rig, String) {
     let mut rig = rtt_rig_unattached(&["rtt"], folders).await;
-    rig.mcp.ok("session_list", json!({})).await;
+    rig.mcp.ok("opi_session_list", json!({})).await;
     let Rig { _hub: hub, .. } = &rig;
     let hub_url = url(hub);
     (rig, hub_url)
@@ -1592,18 +1595,18 @@ pub async fn picking_in(tool: &str, folders: &[&Path]) -> (Rig, String) {
     (rig, hub_url)
 }
 
-/// No-session arguments of a polled or plain tool or `rtt_read`
+/// No-session arguments of a polled or plain tool or `opi_rtt_read`
 ///
-/// The caller sets the path of a `flash_program`
+/// The caller sets the path of a `opi_flash_program`
 pub fn unnamed(tool: &str, timeout_ms: u64) -> Value {
     let mut call = match tool {
-        "rtt_read" => json!({"timeout_ms": timeout_ms}),
-        "debug_halt" | "debug_stop_reason" => json!({}),
-        "register_read" => json!({"name": "pc"}),
-        "memory_read" => json!({"address": RAM, "length": 4}),
-        "memory_write" => write(),
-        "flash_program" => json!({"format": "raw", "base_address": FLASH}),
-        "breakpoint_set" => json!({"address": FLASH}),
+        "opi_rtt_read" => json!({"timeout_ms": timeout_ms}),
+        "opi_debug_halt" | "opi_debug_stop_reason" => json!({}),
+        "opi_register_read" => json!({"name": "pc"}),
+        "opi_memory_read" => json!({"address": RAM, "length": 4}),
+        "opi_memory_write" => write(),
+        "opi_flash_program" => json!({"format": "raw", "base_address": FLASH}),
+        "opi_breakpoint_set" => json!({"address": FLASH}),
         polled => polled_arguments(polled, "", timeout_ms),
     };
     call.as_object_mut().unwrap().remove("session_id");
@@ -1620,7 +1623,7 @@ pub async fn pick_cut_at_the_read_end(tool: &str) {
     let started = Instant::now();
     let result = rig.mcp.call(tool, unnamed(tool, SHORT_WAIT_MS)).await;
     let elapsed = started.elapsed();
-    if tool == "rtt_read" {
+    if tool == "opi_rtt_read" {
         // Cut as a cut open: timeout with no text
         assert!(elapsed >= GATHER_END, "{elapsed:?}");
         assert!(elapsed < GATHER_END_BOUND, "{elapsed:?}");
@@ -1652,7 +1655,7 @@ pub async fn pick_cancel_sends_nothing(tool: &str) {
     let image = raw_image(images.path());
     let (rig, hub_url) = picking_in(tool, &[images.path()]).await;
     let mut arguments = unnamed(tool, LONG_WAIT_MS);
-    if tool == "flash_program" {
+    if tool == "opi_flash_program" {
         arguments["path"] = json!(image);
     }
     cancel_in_a_held_pick(rig, &hub_url, tool, arguments, "session.list").await;
@@ -1684,7 +1687,7 @@ pub async fn connect_cancel_sends_nothing(tool: &str, arguments: Value) {
     let Rig { _hub: hub, .. } = &rig;
     let hub_url = url(hub);
     let mut arguments = arguments;
-    if tool != "session_attach" {
+    if tool != "opi_session_attach" {
         rig.session = id(unowned_session(&hub_url).await);
         arguments["session_id"] = json!(rig.session);
     }
@@ -1699,7 +1702,7 @@ pub fn block_a_read() -> Value {
 /// Text read once with block A, its answer
 pub async fn read_block_a(rig: &mut Rig) -> Value {
     let arguments = merged(json!({"session_id": rig.session}), &block_a_read());
-    rig.mcp.ok("rtt_read", arguments).await
+    rig.mcp.ok("opi_rtt_read", arguments).await
 }
 
 /// Text read once with block A, then unsubscribes held, its answer
@@ -1755,7 +1758,7 @@ pub async fn next_read_on_time_and_no_answer(
     let next = rig
         .mcp
         .ok(
-            "rtt_read",
+            "opi_rtt_read",
             json!({"session_id": rig.session, "timeout_ms": SHORT_WAIT_MS, "idle_ms": 50}),
         )
         .await;
@@ -2048,6 +2051,7 @@ impl Mcp {
         if result.is_error() {
             assert_error_form(name, &result);
         }
+        assert_new_names(name, &result.json());
         result
     }
 
@@ -2061,6 +2065,7 @@ impl Mcp {
         if result.is_error() {
             assert_error_form(name, &result);
         }
+        assert_new_names(name, &result.json());
         result
     }
 
@@ -2079,7 +2084,7 @@ impl Mcp {
         let start = std::time::Instant::now();
         let (mut events, mut lost) = (Vec::new(), 0);
         loop {
-            let feed = self.ok("events_read", json!({})).await;
+            let feed = self.ok("opi_events_read", json!({})).await;
             assert_eq!(feed["lost_unknown"], false, "{feed}");
             lost += feed["lost"].as_u64().unwrap();
             let read = feed["events"].as_array().unwrap();
@@ -2182,7 +2187,7 @@ pub async fn relay_bench(
 
 /// Session status from session list
 pub async fn status(mcp: &mut Mcp, session: SessionId) -> Value {
-    let list = mcp.ok("session_list", json!({})).await;
+    let list = mcp.ok("opi_session_list", json!({})).await;
     list["sessions"]
         .as_array()
         .unwrap()
@@ -2512,7 +2517,7 @@ impl ElfBench {
         let session = session_with_pc(&url(&bench.hub), pc).await.to_string();
         bench
             .mcp
-            .ok("session_acquire", json!({"session_id": session}))
+            .ok("opi_session_acquire", json!({"session_id": session}))
             .await;
         (bench, session)
     }
@@ -2525,11 +2530,11 @@ impl ElfBench {
         (bench, frames)
     }
 
-    /// Bench attached and halted by `debug_halt`
+    /// Bench attached and halted by `opi_debug_halt`
     pub async fn halted(mut self) -> (Self, String) {
         let session = attached(&mut self.mcp, json!({})).await;
         self.mcp
-            .ok("debug_halt", json!({"session_id": session}))
+            .ok("opi_debug_halt", json!({"session_id": session}))
             .await;
         (self, session)
     }
@@ -2564,7 +2569,7 @@ impl ElfBench {
     pub async fn lock_up(mut self) -> (Self, String) {
         let session = attached(&mut self.mcp, json!({"under_reset": true})).await;
         self.mcp
-            .ok("debug_run", json!({"session_id": session}))
+            .ok("opi_debug_run", json!({"session_id": session}))
             .await;
         (self, session)
     }

@@ -36,7 +36,7 @@ async fn mcp(folder: &Path) -> Mcp {
 
 /// Argument failure of a call
 async fn failure(mcp: &mut Mcp, arguments: Value) -> Value {
-    let result = mcp.call("elf_symbols", arguments).await;
+    let result = mcp.call("opi_elf_symbols", arguments).await;
     assert!(result.is_error(), "{}", result.0);
     result.json()
 }
@@ -48,7 +48,7 @@ async fn a_name_gives_its_address_size_and_kind() {
     let mut mcp = mcp(dir.path()).await;
 
     let found = mcp
-        .ok("elf_symbols", json!({"elf": elf, "name": "tick_count"}))
+        .ok("opi_elf_symbols", json!({"elf": elf, "name": "tick_count"}))
         .await;
     let expected = json!({"symbols": [
         {"name": "tick_count", "address": "0x20000158", "size": 4, "kind": "object"}
@@ -56,7 +56,7 @@ async fn a_name_gives_its_address_size_and_kind() {
     assert_eq!(found, expected);
 
     let found = mcp
-        .ok("elf_symbols", json!({"elf": elf, "name": "f"}))
+        .ok("opi_elf_symbols", json!({"elf": elf, "name": "f"}))
         .await;
     let expected = json!({"symbols": [
         {"name": "f", "address": "0x0800012c", "size": 424, "kind": "function"}
@@ -65,7 +65,7 @@ async fn a_name_gives_its_address_size_and_kind() {
 
     for name in ["nope", "tick", "f "] {
         let found = mcp
-            .ok("elf_symbols", json!({"elf": elf, "name": name}))
+            .ok("opi_elf_symbols", json!({"elf": elf, "name": name}))
             .await;
         assert_eq!(found, json!({"symbols": []}), "{name:?}");
     }
@@ -84,7 +84,7 @@ async fn an_address_gives_the_symbol_that_holds_it_and_the_offset() {
         (json!(0x0800_02d3), "0x000001a7"),
     ] {
         let found = mcp
-            .ok("elf_symbols", json!({"elf": elf, "address": address}))
+            .ok("opi_elf_symbols", json!({"elf": elf, "address": address}))
             .await;
         let expected = json!({"symbols": [
             {"name": "f", "address": "0x0800012c", "size": 424, "kind": "function", "offset": offset}
@@ -98,7 +98,7 @@ async fn an_address_gives_the_symbol_that_holds_it_and_the_offset() {
         json!("0x10800012e"),
     ] {
         let found = mcp
-            .ok("elf_symbols", json!({"elf": elf, "address": address}))
+            .ok("opi_elf_symbols", json!({"elf": elf, "address": address}))
             .await;
         assert_eq!(found, json!({"symbols": []}), "{address}");
     }
@@ -116,7 +116,7 @@ async fn one_name_at_two_addresses_is_listed_by_address() {
     let mut mcp = mcp(dir.path()).await;
 
     let found = mcp
-        .ok("elf_symbols", json!({"elf": elf, "name": "count"}))
+        .ok("opi_elf_symbols", json!({"elf": elf, "name": "count"}))
         .await;
     let expected = json!({"symbols": [
         {"name": "count", "address": "0x20000100", "size": 2, "kind": "object"},
@@ -133,7 +133,7 @@ async fn a_rebuilt_file_is_read_again() {
     let mut mcp = mcp(dir.path()).await;
 
     let found = mcp
-        .ok("elf_symbols", json!({"elf": elf, "name": "tick_count"}))
+        .ok("opi_elf_symbols", json!({"elf": elf, "name": "tick_count"}))
         .await;
     assert_eq!(found["symbols"][0]["address"], "0x20000158", "{found}");
 
@@ -146,7 +146,7 @@ async fn a_rebuilt_file_is_read_again() {
     );
     write(dir.path(), "bench.elf", &moved.bytes());
     let found = mcp
-        .ok("elf_symbols", json!({"elf": elf, "name": "tick_count"}))
+        .ok("opi_elf_symbols", json!({"elf": elf, "name": "tick_count"}))
         .await;
     assert_eq!(found["symbols"][0]["address"], "0x20000400", "{found}");
     assert!(mcp.close().await.success());

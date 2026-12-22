@@ -23,16 +23,20 @@ async fn an_agent_attaches_flashes_reads_rtt_steps_and_detaches_on_one_session()
     // The just-flashed session still gives the kept RTT text
     drained(&mut mcp, &session).await;
 
-    mcp.ok("debug_halt", json!({"session_id": session})).await;
-    mcp.ok("debug_run", json!({"session_id": session, "step": true}))
+    mcp.ok("opi_debug_halt", json!({"session_id": session}))
         .await;
+    mcp.ok(
+        "opi_debug_run",
+        json!({"session_id": session, "step": true}),
+    )
+    .await;
     let stepped = status(&mut mcp, session.parse().unwrap()).await;
     assert_eq!(stepped["run_state"], "halted", "{stepped}");
     assert_eq!(stepped["stop_reason"], "step", "{stepped}");
 
-    mcp.ok("session_detach", json!({"session_id": session}))
+    mcp.ok("opi_session_detach", json!({"session_id": session}))
         .await;
-    let listed = mcp.ok("session_list", json!({})).await;
+    let listed = mcp.ok("opi_session_list", json!({})).await;
     assert_eq!(listed["sessions"], json!([]), "{listed}");
     assert!(mcp.close().await.success());
     hub.shutdown().await;

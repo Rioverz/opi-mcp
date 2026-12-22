@@ -77,7 +77,7 @@ async fn each_tool_says_whether_it_only_reads_and_whether_it_may_destroy() {
             );
         }
     }
-    let acquire = tool_named(&tools, "session_acquire");
+    let acquire = tool_named(&tools, "opi_session_acquire");
     assert_eq!(
         acquire["annotations"]["destructiveHint"],
         Value::Bool(false),
@@ -91,7 +91,7 @@ async fn the_attach_schema_names_the_two_transports() {
     let mut mcp = Mcp::at(&dead_url());
     mcp.initialize().await;
     let tools = mcp.tools().await;
-    let attach = tool_named(&tools, "session_attach");
+    let attach = tool_named(&tools, "opi_session_attach");
     let transport = &attach["inputSchema"]["properties"]["transport"];
     assert_eq!(transport["type"], "string", "{transport}");
     assert_eq!(transport["enum"], json!(["swd", "jtag"]), "{transport}");
@@ -103,7 +103,7 @@ async fn the_rtt_read_schema_bounds_its_numbers_and_needs_a_timeout() {
     let mut mcp = Mcp::at(&dead_url());
     mcp.initialize().await;
     let tools = mcp.tools().await;
-    let read = tool_named(&tools, "rtt_read");
+    let read = tool_named(&tools, "opi_rtt_read");
     let schema = &read["inputSchema"];
     let properties = &schema["properties"];
     for (name, minimum, maximum) in [
@@ -132,7 +132,7 @@ async fn every_tool_schema_refuses_members_it_does_not_declare() {
         let schema = &tool["inputSchema"];
         assert_eq!(schema["additionalProperties"], false, "{tool}");
     }
-    let run_until = tool_named(&tools, "debug_run_until");
+    let run_until = tool_named(&tools, "opi_debug_run_until");
     let until = &run_until["inputSchema"]["properties"]["until"];
     assert_eq!(until["additionalProperties"], false, "{until}");
     assert!(mcp.close().await.success());
@@ -168,11 +168,11 @@ async fn read_only_mode_lists_only_the_read_tools_as_the_golden_has_them() {
 
 /// Non-read tools a repeat call with the same arguments changes no more
 const REPEAT_SAFE_TOOLS: [&str; 5] = [
-    "session_acquire",
-    "session_detach",
-    "debug_halt",
-    "breakpoint_set",
-    "breakpoint_clear",
+    "opi_session_acquire",
+    "opi_session_detach",
+    "opi_debug_halt",
+    "opi_breakpoint_set",
+    "opi_breakpoint_clear",
 ];
 
 /// Example a data address field shows
@@ -210,7 +210,7 @@ async fn the_memory_read_length_is_bounded_by_the_largest_memory_block() {
     let mut mcp = Mcp::at(&dead_url());
     mcp.initialize().await;
     let tools = mcp.tools().await;
-    let read = tool_named(&tools, "memory_read");
+    let read = tool_named(&tools, "opi_memory_read");
     let length = &read["inputSchema"]["properties"]["length"];
     assert_eq!(length["type"], "integer", "{length}");
     assert_eq!(length["format"], "uint", "{length}");
@@ -231,19 +231,19 @@ async fn each_address_field_shows_an_example_value() {
     mcp.initialize().await;
     let tools = mcp.tools().await;
     for (name, field, example) in [
-        ("memory_read", "address", DATA_ADDRESS_EXAMPLE),
-        ("memory_write", "address", DATA_ADDRESS_EXAMPLE),
-        ("elf_symbols", "address", DATA_ADDRESS_EXAMPLE),
-        ("flash_program", "base_address", CODE_ADDRESS_EXAMPLE),
-        ("breakpoint_set", "address", CODE_ADDRESS_EXAMPLE),
-        ("breakpoint_clear", "address", CODE_ADDRESS_EXAMPLE),
-        ("debug_run_until", "address", CODE_ADDRESS_EXAMPLE),
+        ("opi_memory_read", "address", DATA_ADDRESS_EXAMPLE),
+        ("opi_memory_write", "address", DATA_ADDRESS_EXAMPLE),
+        ("opi_elf_symbols", "address", DATA_ADDRESS_EXAMPLE),
+        ("opi_flash_program", "base_address", CODE_ADDRESS_EXAMPLE),
+        ("opi_breakpoint_set", "address", CODE_ADDRESS_EXAMPLE),
+        ("opi_breakpoint_clear", "address", CODE_ADDRESS_EXAMPLE),
+        ("opi_debug_run_until", "address", CODE_ADDRESS_EXAMPLE),
     ] {
         let property = &tool_named(&tools, name)["inputSchema"]["properties"][field];
         let description = property["description"].as_str().unwrap_or_default();
         assert!(description.contains(example), "{name}.{field}: {property}");
     }
-    let until = &tool_named(&tools, "debug_run_until")["inputSchema"]["properties"]["until"];
+    let until = &tool_named(&tools, "opi_debug_run_until")["inputSchema"]["properties"]["until"];
     let described = until["description"].as_str().unwrap_or_default();
     assert!(
         described.contains(r#"{"address": "0x20000100", "at_least": 1}"#),
@@ -265,9 +265,9 @@ async fn rtt_read_and_debug_stop_reason_name_every_case_they_answer() {
     mcp.initialize().await;
     let tools = mcp.tools().await;
     for (name, text) in [
-        ("rtt_read", "an epoch change or a gap"),
+        ("opi_rtt_read", "an epoch change or a gap"),
         (
-            "debug_stop_reason",
+            "opi_debug_stop_reason",
             "or the run state when opi-mcp knows none",
         ),
     ] {

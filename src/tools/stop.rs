@@ -173,15 +173,15 @@ fn pc_unreadable(reason: Option<&str>) -> String {
 fn not_halted(status: &SessionStatus) -> Option<String> {
     Some(match &status.run_state {
         RunState::Running => {
-            "running: call debug_halt, or debug_wait_halt after a breakpoint".into()
+            "running: call opi_debug_halt, or opi_debug_wait_halt after a breakpoint".into()
         }
         RunState::Detached => match json(&status.detached_reason) {
             Value::String(reason) => {
-                format!("detached ({reason}): attach again with session_attach")
+                format!("detached ({reason}): attach again with opi_session_attach")
             }
-            _ => "detached: attach again with session_attach".into(),
+            _ => "detached: attach again with opi_session_attach".into(),
         },
-        RunState::LockedUp => "locked up: debug_reset restarts it".into(),
+        RunState::LockedUp => "locked up: opi_debug_reset restarts it".into(),
         RunState::Recovering => "recovering: call again shortly".into(),
         RunState::Unknown(name) => format!("state {name}: no stop info"),
         RunState::Halted => return None,

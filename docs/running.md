@@ -21,33 +21,33 @@ opi-mcp [--hub <wss://host:port>] [--allow-read <folder>]... [--accept-failed-ch
 
 ## Flags
 
-`--allow-read` names a folder whose files `flash_program`, `flash_and_run`, `elf_symbols`, `debug_stop_reason` and `debug_run_to` may read; give it once
+`--allow-read` names a folder whose files `opi_flash_program`, `opi_flash_and_run`, `opi_elf_symbols`, `opi_debug_stop_reason` and `opi_debug_run_to` may read; give it once
 per folder. A folder that does not exist or is not a folder is a usage error. The server logs the
 folders on stderr at start.
 
-A failed target check (a user target file whose checks fail) on `flash_program` or `flash_and_run` is refused unless a person allows it with `--accept-failed-checks <probe>=<chip>`, off by default
+A failed target check (a user target file whose checks fail) on `opi_flash_program` or `opi_flash_and_run` is refused unless a person allows it with `--accept-failed-checks <probe>=<chip>`, off by default
 and given once per pair. `<probe>` is a probe selector or serial, `<chip>` the target name the session is attached
 with; the value splits at its last `=`, and a value without both sides is a usage error. A pair counts only while
 its `<probe>` matches exactly one connected probe (selector first, else serial, as the hub picks), that probe is
 the session's, and `<chip>` equals the session's target. So a serial-less or clone probe can be allowed only while
 it is the only match on the desk. The chip is the name attached with, not the chip found: a probe moved to another
-board that is attached under the same name still counts. Even with a pair, each `flash_program` or
-`flash_and_run` past the check sends `accept_failed_checks`, copied from the refusal, so the client's tool
+board that is attached under the same name still counts. Even with a pair, each `opi_flash_program` or
+`opi_flash_and_run` past the check sends `accept_failed_checks`, copied from the refusal, so the client's tool
 approval shows it; a receipt that does not name this session's probe and target is refused and nothing is sent.
-`memory_write` is not guarded: the hub gates no memory write. The server
+`opi_memory_write` is not guarded: the hub gates no memory write. The server
 logs the allowed pairs on stderr at start, or that a failed target check is refused. In some MCP clients an agent
 can edit this server's configuration and restart it; do not let it.
 
-`--read-only` lists and runs only the tools marked read-only: `hub_status`, `probe_list`, `target_list`,
-`session_list`, `register_read`, `memory_read`, `events_read`, `debug_wait_halt`, `elf_symbols`, `rtt_read` and
-`debug_stop_reason`. A call to any other tool is a tool error, `<tool> is not run: this server runs read-only
-(--read-only)`, with action `fix_setup`, and nothing is sent to the hub; a name that is no tool stays a protocol
-error. With `--accept-failed-checks` it is a usage error, since a pair only lets through tools this mode does not
-run; `--allow-read` still serves `elf_symbols` and `debug_stop_reason`. The server logs the mode on stderr at
-start. Only a restart without the flag lifts it, so the caveat in [Known limits](../README.md#known-limits) holds: an agent that can edit the
-configuration can lift it. A read with no open session attaches to watch and keeps the probe in use;
-`session_detach` does not run in this mode, so that session stays until the hub ends or a person detaches it,
-and another client takes it with `session_acquire`.
+`--read-only` lists and runs only the tools marked read-only: `opi_hub_status`, `opi_probe_list`, `opi_target_list`,
+`opi_session_list`, `opi_register_read`, `opi_memory_read`, `opi_events_read`, `opi_debug_wait_halt`, `opi_elf_symbols`,
+`opi_rtt_read` and `opi_debug_stop_reason`. A call to any other tool is a tool error, `<tool> is not run: this server
+runs read-only (--read-only)`, with action `fix_setup`, and nothing is sent to the hub; a name that is no tool stays a
+protocol error. With `--accept-failed-checks` it is a usage error, since a pair only lets through tools this mode does
+not run; `--allow-read` still serves `opi_elf_symbols` and `opi_debug_stop_reason`. The server logs the mode on stderr
+at start. Only a restart without the flag lifts it, so the caveat in [Known limits](../README.md#known-limits) holds: an
+agent that can edit the configuration can lift it. A read with no open session attaches to watch and keeps the probe in
+use; `opi_session_detach` does not run in this mode, so that session stays until the hub ends or a person detaches it,
+and another client takes it with `opi_session_acquire`.
 
 ## Finding the hub
 
@@ -89,13 +89,13 @@ from the root of this repository, with `opi-mcp` on the `PATH` or its path in pl
 $ npx @modelcontextprotocol/inspector@2.20.0 --cli opi-mcp --allow-read evals -- --method tools/list
 ```
 
-A good answer is a JSON object whose `tools` array holds 25 tools, from `hub_status` to `flash_and_run`. Inspector may
-also print a `Schema portability` line that counts warnings. That line is Inspector's own note, not a failure:
-exit code 0 with 25 tools is the pass.
+A good answer is a JSON object whose `tools` array holds 25 tools, from `opi_hub_status` to `opi_flash_and_run`.
+Inspector may also print a `Schema portability` line that counts warnings. That line is Inspector's own note, not a
+failure: exit code 0 with 25 tools is the pass.
 
 ```console
 $ npx @modelcontextprotocol/inspector@2.20.0 --cli opi-mcp --allow-read evals -- --method tools/call \
-    --tool-name elf_symbols --tool-arg elf=evals/sample.elf --tool-arg name=main
+    --tool-name opi_elf_symbols --tool-arg elf=evals/sample.elf --tool-arg name=main
 ```
 
 A good answer has `"isError": false` and one text block that holds

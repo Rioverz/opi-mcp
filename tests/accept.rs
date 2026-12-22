@@ -18,7 +18,7 @@ use tempfile::TempDir;
 
 /// Serial of the single scripted probe
 const SERIAL: &str = "SCRIPTED";
-const FLASH_TOOLS: [&str; 2] = ["flash_program", "flash_and_run"];
+const FLASH_TOOLS: [&str; 2] = ["opi_flash_program", "opi_flash_and_run"];
 
 /// Server on a user target file for the F072 that fails `regions_overlap`
 struct FailingFile {
@@ -54,7 +54,7 @@ impl FailingFile {
 
     fn flash(&self, tool: &str, receipt: Option<Value>) -> Value {
         let mut arguments = flash_on(json!(self.session), &self.image, receipt);
-        if tool == "flash_and_run" {
+        if tool == "opi_flash_and_run" {
             arguments["timeout_ms"] = json!(READ_WAIT_MS);
         }
         arguments
@@ -188,14 +188,14 @@ async fn a_pair_for_this_probe_and_chip_answers_the_receipt_and_writes_nothing()
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_receipt_flashes_and_the_answer_names_the_failing_board() {
     let mut bench = FailingFile::start(&[&pair()]).await;
-    let arguments = bench.flash("flash_program", Some(receipt()));
-    let flashed = bench.mcp.ok("flash_program", arguments).await;
+    let arguments = bench.flash("opi_flash_program", Some(receipt()));
+    let flashed = bench.mcp.ok("opi_flash_program", arguments).await;
     assert_eq!(flashed["board"], failing_board(), "{flashed}");
     assert_eq!(commands(&bench.log, "flash_program"), 1);
 
     // Text read after it may fail, its kept flash names the board
-    let arguments = bench.flash("flash_and_run", Some(receipt()));
-    let result = bench.mcp.call("flash_and_run", arguments).await;
+    let arguments = bench.flash("opi_flash_and_run", Some(receipt()));
+    let result = bench.mcp.call("opi_flash_and_run", arguments).await;
     let answer = result.json();
     assert_eq!(answer["flash"]["board"], failing_board(), "{answer}");
     assert_eq!(commands(&bench.log, "flash_program"), 2);
@@ -248,7 +248,7 @@ async fn a_receipt_with_no_pair_that_counts_is_refused_before_the_change() {
 async fn an_old_memory_write_receipt_is_refused_as_an_argument_and_writes_nothing() {
     let mut bench = FailingFile::start(&[&pair()]).await;
     let arguments = bench.write(Some(receipt()));
-    let result = bench.mcp.call("memory_write", arguments).await;
+    let result = bench.mcp.call("opi_memory_write", arguments).await;
     assert!(result.is_error(), "{}", result.0);
     let refusal = result.json();
     assert_eq!(refusal["action"], "fix_request", "{refusal}");
@@ -273,7 +273,9 @@ async fn a_write_on_a_passing_or_unverified_target_needs_no_flag() {
         let mut mcp = Mcp::at(&url(&hub));
         mcp.initialize().await;
         let session = attached(&mut mcp, json!({"target": TARGET})).await;
-        let written = mcp.ok("memory_write", write_on(json!(session), None)).await;
+        let written = mcp
+            .ok("opi_memory_write", write_on(json!(session), None))
+            .await;
         let board = &written["board"];
         assert_eq!(board["target"], TARGET, "{written}");
         assert_eq!(board["identity_warning"], warning, "{written}");
@@ -327,12 +329,14 @@ async fn each_destructive_answer_is_the_hubs_plus_the_board_and_halt_and_run_hav
     assert_eq!(board["probe"], probes[0].as_str(), "{board}");
     let id = json!({"session_id": session});
 
-    let reset = mcp.ok("debug_reset", id.clone()).await;
+    let reset = mcp.ok("opi_debug_reset", id.clone()).await;
     assert_eq!(reset["board"], board, "{reset}");
     let expected = serde_json::to_value(other.reset().await.unwrap()).unwrap();
     assert_eq!(shared(reset), shared(expected));
 
-    let written = mcp.ok("memory_write", write_on(json!(session), None)).await;
+    let written = mcp
+        .ok("opi_memory_write", write_on(json!(session), None))
+        .await;
     assert_eq!(written["board"], board, "{written}");
     let expected = other
         .write_memory(RAM, vec![0xa1, 0xb2, 0xc3, 0xd4], None)
@@ -344,7 +348,7 @@ async fn each_destructive_answer_is_the_hubs_plus_the_board_and_halt_and_run_hav
     );
 
     let flash = flash_on(json!(session), &image, None);
-    let flashed = mcp.ok("flash_program", flash.clone()).await;
+    let flashed = mcp.ok("opi_flash_program", flash.clone()).await;
     assert_eq!(flashed["board"], board, "{flashed}");
     let expected = other
         .program(
@@ -363,10 +367,10 @@ async fn each_destructive_answer_is_the_hubs_plus_the_board_and_halt_and_run_hav
 
     let mut run = flash;
     run["timeout_ms"] = json!(READ_WAIT_MS);
-    let ran = mcp.call("flash_and_run", run).await;
+    let ran = mcp.call("opi_flash_and_run", run).await;
     assert_eq!(ran.json()["flash"]["board"], board, "{}", ran.0);
 
-    for tool in ["debug_halt", "debug_run"] {
+    for tool in ["opi_debug_halt", "opi_debug_run"] {
         let answer = mcp.ok(tool, id.clone()).await;
         assert!(answer.get("board").is_none(), "{tool}: {answer}");
     }
@@ -376,7 +380,7 @@ async fn each_destructive_answer_is_the_hubs_plus_the_board_and_halt_and_run_hav
 
 /// Arguments of the change tool on the session, with the receipt
 fn change_on(tool: &str, session: &str, image: &Path, receipt: Option<Value>) -> Value {
-    if tool == "memory_write" {
+    if tool == "opi_memory_write" {
         write_on(json!(session), receipt)
     } else {
         flash_on(json!(session), image, receipt)
@@ -409,18 +413,18 @@ async fn guard_cancel_changes_nothing(
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cancel_in_the_guard_status_of_memory_write_changes_nothing() {
-    guard_cancel_changes_nothing("memory_write", "session.status", None, json!({})).await;
+    guard_cancel_changes_nothing("opi_memory_write", "session.status", None, json!({})).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cancel_in_the_guard_status_of_flash_program_changes_nothing() {
-    guard_cancel_changes_nothing("flash_program", "session.status", None, json!({})).await;
+    guard_cancel_changes_nothing("opi_flash_program", "session.status", None, json!({})).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cancel_in_the_guard_status_of_an_erase_flash_changes_nothing() {
     let erase = json!({"erase": true});
-    guard_cancel_changes_nothing("flash_program", "session.status", None, erase).await;
+    guard_cancel_changes_nothing("opi_flash_program", "session.status", None, erase).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -431,11 +435,11 @@ async fn a_cancel_while_the_erase_is_held_still_programs() {
     let session = rig.session.clone();
     rig.frames.hold_once("flash.erase", &session, HOLD_CHANGE);
     let arguments = merged(
-        change_on("flash_program", &session, &image, None),
+        change_on("opi_flash_program", &session, &image, None),
         &json!({"erase": true}),
     );
     let (mark, waiting) =
-        send_into_the_hold(&mut rig, "flash_program", arguments, "flash.erase").await;
+        send_into_the_hold(&mut rig, "opi_flash_program", arguments, "flash.erase").await;
     rig.mcp.cancel(waiting).await;
     rig.frames.until_sent(mark, "flash.program").await;
     until_logged(&rig.log, "flash_program", 1).await;
@@ -451,11 +455,11 @@ async fn a_cancel_while_the_erase_is_held_still_programs() {
 async fn an_accepted_flash_with_erase_sends_the_acceptance_on_the_erase_too() {
     let mut bench = FailingFile::start(&[&pair()]).await;
     let arguments = merged(
-        bench.flash("flash_program", Some(receipt())),
+        bench.flash("opi_flash_program", Some(receipt())),
         &json!({"erase": true}),
     );
     let mark = bench.frames.mark();
-    let flashed = bench.mcp.ok("flash_program", arguments).await;
+    let flashed = bench.mcp.ok("opi_flash_program", arguments).await;
     assert_eq!(flashed["erased"], true, "{flashed}");
     let erases = bench.frames.params_since(mark, "flash.erase");
     let programs = bench.frames.params_since(mark, "flash.program");
@@ -471,5 +475,11 @@ async fn an_accepted_flash_with_erase_sends_the_acceptance_on_the_erase_too() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cancel_in_the_receipt_probe_list_of_flash_program_changes_nothing() {
-    guard_cancel_changes_nothing("flash_program", "probe.list", Some(receipt()), json!({})).await;
+    guard_cancel_changes_nothing(
+        "opi_flash_program",
+        "probe.list",
+        Some(receipt()),
+        json!({}),
+    )
+    .await;
 }

@@ -30,7 +30,7 @@ async fn a_hub_refusal_is_an_error_result_with_the_hubs_code_and_the_server_goes
     mcp.initialize().await;
     let result = mcp
         .call(
-            "memory_read",
+            "opi_memory_read",
             json!({"session_id": UNKNOWN.to_string(), "address": RAM, "length": 4}),
         )
         .await;
@@ -59,7 +59,7 @@ async fn acquire_of_a_session_the_hub_never_issued_names_session_list() {
     mcp.initialize().await;
     let result = mcp
         .call(
-            "session_acquire",
+            "opi_session_acquire",
             json!({"session_id": UNKNOWN.to_string()}),
         )
         .await;
@@ -67,7 +67,7 @@ async fn acquire_of_a_session_the_hub_never_issued_names_session_list() {
     let error = result.json();
     assert_eq!(error["reason"], "unknown_session", "{error}");
     let step = error["next_step"].as_str().unwrap_or_default();
-    assert!(step.contains("session_list"), "{error}");
+    assert!(step.contains("opi_session_list"), "{error}");
     assert!(mcp.close().await.success());
 }
 
@@ -79,13 +79,16 @@ async fn bad_hex_names_the_data_argument_and_sends_no_write() {
     let mut mcp = Mcp::at(&url(&hub));
     mcp.initialize().await;
     let attached = mcp
-        .ok("session_attach", json!({"probe": PROBE, "target": TARGET}))
+        .ok(
+            "opi_session_attach",
+            json!({"probe": PROBE, "target": TARGET}),
+        )
         .await;
     let session = attached["status"]["session_id"].clone();
 
     let result = mcp
         .call(
-            "memory_write",
+            "opi_memory_write",
             json!({"session_id": session, "address": RAM, "data": "zz"}),
         )
         .await;
@@ -101,7 +104,10 @@ async fn bad_hex_names_the_data_argument_and_sends_no_write() {
     assert_eq!(commands(&log, "write_memory"), 0);
 
     let missing = mcp
-        .call("memory_write", json!({"session_id": session, "data": "00"}))
+        .call(
+            "opi_memory_write",
+            json!({"session_id": session, "data": "00"}),
+        )
         .await;
     assert!(missing.is_error(), "{}", missing.0);
     assert!(missing.text().contains("address"), "{}", missing.text());
@@ -109,7 +115,7 @@ async fn bad_hex_names_the_data_argument_and_sends_no_write() {
 
     // Still serving, same session takes good write
     mcp.ok(
-        "memory_write",
+        "opi_memory_write",
         json!({"session_id": session, "address": RAM, "data": "00"}),
     )
     .await;
@@ -127,14 +133,14 @@ async fn an_empty_write_names_the_data_argument_and_sends_nothing() {
         json!({"session_id": session, "address": RAM, "data": ""}),
         json!({"address": RAM, "data": ""}),
     ] {
-        let result = mcp.call("memory_write", arguments).await;
+        let result = mcp.call("opi_memory_write", arguments).await;
         assert_argument_refused(&result, "data");
     }
     assert!(frames.since(mark).is_empty(), "{:?}", frames.sent());
 
     // Still serving, one byte is a write
     mcp.ok(
-        "memory_write",
+        "opi_memory_write",
         json!({"session_id": session, "address": RAM, "data": "00"}),
     )
     .await;
@@ -154,7 +160,7 @@ async fn a_change_on_a_session_another_client_controls_names_session_acquire() {
     mcp.initialize().await;
     let result = mcp
         .call(
-            "memory_write",
+            "opi_memory_write",
             json!({"session_id": id(held), "address": RAM, "data": "00"}),
         )
         .await;
@@ -165,7 +171,7 @@ async fn a_change_on_a_session_another_client_controls_names_session_acquire() {
     assert!(
         error["next_step"]
             .as_str()
-            .is_some_and(|step| step.contains("session_acquire")),
+            .is_some_and(|step| step.contains("opi_session_acquire")),
         "{error}"
     );
     assert_eq!(commands(&log, "write_memory"), 0);
@@ -178,14 +184,17 @@ async fn a_register_read_of_a_running_core_names_debug_halt_and_a_refused_halt_d
     // The worker refuses a register read while the core runs
     let read = not_halted_step(
         "refused-on-reset-halt",
-        "register_read",
+        "opi_register_read",
         json!({"name": "pc"}),
     )
     .await;
-    assert!(read.contains("debug_halt halts it"), "{read}");
+    assert!(read.contains("opi_debug_halt halts it"), "{read}");
     // The worker refuses the halt itself with the same code
-    let halt = not_halted_step("refused-on-halt", "debug_halt", json!({})).await;
-    assert!(!halt.is_empty() && !halt.contains("debug_halt"), "{halt}");
+    let halt = not_halted_step("refused-on-halt", "opi_debug_halt", json!({})).await;
+    assert!(
+        !halt.is_empty() && !halt.contains("opi_debug_halt"),
+        "{halt}"
+    );
 }
 
 /// Next step of the tool refused `core_not_halted` on a session of a
@@ -238,7 +247,14 @@ async fn elf_symbols_refuses_the_old_path_argument() {
     let mut mcp = Mcp::at(&dead_url());
     mcp.initialize().await;
     let arguments = json!({"path": "a.elf", "name": "main"});
-    refused(&mut mcp, "elf_symbols", arguments, "path", "unknown field").await;
+    refused(
+        &mut mcp,
+        "opi_elf_symbols",
+        arguments,
+        "path",
+        "unknown field",
+    )
+    .await;
     assert!(mcp.close().await.success());
 }
 
@@ -248,7 +264,7 @@ async fn events_read_refuses_the_old_max_argument() {
     mcp.initialize().await;
     refused(
         &mut mcp,
-        "events_read",
+        "opi_events_read",
         json!({"max": 1}),
         "max",
         "unknown field",
@@ -264,22 +280,29 @@ async fn every_tool_refuses_an_unknown_member_before_any_hub_contact() {
     mcp.initialize().await;
     let session = UNKNOWN.to_string();
     let valid = |tool: &str| match tool {
-        "hub_status" | "probe_list" | "target_list" | "session_list" | "events_read" => json!({}),
-        "session_attach" => json!({"probe": PROBE, "target": TARGET}),
-        "session_acquire" | "session_detach" | "debug_halt" | "debug_run" | "debug_reset" => {
+        "opi_hub_status" | "opi_probe_list" | "opi_target_list" | "opi_session_list"
+        | "opi_events_read" => json!({}),
+        "opi_session_attach" => json!({"probe": PROBE, "target": TARGET}),
+        "opi_session_acquire"
+        | "opi_session_detach"
+        | "opi_debug_halt"
+        | "opi_debug_run"
+        | "opi_debug_reset" => {
             json!({"session_id": session})
         }
-        "register_read" => json!({"session_id": session, "name": "pc"}),
-        "memory_read" => json!({"session_id": session, "address": RAM, "length": 4}),
-        "memory_write" => json!({"session_id": session, "address": RAM, "data": "00"}),
-        "flash_program" => json!({"session_id": session, "path": "a.elf", "format": "elf"}),
-        "breakpoint_set" | "breakpoint_clear" => json!({"session_id": session, "address": RAM}),
-        "debug_wait_halt" | "debug_run_until" => polled_arguments(tool, &session, 1),
-        "rtt_read" => json!({"session_id": session, "timeout_ms": 1}),
-        "elf_symbols" => json!({"elf": "a.elf"}),
-        "debug_stop_reason" => json!({"session_id": session}),
-        "debug_run_to" | "debug_run_to_text" => polled_arguments(tool, &session, 1000),
-        "flash_and_run" => json!({
+        "opi_register_read" => json!({"session_id": session, "name": "pc"}),
+        "opi_memory_read" => json!({"session_id": session, "address": RAM, "length": 4}),
+        "opi_memory_write" => json!({"session_id": session, "address": RAM, "data": "00"}),
+        "opi_flash_program" => json!({"session_id": session, "path": "a.elf", "format": "elf"}),
+        "opi_breakpoint_set" | "opi_breakpoint_clear" => {
+            json!({"session_id": session, "address": RAM})
+        }
+        "opi_debug_wait_halt" | "opi_debug_run_until" => polled_arguments(tool, &session, 1),
+        "opi_rtt_read" => json!({"session_id": session, "timeout_ms": 1}),
+        "opi_elf_symbols" => json!({"elf": "a.elf"}),
+        "opi_debug_stop_reason" => json!({"session_id": session}),
+        "opi_debug_run_to" | "opi_debug_run_to_text" => polled_arguments(tool, &session, 1000),
+        "opi_flash_and_run" => json!({
             "session_id": session, "path": "a.bin", "format": "raw", "timeout_ms": 1000
         }),
         other => panic!("{other} has no valid call here"),
@@ -292,12 +315,12 @@ async fn every_tool_refuses_an_unknown_member_before_any_hub_contact() {
         assert_eq!(result.json()["argument"], "bogus", "{tool}: {}", result.0);
     }
     for tool in [
-        "hub_status",
-        "probe_list",
-        "session_list",
-        "session_attach",
-        "debug_wait_halt",
-        "debug_run_until",
+        "opi_hub_status",
+        "opi_probe_list",
+        "opi_session_list",
+        "opi_session_attach",
+        "opi_debug_wait_halt",
+        "opi_debug_run_until",
     ] {
         let mut arguments = valid(tool);
         arguments["detail"] = json!("yes");
@@ -312,7 +335,7 @@ async fn every_tool_refuses_an_unknown_member_before_any_hub_contact() {
     }
 
     // Control: a valid call does reach for the hub
-    let control = mcp.call("probe_list", json!({})).await;
+    let control = mcp.call("opi_probe_list", json!({})).await;
     assert!(control.is_error(), "{}", control.0);
     assert!(
         control.text().contains("cannot connect"),
@@ -321,7 +344,7 @@ async fn every_tool_refuses_an_unknown_member_before_any_hub_contact() {
     );
     assert!(control.text().contains(&url), "{}", control.text());
 
-    let again = mcp.call("hub_status", json!({"bogus": 1})).await;
+    let again = mcp.call("opi_hub_status", json!({"bogus": 1})).await;
     assert_eq!(again.json()["argument"], "bogus", "{}", again.0);
     assert!(mcp.close().await.success());
 }

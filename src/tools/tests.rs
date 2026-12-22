@@ -119,7 +119,7 @@ fn width_and_format_take_the_contracts_names() {
 fn each_tool_is_listed_once_with_its_hints() {
     let tools = list();
     assert_eq!(tools.len(), 25);
-    let reset = listed_tool("debug_reset");
+    let reset = listed_tool("opi_debug_reset");
     let hints = reset.annotations.as_ref().unwrap();
     assert_eq!(hints.read_only_hint, Some(false));
     assert_eq!(hints.destructive_hint, Some(true));
@@ -226,11 +226,11 @@ fn the_file_tools_state_the_read_limits_from_the_constants() {
     const MIB: u64 = 1024 * 1024;
 
     for (tool, limit) in [
-        ("flash_program", crate::reads::MAX_IMAGE_FILE_BYTES),
-        ("flash_and_run", crate::reads::MAX_IMAGE_FILE_BYTES),
-        ("elf_symbols", crate::reads::MAX_ELF_FILE_BYTES),
-        ("debug_stop_reason", crate::reads::MAX_ELF_FILE_BYTES),
-        ("debug_run_to", crate::reads::MAX_ELF_FILE_BYTES),
+        ("opi_flash_program", crate::reads::MAX_IMAGE_FILE_BYTES),
+        ("opi_flash_and_run", crate::reads::MAX_IMAGE_FILE_BYTES),
+        ("opi_elf_symbols", crate::reads::MAX_ELF_FILE_BYTES),
+        ("opi_debug_stop_reason", crate::reads::MAX_ELF_FILE_BYTES),
+        ("opi_debug_run_to", crate::reads::MAX_ELF_FILE_BYTES),
     ] {
         let spec = spec(tool).unwrap();
         let stated = format!("at most {} MiB", limit / MIB);
@@ -287,20 +287,20 @@ pub(crate) fn assert_heard(heard: Duration) {
 async fn a_cancel_ends_each_read_tool_in_its_first_hub_wait() {
     let session = json!(UNKNOWN_SESSION);
     let cases = [
-        ("hub_status", json!({})),
-        ("probe_list", json!({})),
-        ("session_list", json!({})),
-        ("target_list", json!({})),
+        ("opi_hub_status", json!({})),
+        ("opi_probe_list", json!({})),
+        ("opi_session_list", json!({})),
+        ("opi_target_list", json!({})),
         (
-            "register_read",
+            "opi_register_read",
             json!({"session_id": session, "name": "pc"}),
         ),
         (
-            "memory_read",
+            "opi_memory_read",
             json!({"session_id": session, "address": "0x20000000", "length": 4}),
         ),
-        ("debug_stop_reason", json!({"session_id": session})),
-        ("events_read", json!({})),
+        ("opi_debug_stop_reason", json!({"session_id": session})),
+        ("opi_events_read", json!({})),
     ];
     let folders = ReadFolders::resolve(&[]).unwrap();
     let allowed = Allowed::new(Vec::new());
@@ -392,15 +392,15 @@ async fn marked_after(effect: Effect, failure: Failure, sent: bool) -> bool {
     let session: SessionId = serde_json::from_value(json!(UNKNOWN_SESSION)).unwrap();
     let cancel = CancellationToken::new();
     {
-        let flash = Pick::new(&hub, effect, "flash_program", &cancel);
+        let flash = Pick::new(&hub, effect, "opi_flash_program", &cancel);
         // A named session takes no hub call
         assert_eq!(flash.session(Some(session)).await.unwrap(), Some(session));
         flash.ended(&Err(failure), sent);
     }
-    match hub.guard(session, "debug_reset", true) {
+    match hub.guard(session, "opi_debug_reset", true) {
         Ok(_) => false,
         Err(Failure::OutcomeUncertain(tool)) => {
-            assert_eq!(tool, "flash_program");
+            assert_eq!(tool, "opi_flash_program");
             true
         }
         Err(other) => panic!("not a mark refusal: {other:?}"),
@@ -444,15 +444,15 @@ async fn a_change_whose_connect_fails_is_not_sent() {
 fn the_mark_goes_with_its_session() {
     let hub = Hub::new(crate::tests::unconnected_at("wss://127.0.0.1:9"));
     let session: SessionId = serde_json::from_value(json!(UNKNOWN_SESSION)).unwrap();
-    let marked = |hub: &Hub| hub.guard(session, "debug_reset", true).is_err();
+    let marked = |hub: &Hub| hub.guard(session, "opi_debug_reset", true).is_err();
     hub.hold(session);
-    hub.mark_uncertain(session, "flash_program");
+    hub.mark_uncertain(session, "opi_flash_program");
     assert!(marked(&hub));
     hub.forget(session);
     assert!(!marked(&hub), "forget");
 
     hub.hold(session);
-    hub.mark_uncertain(session, "flash_program");
+    hub.mark_uncertain(session, "opi_flash_program");
     let gone = Failure::Client(opi_client::ClientError::Hub {
         code: opi_protocol::ErrorCode::NoController,
         message: "no controller".to_owned(),

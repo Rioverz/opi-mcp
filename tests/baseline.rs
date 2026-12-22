@@ -28,7 +28,7 @@ struct Results(BTreeMap<String, Recorded>);
 struct Recorded {
     cases: Vec<String>,
     results: Vec<Value>,
-    /// Events of `events_read`, by method
+    /// Events of `opi_events_read`, by method
     events: BTreeMap<String, Vec<Value>>,
 }
 
@@ -37,7 +37,7 @@ impl Results {
     fn record(&mut self, tool: &str, case: &str, mut result: Value) {
         let recorded = self.0.entry(tool.to_owned()).or_default();
         recorded.cases.push(case.to_owned());
-        if tool == "events_read" {
+        if tool == "opi_events_read" {
             let events = result["events"]
                 .as_array_mut()
                 .unwrap_or_else(|| panic!("{tool} ({case}) has no events"));
@@ -116,31 +116,33 @@ async fn two_probes(results: &mut Results) {
     mcp.initialize().await;
     let (short, whole) = short_and_whole_attach(&mut mcp).await;
     let session = attached_id(&short).to_owned();
-    results.record("session_attach", "short", short);
-    results.record("session_attach", "detail", whole);
-    for tool in ["hub_status", "probe_list", "session_list"] {
+    results.record("opi_session_attach", "short", short);
+    results.record("opi_session_attach", "detail", whole);
+    for tool in ["opi_hub_status", "opi_probe_list", "opi_session_list"] {
         results.record(tool, "short", mcp.ok(tool, json!({})).await);
         let whole = mcp.ok(tool, json!({"detail": true})).await;
         results.record(tool, "detail", whole);
     }
     let found = mcp
-        .ok("target_list", json!({"query": TARGET.to_lowercase()}))
+        .ok("opi_target_list", json!({"query": TARGET.to_lowercase()}))
         .await;
-    results.record("target_list", "match", found);
-    let paged = mcp.ok("target_list", json!({"limit": 1})).await;
+    results.record("opi_target_list", "match", found);
+    let paged = mcp.ok("opi_target_list", json!({"limit": 1})).await;
     assert!(paged["next_offset"].is_u64(), "{paged}");
-    results.record("target_list", "past the page", paged);
+    results.record("opi_target_list", "past the page", paged);
     let register = json!({"session_id": session, "name": "pc"});
     results.record(
-        "register_read",
+        "opi_register_read",
         "pc",
-        mcp.ok("register_read", register).await,
+        mcp.ok("opi_register_read", register).await,
     );
 
-    let written = mcp.ok("memory_write", write_on(json!(session), None)).await;
+    let written = mcp
+        .ok("opi_memory_write", write_on(json!(session), None))
+        .await;
     let operation = written["operation_id"].clone();
-    results.record("memory_write", "verified", written);
-    let mut feed = mcp.ok("events_read", json!({})).await;
+    results.record("opi_memory_write", "verified", written);
+    let mut feed = mcp.ok("opi_events_read", json!({})).await;
     // Events landing after the write's answer
     let written_result = |event: &Value| {
         event["params"]["phase"] == "result"
@@ -155,52 +157,73 @@ async fn two_probes(results: &mut Results) {
         let (later, _) = mcp.events_until(written_result).await;
         feed["events"].as_array_mut().unwrap().extend(later);
     }
-    results.record("events_read", "attach and write", feed);
+    results.record("opi_events_read", "attach and write", feed);
 
     let words = json!({"session_id": session, "address": RAM, "length": 4, "width": 32});
-    results.record("memory_read", "words", mcp.ok("memory_read", words).await);
+    results.record(
+        "opi_memory_read",
+        "words",
+        mcp.ok("opi_memory_read", words).await,
+    );
     // No width: a length off the word size reads bytes
     let tail = json!({"session_id": session, "address": RAM, "length": 5});
     results.record(
-        "memory_read",
+        "opi_memory_read",
         "tail byte",
-        mcp.ok("memory_read", tail).await,
+        mcp.ok("opi_memory_read", tail).await,
     );
 
     let image = raw_image(dir.path());
     let flashed = mcp
-        .ok("flash_program", flash_on(json!(session), &image, None))
+        .ok("opi_flash_program", flash_on(json!(session), &image, None))
         .await;
     assert!(flashed.get("warnings").is_none(), "{flashed}");
-    results.record("flash_program", "raw", flashed);
+    results.record("opi_flash_program", "raw", flashed);
     let erase_first = merged(
         flash_on(json!(session), &image, None),
         &json!({"erase": true}),
     );
-    let erased = mcp.ok("flash_program", erase_first).await;
-    results.record("flash_program", "erased", erased);
+    let erased = mcp.ok("opi_flash_program", erase_first).await;
+    results.record("opi_flash_program", "erased", erased);
+    control_and_detach(results, &mut mcp, &session).await;
+    assert!(mcp.close().await.success());
+}
+
+/// Reset, halt, step, run and detach of the session above
+async fn control_and_detach(results: &mut Results, mcp: &mut Mcp, session: &str) {
     let on = json!({"session_id": session});
     let halted = merged(on.clone(), &json!({"halt": true}));
-    let reset = mcp.ok("debug_reset", halted).await;
-    results.record("debug_reset", "halted", reset);
+    let reset = mcp.ok("opi_debug_reset", halted).await;
+    results.record("opi_debug_reset", "halted", reset);
     results.record(
-        "debug_reset",
+        "opi_debug_reset",
         "verified",
-        mcp.ok("debug_reset", on.clone()).await,
+        mcp.ok("opi_debug_reset", on.clone()).await,
     );
-    results.record("debug_halt", "one", mcp.ok("debug_halt", on.clone()).await);
+    results.record(
+        "opi_debug_halt",
+        "one",
+        mcp.ok("opi_debug_halt", on.clone()).await,
+    );
     // Step on halted core
     let step = merged(on.clone(), &json!({"step": true}));
-    results.record("debug_run", "step", mcp.ok("debug_run", step).await);
-    results.record("debug_run", "one", mcp.ok("debug_run", on.clone()).await);
-    let running = mcp.ok("debug_stop_reason", on.clone()).await;
-    results.record("debug_stop_reason", "running", running);
+    results.record("opi_debug_run", "step", mcp.ok("opi_debug_run", step).await);
+    results.record(
+        "opi_debug_run",
+        "one",
+        mcp.ok("opi_debug_run", on.clone()).await,
+    );
+    let running = mcp.ok("opi_debug_stop_reason", on.clone()).await;
+    results.record("opi_debug_stop_reason", "running", running);
     let wait = json!({"session_id": session, "timeout_ms": SHORT_WAIT_MS});
-    let waited = mcp.ok("debug_wait_halt", wait).await;
+    let waited = mcp.ok("opi_debug_wait_halt", wait).await;
     assert_eq!(waited["halted"], false, "{waited}");
-    results.record("debug_wait_halt", "timeout", waited);
-    results.record("session_detach", "one", mcp.ok("session_detach", on).await);
-    assert!(mcp.close().await.success());
+    results.record("opi_debug_wait_halt", "timeout", waited);
+    results.record(
+        "opi_session_detach",
+        "one",
+        mcp.ok("opi_session_detach", on).await,
+    );
 }
 
 /// Write, flash and reset on a user target file target, so unverified
@@ -210,19 +233,23 @@ async fn unverified(results: &mut Results) {
     let mut mcp = Mcp::reading(&url(&hub), &[dir.path()]);
     mcp.initialize().await;
     let session = attached(&mut mcp, json!({"target": TARGET})).await;
-    let written = mcp.ok("memory_write", write_on(json!(session), None)).await;
+    let written = mcp
+        .ok("opi_memory_write", write_on(json!(session), None))
+        .await;
     assert_eq!(
         written["board"]["identity_warning"], "identity_unverified",
         "{written}"
     );
-    results.record("memory_write", "unverified", written);
+    results.record("opi_memory_write", "unverified", written);
     let image = raw_image(dir.path());
     let flashed = mcp
-        .ok("flash_program", flash_on(json!(session), &image, None))
+        .ok("opi_flash_program", flash_on(json!(session), &image, None))
         .await;
-    results.record("flash_program", "unverified", flashed);
-    let reset = mcp.ok("debug_reset", json!({"session_id": session})).await;
-    results.record("debug_reset", "unverified", reset);
+    results.record("opi_flash_program", "unverified", flashed);
+    let reset = mcp
+        .ok("opi_debug_reset", json!({"session_id": session}))
+        .await;
+    results.record("opi_debug_reset", "unverified", reset);
     assert!(mcp.close().await.success());
 }
 
@@ -235,9 +262,9 @@ async fn outside_boot_flash(results: &mut Results) {
     let session = attached(&mut mcp, scenario_chip()).await;
     let mut arguments = flash_on(json!(session), &raw_image(dir.path()), None);
     arguments["base_address"] = json!(SECOND_REGION_BASE);
-    let flashed = mcp.ok("flash_program", arguments).await;
+    let flashed = mcp.ok("opi_flash_program", arguments).await;
     assert!(flashed["warnings"].is_array(), "{flashed}");
-    results.record("flash_program", "outside boot flash", flashed);
+    results.record("opi_flash_program", "outside boot flash", flashed);
     assert!(mcp.close().await.success());
 }
 
@@ -248,25 +275,25 @@ async fn breakpoints(results: &mut Results) {
     mcp.initialize().await;
     let session = attached(&mut mcp, json!({})).await;
     let at = json!({"session_id": session, "address": BP});
-    for tool in ["breakpoint_set", "breakpoint_clear"] {
+    for tool in ["opi_breakpoint_set", "opi_breakpoint_clear"] {
         results.record(tool, "one", mcp.ok(tool, at.clone()).await);
     }
     let on = json!({"session_id": session});
-    mcp.ok("debug_halt", on.clone()).await;
+    mcp.ok("opi_debug_halt", on.clone()).await;
     let until = json!({
         "session_id": session,
         "address": BP,
         "until": {"address": WORD, "at_least": AT_LEAST},
         "timeout_ms": SHORT_WAIT_MS,
     });
-    let ran = mcp.ok("debug_run_until", until).await;
+    let ran = mcp.ok("opi_debug_run_until", until).await;
     assert_eq!(ran["halted"], false, "{ran}");
-    results.record("debug_run_until", "timeout", ran);
-    mcp.ok("debug_halt", on).await;
+    results.record("opi_debug_run_until", "timeout", ran);
+    mcp.ok("opi_debug_halt", on).await;
     let run_to = json!({"session_id": session, "address": MAIN_AT, "timeout_ms": SHORT_WAIT_MS});
-    let ran = mcp.ok("debug_run_to", run_to).await;
+    let ran = mcp.ok("opi_debug_run_to", run_to).await;
     assert_eq!(ran["reached"], false, "{ran}");
-    results.record("debug_run_to", "timeout", ran);
+    results.record("opi_debug_run_to", "timeout", ran);
     assert!(mcp.close().await.success());
 }
 
@@ -282,7 +309,7 @@ async fn run_until_met(results: &mut Results) {
         let bytes = u32::try_from(value).unwrap().swap_bytes();
         json!({"session_id": session, "address": WORD, "data": format!("{bytes:08x}")})
     };
-    mcp.ok("memory_write", write(AT_LEAST - 1)).await;
+    mcp.ok("opi_memory_write", write(AT_LEAST - 1)).await;
     let until = json!({
         "session_id": session,
         "address": BP,
@@ -290,14 +317,14 @@ async fn run_until_met(results: &mut Results) {
         "timeout_ms": LONG_WAIT_MS,
     });
     let mark = frames.mark();
-    let id = mcp.send_call("debug_run_until", until).await;
+    let id = mcp.send_call("opi_debug_run_until", until).await;
     // Target writes the word, no second call on the session
     common::word_moves_in_the_fine_phase(&frames, mark, &session, AT_LEAST_DATA).await;
-    let ran = mcp.call_answer(id, "debug_run_until").await;
+    let ran = mcp.call_answer(id, "opi_debug_run_until").await;
     assert!(!ran.is_error(), "{}", ran.0);
     let ran = ran.json();
     assert_eq!(ran["met"], true, "{ran}");
-    results.record("debug_run_until", "met", ran);
+    results.record("opi_debug_run_until", "met", ran);
     assert!(mcp.close().await.success());
 }
 
@@ -311,8 +338,8 @@ async fn locked_up(results: &mut Results) {
         "timeout_ms": SHORT_WAIT_MS,
         "detail": true,
     });
-    let ran = bench.mcp.ok("debug_run_until", until).await;
-    results.record("debug_run_until", "detail", ran);
+    let ran = bench.mcp.ok("opi_debug_run_until", until).await;
+    results.record("opi_debug_run_until", "detail", ran);
     assert!(bench.mcp.close().await.success());
 }
 
@@ -321,15 +348,15 @@ async fn run_to_main(results: &mut Results) {
     let (mut bench, session) = ElfBench::at_pc(&HITS, MAIN_AT).await;
     let run_to = json!({"session_id": session, "symbol": "main", "elf": bench.elf,
         "timeout_ms": SHORT_WAIT_MS});
-    let ran = bench.mcp.ok("debug_run_to", run_to).await;
+    let ran = bench.mcp.ok("opi_debug_run_to", run_to).await;
     assert_eq!(ran["reached"], true, "{ran}");
-    results.record("debug_run_to", "reached", ran);
+    results.record("opi_debug_run_to", "reached", ran);
     let by_name = json!({"elf": bench.elf, "name": "main"});
-    let symbols = bench.mcp.ok("elf_symbols", by_name).await;
-    results.record("elf_symbols", "by name", symbols);
+    let symbols = bench.mcp.ok("opi_elf_symbols", by_name).await;
+    results.record("opi_elf_symbols", "by name", symbols);
     let by_address = json!({"elf": bench.elf, "address": PC});
-    let symbols = bench.mcp.ok("elf_symbols", by_address).await;
-    results.record("elf_symbols", "by address", symbols);
+    let symbols = bench.mcp.ok("opi_elf_symbols", by_address).await;
+    results.record("opi_elf_symbols", "by address", symbols);
     assert!(bench.mcp.close().await.success());
 }
 
@@ -338,23 +365,26 @@ async fn halted_at_pc(results: &mut Results) {
     let mut bench = elf_bench(&HALTED).await;
     let session = session_with_pc(&url(&bench.hub), PC).await.to_string();
     let on = json!({"session_id": session});
-    let acquired = bench.mcp.ok("session_acquire", on.clone()).await;
-    results.record("session_acquire", "one", acquired);
+    let acquired = bench.mcp.ok("opi_session_acquire", on.clone()).await;
+    results.record("opi_session_acquire", "one", acquired);
     for (case, extra) in [
         ("elf", json!({"elf": bench.elf})),
         ("no elf", json!({})),
         ("registers", json!({"registers": true})),
     ] {
         let arguments = merged(on.clone(), &extra);
-        let info = bench.mcp.ok("debug_stop_reason", arguments).await;
-        results.record("debug_stop_reason", case, info);
+        let info = bench.mcp.ok("opi_debug_stop_reason", arguments).await;
+        results.record("opi_debug_stop_reason", case, info);
     }
     for (case, extra) in [("halt", json!({})), ("detail", json!({"detail": true}))] {
-        bench.mcp.ok("debug_run", on.clone()).await;
+        bench.mcp.ok("opi_debug_run", on.clone()).await;
         let wait = json!({"session_id": session, "timeout_ms": LONG_WAIT_MS});
-        let waited = bench.mcp.ok("debug_wait_halt", merged(wait, &extra)).await;
+        let waited = bench
+            .mcp
+            .ok("opi_debug_wait_halt", merged(wait, &extra))
+            .await;
         assert_eq!(waited["halted"], true, "{waited}");
-        results.record("debug_wait_halt", case, waited);
+        results.record("opi_debug_wait_halt", case, waited);
     }
     assert!(bench.mcp.close().await.success());
 }
@@ -363,8 +393,8 @@ async fn halted_at_pc(results: &mut Results) {
 async fn stop_info_at(results: &mut Results, case: &str, pc: u64) {
     let (mut bench, session) = ElfBench::at_pc(&HALTED, pc).await;
     let arguments = json!({"session_id": session, "elf": bench.elf});
-    let info = bench.mcp.ok("debug_stop_reason", arguments).await;
-    results.record("debug_stop_reason", case, info);
+    let info = bench.mcp.ok("opi_debug_stop_reason", arguments).await;
+    results.record("opi_debug_stop_reason", case, info);
     assert!(bench.mcp.close().await.success());
 }
 
@@ -374,18 +404,22 @@ async fn rtt(results: &mut Results) {
     let image = raw_image(dir.path());
     let mut rig = rtt_rig_reading(&["rtt"], &[dir.path()]).await;
     let session = rig.session.clone();
-    results.record("rtt_read", "text", drained(&mut rig.mcp, &session).await);
+    results.record(
+        "opi_rtt_read",
+        "text",
+        drained(&mut rig.mcp, &session).await,
+    );
     let held = json!({"session_id": session, "timeout_ms": HELD_READ_MS});
-    let held = rig.mcp.send_call("rtt_read", held).await;
+    let held = rig.mcp.send_call("opi_rtt_read", held).await;
     tokio::time::sleep(WAITING).await;
     let queued = json!({"session_id": session, "timeout_ms": SHORT_WAIT_MS});
-    let queued = rig.mcp.send_call("rtt_read", queued).await;
-    let queued = rig.mcp.call_answer(queued, "rtt_read").await;
+    let queued = rig.mcp.send_call("opi_rtt_read", queued).await;
+    let queued = rig.mcp.call_answer(queued, "opi_rtt_read").await;
     assert!(!queued.is_error(), "{}", queued.0);
     let queued = queued.json();
     assert_eq!(queued["busy"], true, "{queued}");
-    results.record("rtt_read", "busy", queued);
-    let held = rig.mcp.call_answer(held, "rtt_read").await;
+    results.record("opi_rtt_read", "busy", queued);
+    let held = rig.mcp.call_answer(held, "opi_rtt_read").await;
     assert!(!held.is_error(), "{}", held.0);
 
     let flash = merged(
@@ -397,8 +431,8 @@ async fn rtt(results: &mut Results) {
         ("text", json!({"text": TICKS.lines().nth(1).unwrap()})),
     ] {
         let arguments = merged(flash.clone(), &extra);
-        let ran = rig.mcp.ok("flash_and_run", arguments).await;
-        results.record("flash_and_run", case, ran);
+        let ran = rig.mcp.ok("opi_flash_and_run", arguments).await;
+        results.record("opi_flash_and_run", case, ran);
     }
     assert!(rig.mcp.close().await.success());
 }
@@ -408,13 +442,13 @@ async fn flood(results: &mut Results) {
     let mut rig = rtt_rig(&["rtt-flood"]).await;
     let search = json!({"session_id": rig.session, "text": FILLER, "timeout_ms": LONG_WAIT_MS});
     let halting = merged(search.clone(), &json!({"max_bytes": ANSWER_BYTES}));
-    let found = rig.mcp.ok("debug_run_to_text", halting).await;
+    let found = rig.mcp.ok("opi_debug_run_to_text", halting).await;
     assert!(found["halt_ms"].is_u64(), "{found}");
-    results.record("debug_run_to_text", "found, halted", found);
+    results.record("opi_debug_run_to_text", "found, halted", found);
     let running = merged(search, &json!({"halt": false}));
-    let found = rig.mcp.ok("debug_run_to_text", running).await;
+    let found = rig.mcp.ok("opi_debug_run_to_text", running).await;
     assert_eq!(found["found"], true, "{found}");
-    results.record("debug_run_to_text", "found, running", found);
+    results.record("opi_debug_run_to_text", "found, running", found);
     assert!(rig.mcp.close().await.success());
 }
 
@@ -422,8 +456,8 @@ async fn flood(results: &mut Results) {
 async fn stop_first(results: &mut Results) {
     let mut rig = rtt_rig(&["rtt-flood", "--self-halt", "breakpoint"]).await;
     let search = json!({"session_id": rig.session, "text": NEVER, "timeout_ms": LONG_WAIT_MS});
-    let stopped = rig.mcp.ok("debug_run_to_text", search).await;
+    let stopped = rig.mcp.ok("opi_debug_run_to_text", search).await;
     assert_eq!(stopped["found"], false, "{stopped}");
-    results.record("debug_run_to_text", "stop first", stopped);
+    results.record("opi_debug_run_to_text", "stop first", stopped);
     assert!(rig.mcp.close().await.success());
 }

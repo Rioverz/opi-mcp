@@ -13,7 +13,7 @@
   },
   "after_flash": {
     "action": "acquire_control",
-    "case": "refusal after the flash of flash_and_run",
+    "case": "refusal after the flash of opi_flash_and_run",
     "code": -32012,
     "data": "object",
     "detail": "string",

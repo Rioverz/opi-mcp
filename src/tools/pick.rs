@@ -17,7 +17,7 @@ use crate::hub::{Hub, SessionGuard, raced};
 
 /// Argument a session choice names
 const SESSION_ID: &str = "session_id";
-/// Argument a probe choice names on `session_attach`
+/// Argument a probe choice names on `opi_session_attach`
 const PROBE: &str = "probe";
 
 /// `session_id` schema of every tool that picks when it is left out
@@ -185,7 +185,7 @@ impl Pick<'_> {
         match found {
             Ok(probe) => self.attach(probe).await,
             Err(choice) => {
-                Err(choice.failure(SESSION_ID, "session_id, or session_attach with probe"))
+                Err(choice.failure(SESSION_ID, "session_id, or opi_session_attach with probe"))
             }
         }
     }

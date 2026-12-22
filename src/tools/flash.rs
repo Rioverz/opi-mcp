@@ -68,7 +68,7 @@ enum Sent {
     EraseFailed(Failure),
 }
 
-/// Program guarded image as `flash_program`, None if cancelled first
+/// Program guarded image as `opi_flash_program`, None if cancelled first
 #[expect(
     clippy::too_many_arguments,
     reason = "the call's progress handle rides beside its cancel token"

@@ -229,7 +229,7 @@ async fn an_rtt_read_answers_a_stop_word_it_does_not_know_with_its_text() {
         &hub,
         &folders,
         &Allowed::default(),
-        "rtt_read",
+        "opi_rtt_read",
         arguments.as_object().unwrap().clone(),
         &CancellationToken::new(),
         &crate::progress::Progress::off(),

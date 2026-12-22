@@ -120,7 +120,7 @@ fn output<T: JsonSchema + 'static>() -> Arc<JsonObject> {
 
 const SPECS: [Spec; 25] = [
     Spec {
-        name: "hub_status",
+        name: "opi_hub_status",
         description: "opi-hub's status: its API and opi-hub versions, its endpoint, and its logging \
                       health when it keeps a log file. Short by default; detail true gives the \
                       hub's whole result.",
@@ -130,7 +130,7 @@ const SPECS: [Spec; 25] = [
         output: None,
     },
     Spec {
-        name: "probe_list",
+        name: "opi_probe_list",
         description: "The debug probes opi-hub sees. Short by default; detail true gives the \
                       hub's whole result.",
         effect: Effect::Read,
@@ -139,7 +139,7 @@ const SPECS: [Spec; 25] = [
         output: None,
     },
     Spec {
-        name: "target_list",
+        name: "opi_target_list",
         description: "The targets opi-hub knows, one page at a time, as targets, total and \
                       next_offset. Pass query to narrow the list; it is part of a target, \
                       package or family name, for example stm32f072. Pass next_offset as offset \
@@ -150,7 +150,7 @@ const SPECS: [Spec; 25] = [
         output: Some(output::<TargetPage>),
     },
     Spec {
-        name: "session_list",
+        name: "opi_session_list",
         description: "opi-hub's sessions and who controls each. Short by default; detail true \
                       gives the hub's whole result.",
         effect: Effect::Read,
@@ -159,7 +159,7 @@ const SPECS: [Spec; 25] = [
         output: None,
     },
     Spec {
-        name: "session_attach",
+        name: "opi_session_attach",
         description: "Attaches to a probe's target and takes control of the new session. Short \
                       by default; detail true gives opi-hub's whole result.",
         effect: Effect::Control,
@@ -168,7 +168,7 @@ const SPECS: [Spec; 25] = [
         output: None,
     },
     Spec {
-        name: "session_acquire",
+        name: "opi_session_acquire",
         description: "Takes control of a session no one controls, such as one this server \
                       held before its connection to opi-hub was lost.",
         effect: Effect::Control,
@@ -177,7 +177,7 @@ const SPECS: [Spec; 25] = [
         output: Some(output::<results::Owner>),
     },
     Spec {
-        name: "session_detach",
+        name: "opi_session_detach",
         description: "Detaches a session this server controls.",
         effect: Effect::Control,
         idempotent: true,
@@ -185,7 +185,7 @@ const SPECS: [Spec; 25] = [
         output: Some(output::<results::Detached>),
     },
     Spec {
-        name: "debug_halt",
+        name: "opi_debug_halt",
         description: "Halts the target.",
         effect: Effect::Change,
         // Halt of a halted core leaves its run state as it was
@@ -195,7 +195,7 @@ const SPECS: [Spec; 25] = [
         output: Some(output::<results::Acked>),
     },
     Spec {
-        name: "debug_run",
+        name: "opi_debug_run",
         description: "Lets the halted target run, or with step true runs one instruction and stays halted.",
         effect: Effect::Change,
         idempotent: false,
@@ -203,7 +203,7 @@ const SPECS: [Spec; 25] = [
         output: Some(output::<results::Acked>),
     },
     Spec {
-        name: "debug_reset",
+        name: "opi_debug_reset",
         description: "Resets the target; it runs, or stays halted at the reset vector with halt \
                       true.",
         effect: Effect::Destroy,
@@ -212,7 +212,7 @@ const SPECS: [Spec; 25] = [
         output: Some(output::<results::BoardAcked>),
     },
     Spec {
-        name: "register_read",
+        name: "opi_register_read",
         description: "Reads one core register by name, for example pc or sp; value comes back \
                       as 0x hex.",
         effect: Effect::Inspect,
@@ -221,7 +221,7 @@ const SPECS: [Spec; 25] = [
         output: Some(output::<results::Register>),
     },
     Spec {
-        name: "memory_read",
+        name: "opi_memory_read",
         description: "Reads target memory. address is a number or a 0x hex string. The reply \
                       gives address as 0x hex, data as hex bytes in memory order, and words as \
                       the little-endian values of the access width in 0x hex.",
@@ -231,7 +231,7 @@ const SPECS: [Spec; 25] = [
         output: Some(output::<memory::HexBlock>),
     },
     Spec {
-        name: "memory_write",
+        name: "opi_memory_write",
         description: "Writes target memory from a hex string of bytes in memory order; \
                       address is a number or a 0x hex string.",
         effect: Effect::Destroy,
@@ -240,7 +240,7 @@ const SPECS: [Spec; 25] = [
         output: Some(output::<results::BoardAcked>),
     },
     Spec {
-        name: "flash_program",
+        name: "opi_flash_program",
         description: "Programs the target's flash from a local image file. The file must be \
                       inside the folders the server was started with (--allow-read), at most \
                       64 MiB, and fit its format: an elf image starts with the ELF magic, a hex \
@@ -257,7 +257,7 @@ const SPECS: [Spec; 25] = [
         output: Some(output::<results::Flashed>),
     },
     Spec {
-        name: "events_read",
+        name: "opi_events_read",
         description: "The session events since the last read, oldest first, and lost, how many \
                       were lost. lost_unknown is true when more may have been lost: a reconnect \
                       reached another opi-hub, a restarted one or one that did not say, so the events \
@@ -269,7 +269,7 @@ const SPECS: [Spec; 25] = [
         output: Some(output::<crate::feed::Batch>),
     },
     Spec {
-        name: "breakpoint_set",
+        name: "opi_breakpoint_set",
         description: "Sets a hardware breakpoint at an instruction address, a number or a 0x \
                       hex string; the running target halts there.",
         effect: Effect::Change,
@@ -278,7 +278,7 @@ const SPECS: [Spec; 25] = [
         output: Some(output::<results::Acked>),
     },
     Spec {
-        name: "breakpoint_clear",
+        name: "opi_breakpoint_clear",
         description: "Clears the breakpoint at an address, a number or a 0x hex string.",
         effect: Effect::Change,
         idempotent: true,
@@ -286,9 +286,9 @@ const SPECS: [Spec; 25] = [
         output: Some(output::<results::Acked>),
     },
     Spec {
-        name: "debug_wait_halt",
+        name: "opi_debug_wait_halt",
         description: "Waits until the target halts, for at most timeout_ms. Call it after \
-                      debug_run with a breakpoint set. Returns halted and the session status \
+                      opi_debug_run with a breakpoint set. Returns halted and the session status \
                       with run_state and stop_reason. A timeout, a locked-up core or a detached \
                       session returns halted false. opi-hub reads get at least 1 s; one still \
                       unanswered then is dropped: halted false with the last status, or a timeout \
@@ -300,7 +300,7 @@ const SPECS: [Spec; 25] = [
         output: None,
     },
     Spec {
-        name: "debug_run_until",
+        name: "opi_debug_run_until",
         description: "Runs the target until the word at until.address is at least until.at_least, \
                       for at most timeout_ms. The word is unsigned and little-endian, width 8, 16 \
                       or 32 bits; a counter that wraps is not handled. It polls the word while the \
@@ -309,7 +309,7 @@ const SPECS: [Spec; 25] = [
                       The breakpoint is cleared at the end, also one set there before the call; \
                       after an opi-hub failure while the connection is up, one clear is tried; it is \
                       left when the call is cancelled or the hub connection is lost. \
-                      breakpoint_clear removes it. Returns met, overshot, hits, the last word, \
+                      opi_breakpoint_clear removes it. Returns met, overshot, hits, the last word, \
                       halted and the session status; overshot means the word was already past the \
                       value when first read at a halt. opi-hub reads end by timeout_ms (at least 1 s); \
                       a run, halt or breakpoint change is never cut, so the call can take up to \
@@ -321,7 +321,7 @@ const SPECS: [Spec; 25] = [
         output: None,
     },
     Spec {
-        name: "elf_symbols",
+        name: "opi_elf_symbols",
         description: "Looks up symbols in a local ELF file's symbol table with no opi-hub and no \
                       probe: by name, the 0x hex address, size and kind; by address, the symbols \
                       that hold it and the offset into each. Pass the ELF you flash. The \
@@ -333,13 +333,13 @@ const SPECS: [Spec; 25] = [
         output: None,
     },
     Spec {
-        name: "rtt_read",
+        name: "opi_rtt_read",
         description: "Reads text a target printed on an RTT up channel, as an observer that never \
                       takes control. Returns at the first of max_bytes taken, idle_ms with no new \
                       byte after at least one, an epoch change or a gap, or timeout_ms; an epoch \
                       change means the target's RTT attached again, and text never spans two \
                       epochs. from \
-                      defaults to next, which continues after this server's last rtt_read of the \
+                      defaults to next, which continues after this server's last opi_rtt_read of the \
                       session and channel and is oldest on the first call; oldest is the oldest \
                       text opi-hub kept; latest reads only what comes next; a number is a byte \
                       offset. Returns text, next, lost, epoch, stopped and attached, and busy when \
@@ -347,7 +347,7 @@ const SPECS: [Spec; 25] = [
                       had, and attached is false while the hub waits for the target's RTT control \
                       block; busy is true when another call held the session and channel until \
                       timeout_ms ended, so nothing was read. \
-                      control_block is the address elf_symbols gives for _SEGGER_RTT, needed on a \
+                      control_block is the address opi_elf_symbols gives for _SEGGER_RTT, needed on a \
                       chip with a large RAM where the scan of all RAM is too slow; the server \
                       keeps it for the session and channel. A wrong address leaves attached false \
                       or is refused as a corrupted block.",
@@ -357,7 +357,7 @@ const SPECS: [Spec; 25] = [
         output: Some(output::<rtt::Gathered>),
     },
     Spec {
-        name: "debug_stop_reason",
+        name: "opi_debug_stop_reason",
         description: "Where the halted target stopped, in one call: halted, stop_reason, pc as \
                       0x hex and a one-line summary. With elf, the ELF you flashed, inside the \
                       --allow-read folders, at most 256 MiB: the function holding the pc and the \
@@ -371,10 +371,10 @@ const SPECS: [Spec; 25] = [
         output: None,
     },
     Spec {
-        name: "debug_run_to",
+        name: "opi_debug_run_to",
         description: "Runs the target to a function (symbol, needs elf) or an instruction \
                       address, for at most timeout_ms, and says where it stopped: reached plus \
-                      debug_stop_reason's fields. A running target is halted briefly first; one \
+                      opi_debug_stop_reason's fields. A running target is halted briefly first; one \
                       halted at the address goes round once. elf: inside the --allow-read \
                       folders, at most 256 MiB. The breakpoint is cleared at the end, also one \
                       set there before; not after a cancel or a lost opi-hub. On timeout the target \
@@ -385,14 +385,14 @@ const SPECS: [Spec; 25] = [
         output: None,
     },
     Spec {
-        name: "debug_run_to_text",
+        name: "opi_debug_run_to_text",
         description: "Runs a halted target (a running one is not halted first) until RTT output \
                       holds text (plain, 1 to 256 bytes), at most timeout_ms; counts output the \
                       opi-hub gets after the start, on a halted one also earlier text. Returns found, \
                       text (newest max_bytes to the matching line end; skipped: bytes left out), \
                       next, lost, epoch, attached, summary. Found: halts the core, adds \
-                      debug_stop_reason's fields and halt_ms (halt false: runs on). Stops first: \
-                      found false plus debug_stop_reason's fields; a breakpoint stop may lose the \
+                      opi_debug_stop_reason's fields and halt_ms (halt false: runs on). Stops first: \
+                      found false plus opi_debug_stop_reason's fields; a breakpoint stop may lose the \
                       last lines.",
         effect: Effect::Change,
         idempotent: false,
@@ -400,12 +400,12 @@ const SPECS: [Spec; 25] = [
         output: None,
     },
     Spec {
-        name: "flash_and_run",
-        description: "Flashes as flash_program (its arguments, image at most 64 MiB; the reset \
+        name: "opi_flash_and_run",
+        description: "Flashes as opi_flash_program (its arguments, image at most 64 MiB; the reset \
                       after the write runs the image), then reads RTT text of the epochs after the flash only: as \
-                      rtt_read (max_bytes, idle_ms), or with text until it shows (halt true: \
+                      opi_rtt_read (max_bytes, idle_ms), or with text until it shows (halt true: \
                       halts on it). timeout_ms counts from the flash's answer. Returns \
-                      flash (flash_program's result), the RTT fields, skipped (older bytes left \
+                      flash (that tool's result), the RTT fields, skipped (older bytes left \
                       out) and summary. After a raw or hex image, or an ELF without _SEGGER_RTT, \
                       the first epoch can hold the old image's text.",
         effect: Effect::Destroy,
@@ -414,6 +414,44 @@ const SPECS: [Spec; 25] = [
         output: None,
     },
 ];
+
+/// Tool names before the prefix, only to answer a call that uses one
+const OLD_NAMES: [&str; 25] = [
+    "hub_status",
+    "probe_list",
+    "target_list",
+    "session_list",
+    "session_attach",
+    "session_acquire",
+    "session_detach",
+    "debug_halt",
+    "debug_run",
+    "debug_reset",
+    "register_read",
+    "memory_read",
+    "memory_write",
+    "flash_program",
+    "events_read",
+    "breakpoint_set",
+    "breakpoint_clear",
+    "debug_wait_halt",
+    "debug_run_until",
+    "elf_symbols",
+    "rtt_read",
+    "debug_stop_reason",
+    "debug_run_to",
+    "debug_run_to_text",
+    "flash_and_run",
+];
+
+/// Text of the unknown-tool error, an old name gets its new name
+pub fn no_tool(name: &str) -> String {
+    if OLD_NAMES.contains(&name) {
+        format!("no tool named {name}; it is now opi_{name}")
+    } else {
+        format!("no tool named {name}")
+    }
+}
 
 /// Tools for tools/list
 pub fn list() -> Vec<Tool> {
@@ -510,7 +548,7 @@ async fn run(
     progress: &Progress,
 ) -> Option<Result<Value, Failure>> {
     let outcome = match name {
-        "hub_status" => {
+        "opi_hub_status" => {
             read(
                 hub,
                 arguments,
@@ -520,7 +558,7 @@ async fn run(
             )
             .await
         }
-        "probe_list" => {
+        "opi_probe_list" => {
             read(
                 hub,
                 arguments,
@@ -530,8 +568,8 @@ async fn run(
             )
             .await
         }
-        "target_list" => target_list(hub, arguments, cancel).await,
-        "session_list" => {
+        "opi_target_list" => target_list(hub, arguments, cancel).await,
+        "opi_session_list" => {
             read(
                 hub,
                 arguments,
@@ -541,44 +579,44 @@ async fn run(
             )
             .await
         }
-        "session_attach" => attach(hub, pick, arguments, cancel).await,
-        "session_acquire" => acquire(hub, pick, arguments, cancel).await,
-        "session_detach" => detach(hub, pick, arguments, cancel).await,
-        "debug_halt" => control(hub, pick, arguments, Control::Halt, cancel).await,
-        "debug_run" => control(hub, pick, arguments, Control::Run, cancel).await,
-        "debug_reset" => control(hub, pick, arguments, Control::Reset, cancel).await,
-        "register_read" => register_read(hub, pick, arguments, cancel).await,
-        "memory_read" => memory_read(hub, pick, arguments, cancel).await,
-        "memory_write" => memory_write(hub, pick, allowed, arguments, cancel).await,
-        "flash_program" => {
+        "opi_session_attach" => attach(hub, pick, arguments, cancel).await,
+        "opi_session_acquire" => acquire(hub, pick, arguments, cancel).await,
+        "opi_session_detach" => detach(hub, pick, arguments, cancel).await,
+        "opi_debug_halt" => control(hub, pick, arguments, Control::Halt, cancel).await,
+        "opi_debug_run" => control(hub, pick, arguments, Control::Run, cancel).await,
+        "opi_debug_reset" => control(hub, pick, arguments, Control::Reset, cancel).await,
+        "opi_register_read" => register_read(hub, pick, arguments, cancel).await,
+        "opi_memory_read" => memory_read(hub, pick, arguments, cancel).await,
+        "opi_memory_write" => memory_write(hub, pick, allowed, arguments, cancel).await,
+        "opi_flash_program" => {
             flash_program(hub, pick, folders, allowed, arguments, cancel, progress).await
         }
-        "events_read" => events_read(hub, arguments, cancel).await,
-        "breakpoint_set" => breakpoint(hub, pick, arguments, Breakpoint::Set, cancel).await,
-        "breakpoint_clear" => breakpoint(hub, pick, arguments, Breakpoint::Clear, cancel).await,
+        "opi_events_read" => events_read(hub, arguments, cancel).await,
+        "opi_breakpoint_set" => breakpoint(hub, pick, arguments, Breakpoint::Set, cancel).await,
+        "opi_breakpoint_clear" => breakpoint(hub, pick, arguments, Breakpoint::Clear, cancel).await,
         // Polled tools boxed, their bounded reads make large futures
-        "debug_wait_halt" => {
+        "opi_debug_wait_halt" => {
             Box::pin(poll::wait_halt(hub, pick, arguments, cancel, progress)).await
         }
-        "debug_run_until" => {
+        "opi_debug_run_until" => {
             Box::pin(poll::run_until(hub, pick, arguments, cancel, progress)).await
         }
-        "elf_symbols" => symbols::elf_symbols(folders, arguments).await,
-        "rtt_read" => rtt::read(hub, pick, arguments, cancel, progress).await,
-        "debug_stop_reason" => stop::stop_info(hub, pick, folders, arguments, cancel).await,
-        "debug_run_to" => {
+        "opi_elf_symbols" => symbols::elf_symbols(folders, arguments).await,
+        "opi_rtt_read" => rtt::read(hub, pick, arguments, cancel, progress).await,
+        "opi_debug_stop_reason" => stop::stop_info(hub, pick, folders, arguments, cancel).await,
+        "opi_debug_run_to" => {
             Box::pin(run_to::run_to(
                 hub, pick, folders, arguments, cancel, progress,
             ))
             .await
         }
-        "debug_run_to_text" => {
+        "opi_debug_run_to_text" => {
             Box::pin(run_to_text::run_to_text(
                 hub, pick, arguments, cancel, progress,
             ))
             .await
         }
-        "flash_and_run" => {
+        "opi_flash_and_run" => {
             Box::pin(flash_run::flash_and_run(
                 hub, pick, folders, allowed, arguments, cancel, progress,
             ))

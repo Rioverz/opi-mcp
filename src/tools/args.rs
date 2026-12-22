@@ -71,7 +71,7 @@ pub(super) struct ResetArgs {
 #[serde(deny_unknown_fields)]
 pub(super) struct AttachArgs {
     #[schemars(
-        description = "The probe's selector, as `probe_list` gives it; left out, the one available probe."
+        description = "The probe's selector, as `opi_probe_list` gives it; left out, the one available probe."
     )]
     #[serde(default)]
     pub(super) probe: Option<String>,

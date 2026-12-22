@@ -27,7 +27,9 @@ async fn the_target_list_holds_the_scripted_target() {
     let hub = hub(&["success"]).await;
     let mut mcp = Mcp::at(&url(&hub));
     mcp.initialize().await;
-    let list = mcp.ok("target_list", json!({"query": "stm32f072rb"})).await;
+    let list = mcp
+        .ok("opi_target_list", json!({"query": "stm32f072rb"}))
+        .await;
     assert!(
         list["targets"]
             .as_array()
@@ -51,7 +53,9 @@ async fn a_query_puts_the_named_target_first() {
     let hub = hub(&["success"]).await;
     let mut mcp = Mcp::at(&url(&hub));
     mcp.initialize().await;
-    let page = mcp.ok("target_list", json!({"query": "stm32f072rb"})).await;
+    let page = mcp
+        .ok("opi_target_list", json!({"query": "stm32f072rb"}))
+        .await;
     assert_eq!(targets(&page)[0]["target"], TARGET, "{page}");
     assert!(page["total"].as_u64().unwrap() >= 1, "{page}");
     assert!(mcp.close().await.success());
@@ -63,7 +67,10 @@ async fn a_query_that_matches_nothing_gives_an_empty_page() {
     let mut mcp = Mcp::at(&url(&hub));
     mcp.initialize().await;
     let page = mcp
-        .ok("target_list", json!({"query": "no-such-target-anywhere"}))
+        .ok(
+            "opi_target_list",
+            json!({"query": "no-such-target-anywhere"}),
+        )
         .await;
     assert!(targets(&page).is_empty(), "{page}");
     assert_eq!(page["total"], 0, "{page}");
@@ -76,11 +83,11 @@ async fn no_arguments_gives_the_first_fifty() {
     let hub = hub(&["success"]).await;
     let mut mcp = Mcp::at(&url(&hub));
     mcp.initialize().await;
-    let page = mcp.ok("target_list", json!({})).await;
+    let page = mcp.ok("opi_target_list", json!({})).await;
     assert_eq!(targets(&page).len(), 50, "{page}");
     assert_eq!(page["offset"], 0, "{page}");
     assert_eq!(page["next_offset"], 50, "{page}");
-    let largest = mcp.ok("target_list", json!({"limit": 200})).await;
+    let largest = mcp.ok("opi_target_list", json!({"limit": 200})).await;
     assert_eq!(page["total"], largest["total"], "{largest}");
     assert!(page["total"].as_u64().unwrap() > 50, "{page}");
     assert!(mcp.close().await.success());
@@ -91,18 +98,18 @@ async fn limit_and_offset_walk_the_list() {
     let hub = hub(&["success"]).await;
     let mut mcp = Mcp::at(&url(&hub));
     mcp.initialize().await;
-    let first = mcp.ok("target_list", json!({"limit": 1})).await;
+    let first = mcp.ok("opi_target_list", json!({"limit": 1})).await;
     assert_eq!(targets(&first).len(), 1, "{first}");
     assert_eq!(first["next_offset"], 1, "{first}");
 
     let second = mcp
-        .ok("target_list", json!({"offset": 1, "limit": 1}))
+        .ok("opi_target_list", json!({"offset": 1, "limit": 1}))
         .await;
     assert_eq!(targets(&second).len(), 1, "{second}");
     assert_eq!(second["offset"], 1, "{second}");
     assert_ne!(targets(&second)[0], targets(&first)[0], "{second}");
 
-    let two = mcp.ok("target_list", json!({"limit": 2})).await;
+    let two = mcp.ok("opi_target_list", json!({"limit": 2})).await;
     assert_eq!(targets(&second)[0], targets(&two)[1], "{two}");
     assert!(mcp.close().await.success());
 }
@@ -112,7 +119,7 @@ async fn the_largest_page_is_two_hundred() {
     let hub = hub(&["success"]).await;
     let mut mcp = Mcp::at(&url(&hub));
     mcp.initialize().await;
-    let page = mcp.ok("target_list", json!({"limit": 200})).await;
+    let page = mcp.ok("opi_target_list", json!({"limit": 200})).await;
     assert_eq!(targets(&page).len(), 200, "{page}");
     assert!(page["total"].as_u64().unwrap() > 200, "{page}");
     assert_eq!(page["next_offset"], 200, "{page}");
@@ -125,7 +132,7 @@ async fn the_schema_states_the_page_bounds() {
     let mut mcp = Mcp::at(&url(&hub));
     mcp.initialize().await;
     let tools = mcp.tools().await;
-    let list = tool_named(&tools, "target_list");
+    let list = tool_named(&tools, "opi_target_list");
     let limit = &list["inputSchema"]["properties"]["limit"];
     assert_eq!(limit["minimum"], 1, "{list}");
     assert_eq!(limit["maximum"], 200, "{list}");
@@ -143,7 +150,7 @@ async fn a_bad_limit_or_offset_is_named() {
         (json!({"limit": 201}), "limit"),
         (json!({"offset": -1}), "offset"),
     ] {
-        let result = mcp.call("target_list", arguments.clone()).await;
+        let result = mcp.call("opi_target_list", arguments.clone()).await;
         assert!(result.is_error(), "{arguments}: {}", result.0);
         assert_eq!(result.json()["argument"], name, "{arguments}: {}", result.0);
     }
@@ -155,8 +162,8 @@ async fn an_offset_past_the_end_gives_an_empty_page() {
     let hub = hub(&["success"]).await;
     let mut mcp = Mcp::at(&url(&hub));
     mcp.initialize().await;
-    let total = mcp.ok("target_list", json!({"limit": 1})).await["total"].clone();
-    let page = mcp.ok("target_list", json!({"offset": total})).await;
+    let total = mcp.ok("opi_target_list", json!({"limit": 1})).await["total"].clone();
+    let page = mcp.ok("opi_target_list", json!({"offset": total})).await;
     assert!(targets(&page).is_empty(), "{page}");
     assert_eq!(page["total"], total, "{page}");
     assert!(page.get("next_offset").is_none(), "{page}");
@@ -169,7 +176,10 @@ async fn an_agent_halts_runs_and_resets_the_target() {
     let mut mcp = Mcp::at(&url(&hub));
     mcp.initialize().await;
     let attached = mcp
-        .ok("session_attach", json!({"probe": PROBE, "target": TARGET}))
+        .ok(
+            "opi_session_attach",
+            json!({"probe": PROBE, "target": TARGET}),
+        )
         .await;
     let session = attached["status"]["session_id"]
         .as_str()
@@ -177,15 +187,21 @@ async fn an_agent_halts_runs_and_resets_the_target() {
         .to_owned();
     let session_key = session.parse().unwrap();
 
-    let halted = mcp.ok("debug_halt", json!({"session_id": session})).await;
+    let halted = mcp
+        .ok("opi_debug_halt", json!({"session_id": session}))
+        .await;
     assert_eq!(halted["ok"], true, "{halted}");
     assert_eq!(status(&mut mcp, session_key).await["run_state"], "halted");
 
-    let running = mcp.ok("debug_run", json!({"session_id": session})).await;
+    let running = mcp
+        .ok("opi_debug_run", json!({"session_id": session}))
+        .await;
     assert_eq!(running["ok"], true, "{running}");
     assert_eq!(status(&mut mcp, session_key).await["run_state"], "running");
 
-    let reset = mcp.ok("debug_reset", json!({"session_id": session})).await;
+    let reset = mcp
+        .ok("opi_debug_reset", json!({"session_id": session}))
+        .await;
     assert_eq!(reset["ok"], true, "{reset}");
     assert!(reset["operation_id"].is_u64(), "{reset}");
     assert!(mcp.close().await.success());
@@ -193,7 +209,7 @@ async fn an_agent_halts_runs_and_resets_the_target() {
 
 /// Halt on fresh logging opi-hub, result and worker log
 async fn halt_logged(arguments: Value) -> (ToolResult, Vec<String>, usize) {
-    let (halted, lines, _, _) = control_logged(None, "debug_halt", arguments).await;
+    let (halted, lines, _, _) = control_logged(None, "opi_debug_halt", arguments).await;
     let halts = count(&lines, "halt");
     (halted, lines, halts)
 }
@@ -284,13 +300,15 @@ async fn reset_logged(
     first: &str,
     arguments: Value,
 ) -> (ToolResult, Vec<String>, Vec<String>, Value) {
-    let (reset, lines, sent, status) = control_logged(Some(first), "debug_reset", arguments).await;
+    let (reset, lines, sent, status) =
+        control_logged(Some(first), "opi_debug_reset", arguments).await;
     (reset, lines, sent, status["run_state"].clone())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_reset_with_halt_reaches_the_worker_as_reset_halt_and_leaves_the_core_halted() {
-    let (reset, lines, sent, run_state) = reset_logged("debug_run", json!({"halt": true})).await;
+    let (reset, lines, sent, run_state) =
+        reset_logged("opi_debug_run", json!({"halt": true})).await;
     assert!(!reset.is_error(), "{}", reset.0);
     assert_eq!(count(&lines, "reset_halt"), 1, "{lines:?}");
     assert_eq!(count(&sent, "debug.reset_halt"), 1, "{sent:?}");
@@ -300,7 +318,7 @@ async fn a_reset_with_halt_reaches_the_worker_as_reset_halt_and_leaves_the_core_
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_reset_without_halt_is_a_plain_reset_and_the_core_runs() {
-    let (reset, lines, sent, run_state) = reset_logged("debug_halt", json!({})).await;
+    let (reset, lines, sent, run_state) = reset_logged("opi_debug_halt", json!({})).await;
     assert!(!reset.is_error(), "{}", reset.0);
     assert_eq!(count(&sent, "debug.reset"), 1, "{sent:?}");
     assert_eq!(count(&sent, "debug.reset_halt"), 0, "{sent:?}");
@@ -312,7 +330,7 @@ async fn a_reset_without_halt_is_a_plain_reset_and_the_core_runs() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_reset_halt_timeout_reaches_the_worker_and_its_absence_gives_the_hubs_default() {
     let (reset, lines, _, _) =
-        reset_logged("debug_run", json!({"halt": true, "timeout_ms": 200})).await;
+        reset_logged("opi_debug_run", json!({"halt": true, "timeout_ms": 200})).await;
     assert!(!reset.is_error(), "{}", reset.0);
     assert_eq!(
         timeout_lines(&lines, "reset_halt"),
@@ -320,7 +338,7 @@ async fn a_reset_halt_timeout_reaches_the_worker_and_its_absence_gives_the_hubs_
         "{lines:?}"
     );
 
-    let (reset, lines, _, _) = reset_logged("debug_run", json!({"halt": true})).await;
+    let (reset, lines, _, _) = reset_logged("opi_debug_run", json!({"halt": true})).await;
     assert!(!reset.is_error(), "{}", reset.0);
     let default = format!("reset_halt {DEFAULT_HALT_TIMEOUT_MS}");
     assert_eq!(timeout_lines(&lines, "reset_halt"), [&default], "{lines:?}");
@@ -328,7 +346,7 @@ async fn a_reset_halt_timeout_reaches_the_worker_and_its_absence_gives_the_hubs_
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_reset_timeout_without_halt_is_named_and_never_sent() {
-    let (reset, lines, sent, _) = reset_logged("debug_run", json!({"timeout_ms": 200})).await;
+    let (reset, lines, sent, _) = reset_logged("opi_debug_run", json!({"timeout_ms": 200})).await;
     assert!(reset.is_error(), "{}", reset.0);
     assert_eq!(reset.json()["argument"], "timeout_ms", "{}", reset.0);
     assert_eq!(count(&lines, "reset"), 0, "{lines:?}");
@@ -338,8 +356,12 @@ async fn a_reset_timeout_without_halt_is_named_and_never_sent() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_run_with_step_sends_debug_step_and_the_core_stays_halted() {
-    let (stepped, _, sent, status) =
-        control_logged(Some("debug_halt"), "debug_run", json!({"step": true})).await;
+    let (stepped, _, sent, status) = control_logged(
+        Some("opi_debug_halt"),
+        "opi_debug_run",
+        json!({"step": true}),
+    )
+    .await;
     assert!(!stepped.is_error(), "{}", stepped.0);
     assert_eq!(count(&sent, "debug.step"), 1, "{sent:?}");
     assert_eq!(count(&sent, "debug.run"), 0, "{sent:?}");
@@ -366,7 +388,7 @@ async fn a_hex_and_a_number_address_reach_the_same_word() {
     let session = attached(&mut mcp, json!({})).await;
     for address in [json!("0x20000100"), json!(WORD)] {
         mcp.ok(
-            "memory_read",
+            "opi_memory_read",
             json!({"session_id": session, "address": address, "length": 4}),
         )
         .await;
@@ -378,7 +400,7 @@ async fn a_hex_and_a_number_address_reach_the_same_word() {
         log_lines(&log)
     );
     mcp.ok(
-        "memory_write",
+        "opi_memory_write",
         json!({"session_id": session, "address": "0X20000100", "data": "a1b2c3d4"}),
     )
     .await;
@@ -410,11 +432,11 @@ async fn a_bad_address_is_named_and_never_sent() {
     ] {
         for (tool, arguments) in [
             (
-                "memory_read",
+                "opi_memory_read",
                 json!({"session_id": session, "address": bad, "length": 4}),
             ),
             (
-                "memory_write",
+                "opi_memory_write",
                 json!({"session_id": session, "address": bad, "data": "00"}),
             ),
         ] {
@@ -436,7 +458,7 @@ async fn a_bad_address_is_named_and_never_sent() {
     let image = raw_image(dir.path());
     let flash = mcp
         .call(
-            "flash_program",
+            "opi_flash_program",
             merged(
                 flash_on(json!(session), &image, None),
                 &json!({"base_address": "08000000"}),
@@ -468,10 +490,10 @@ async fn the_schema_states_the_address_shapes_and_the_wait_bounds() {
         {"type": "string", "pattern": "^0[xX][0-9a-fA-F]{1,16}$"},
     ]);
     for tool in [
-        "memory_read",
-        "memory_write",
-        "breakpoint_set",
-        "breakpoint_clear",
+        "opi_memory_read",
+        "opi_memory_write",
+        "opi_breakpoint_set",
+        "opi_breakpoint_clear",
     ] {
         let input = schema(tool);
         assert_eq!(
@@ -480,14 +502,14 @@ async fn the_schema_states_the_address_shapes_and_the_wait_bounds() {
         );
         assert!(input.get("$defs").is_none(), "{tool}: {input}");
     }
-    let flash = schema("flash_program");
+    let flash = schema("opi_flash_program");
     assert_eq!(
         flash["properties"]["base_address"]["anyOf"],
         json!([{"anyOf": shapes}, {"type": "null"}]),
         "{flash}"
     );
     assert!(flash.get("$defs").is_none(), "{flash}");
-    let wait = schema("debug_wait_halt");
+    let wait = schema("opi_debug_wait_halt");
     let timeout = &wait["properties"]["timeout_ms"];
     assert_eq!(timeout["minimum"], 1, "{wait}");
     assert_eq!(timeout["maximum"], 60_000, "{wait}");
@@ -503,16 +525,16 @@ async fn breakpoints_are_set_and_cleared_by_hex_or_number() {
     let session = attached(&mut mcp, json!({})).await;
     let set = mcp
         .ok(
-            "breakpoint_set",
+            "opi_breakpoint_set",
             json!({"session_id": session, "address": "0x08000100"}),
         )
         .await;
     assert_eq!(set["ok"], true, "{set}");
     let clear = json!({"session_id": session, "address": BP});
-    let cleared = mcp.ok("breakpoint_clear", clear.clone()).await;
+    let cleared = mcp.ok("opi_breakpoint_clear", clear.clone()).await;
     assert_eq!(cleared["ok"], true, "{cleared}");
 
-    let again = mcp.call("breakpoint_clear", clear).await;
+    let again = mcp.call("opi_breakpoint_clear", clear).await;
     assert!(again.is_error(), "{}", again.0);
     assert_eq!(
         again.json()["data"]["code"],
@@ -524,7 +546,7 @@ async fn breakpoints_are_set_and_cleared_by_hex_or_number() {
     assert_eq!(
         again.json()["next_step"],
         "this session has no breakpoint at that address, so nothing was cleared; \
-         breakpoint_set makes one",
+         opi_breakpoint_set makes one",
         "{}",
         again.0
     );
@@ -532,14 +554,14 @@ async fn breakpoints_are_set_and_cleared_by_hex_or_number() {
     for unit in 0..4 {
         let address = format!("0x{:08x}", FLASH + 4 * unit);
         mcp.ok(
-            "breakpoint_set",
+            "opi_breakpoint_set",
             json!({"session_id": session, "address": address}),
         )
         .await;
     }
     let fifth = mcp
         .call(
-            "breakpoint_set",
+            "opi_breakpoint_set",
             json!({"session_id": session, "address": "0x08000010"}),
         )
         .await;
@@ -557,7 +579,7 @@ async fn wait(mcp: &mut Mcp, session: &str, timeout_ms: u64) -> (Value, Duration
     let start = Instant::now();
     let waited = mcp
         .ok(
-            "debug_wait_halt",
+            "opi_debug_wait_halt",
             json!({"session_id": session, "timeout_ms": timeout_ms}),
         )
         .await;
@@ -570,7 +592,8 @@ async fn a_wait_ends_at_a_breakpoint_halt() {
     let mut mcp = Mcp::at(&url(&hub));
     mcp.initialize().await;
     let session = attached(&mut mcp, json!({})).await;
-    mcp.ok("debug_run", json!({"session_id": session})).await;
+    mcp.ok("opi_debug_run", json!({"session_id": session}))
+        .await;
     let (waited, took) = wait(&mut mcp, &session, LONG_WAIT_MS).await;
     assert_eq!(waited["halted"], true, "{waited}");
     assert_eq!(waited["status"]["run_state"], "halted", "{waited}");
@@ -585,21 +608,22 @@ async fn a_wait_sees_a_halt_made_while_it_waits() {
     let mut mcp = Mcp::at(&url(&hub));
     mcp.initialize().await;
     let session = attached(&mut mcp, json!({})).await;
-    mcp.ok("debug_run", json!({"session_id": session})).await;
+    mcp.ok("opi_debug_run", json!({"session_id": session}))
+        .await;
     let start = Instant::now();
     let waiting = mcp
         .send_call(
-            "debug_wait_halt",
+            "opi_debug_wait_halt",
             json!({"session_id": session, "timeout_ms": LONG_WAIT_MS}),
         )
         .await;
     tokio::time::sleep(HALT_AFTER).await;
     let halt = mcp
-        .send_call("debug_halt", json!({"session_id": session}))
+        .send_call("opi_debug_halt", json!({"session_id": session}))
         .await;
-    let halted = mcp.call_answer(halt, "debug_halt").await;
+    let halted = mcp.call_answer(halt, "opi_debug_halt").await;
     assert!(!halted.is_error(), "{}", halted.0);
-    let waited = mcp.call_answer(waiting, "debug_wait_halt").await;
+    let waited = mcp.call_answer(waiting, "opi_debug_wait_halt").await;
     let took = start.elapsed();
     assert!(!waited.is_error(), "{}", waited.0);
     assert_eq!(waited.json()["halted"], true, "{}", waited.0);
@@ -620,7 +644,8 @@ async fn a_lock_up_ends_the_wait() {
     let mut mcp = Mcp::at(&url(&hub));
     mcp.initialize().await;
     let session = attached(&mut mcp, json!({"under_reset": true})).await;
-    mcp.ok("debug_run", json!({"session_id": session})).await;
+    mcp.ok("opi_debug_run", json!({"session_id": session}))
+        .await;
     let (waited, took) = wait(&mut mcp, &session, LONG_WAIT_MS).await;
     assert_eq!(waited["halted"], false, "{waited}");
     assert_eq!(waited["status"]["run_state"], "locked_up", "{waited}");
@@ -634,7 +659,8 @@ async fn a_wait_times_out_with_halted_false() {
     let mut mcp = Mcp::at(&url(&hub));
     mcp.initialize().await;
     let session = attached(&mut mcp, json!({})).await;
-    mcp.ok("debug_run", json!({"session_id": session})).await;
+    mcp.ok("opi_debug_run", json!({"session_id": session}))
+        .await;
     let timeout = u64::try_from(HALT_AFTER.as_millis()).unwrap();
     let (waited, took) = wait(&mut mcp, &session, timeout).await;
     assert_eq!(waited["halted"], false, "{waited}");
@@ -655,7 +681,7 @@ async fn a_bad_timeout_is_named() {
         json!({"session_id": session, "timeout_ms": 0}),
         json!({"session_id": session, "timeout_ms": 60_001}),
     ] {
-        let result = mcp.call("debug_wait_halt", arguments.clone()).await;
+        let result = mcp.call("opi_debug_wait_halt", arguments.clone()).await;
         assert!(result.is_error(), "{arguments}: {}", result.0);
         assert_eq!(
             result.json()["argument"],
@@ -678,7 +704,7 @@ async fn memory_comes_back_as_hex_address_bytes_and_words() {
     mcp.initialize().await;
     let session = attached(&mut mcp, json!({})).await;
     mcp.ok(
-        "memory_write",
+        "opi_memory_write",
         json!({"session_id": session, "address": "0x20000100", "data": "a1b2c3d4e5f6"}),
     )
     .await;
@@ -690,19 +716,19 @@ async fn memory_comes_back_as_hex_address_bytes_and_words() {
         }
         arguments
     };
-    let block = mcp.ok("memory_read", read(4, None)).await;
+    let block = mcp.ok("opi_memory_read", read(4, None)).await;
     assert_eq!(block["address"], "0x20000100", "{block}");
     assert_eq!(block["data"], "a1b2c3d4", "{block}");
     assert_eq!(block["words"], json!(["0xd4c3b2a1"]), "{block}");
-    let halves = mcp.ok("memory_read", read(4, Some(16))).await;
+    let halves = mcp.ok("opi_memory_read", read(4, Some(16))).await;
     assert_eq!(halves["words"], json!(["0xb2a1", "0xd4c3"]), "{halves}");
-    let bytes = mcp.ok("memory_read", read(4, Some(8))).await;
+    let bytes = mcp.ok("opi_memory_read", read(4, Some(8))).await;
     assert_eq!(
         bytes["words"],
         json!(["0xa1", "0xb2", "0xc3", "0xd4"]),
         "{bytes}"
     );
-    let odd = mcp.ok("memory_read", read(6, None)).await;
+    let odd = mcp.ok("opi_memory_read", read(6, None)).await;
     assert_eq!(
         odd["words"],
         json!(["0xa1", "0xb2", "0xc3", "0xd4", "0xe5", "0xf6"]),
@@ -719,7 +745,7 @@ async fn a_register_value_comes_back_as_eight_hex_digits() {
     let session = attached(&mut mcp, json!({})).await;
     let register = mcp
         .ok(
-            "register_read",
+            "opi_register_read",
             json!({"session_id": session, "name": "pc"}),
         )
         .await;
@@ -749,7 +775,7 @@ async fn a_flashed_raw_image_gives_its_base_as_hex() {
     let image = raw_image(dir.path());
     let flashed = mcp
         .ok(
-            "flash_program",
+            "opi_flash_program",
             merged(
                 flash_on(json!(session), &image, None),
                 &json!({"base_address": format!("{FLASH:#010x}")}),
@@ -772,7 +798,7 @@ async fn timed_read(mcp: &mut Mcp, session: &str) -> Duration {
     let start = Instant::now();
     let read = mcp
         .call(
-            "memory_read",
+            "opi_memory_read",
             json!({"session_id": session, "address": RAM, "length": 4}),
         )
         .await;
@@ -819,12 +845,13 @@ async fn the_frame_hold_holds_only_its_method_on_its_session() {
 async fn a_wait_whose_first_status_is_held_ends_at_its_read_end_with_the_timeout_error() {
     let (_hub, frames, mut mcp) = held_bench(&["success"]).await;
     let session = attached(&mut mcp, json!({})).await;
-    mcp.ok("debug_run", json!({"session_id": session})).await;
+    mcp.ok("opi_debug_run", json!({"session_id": session}))
+        .await;
     frames.hold("session.status", &session, HOLD_LONG);
     let start = Instant::now();
     let waited = mcp
         .call(
-            "debug_wait_halt",
+            "opi_debug_wait_halt",
             json!({"session_id": session, "timeout_ms": READ_WAIT_MS}),
         )
         .await;
@@ -845,7 +872,8 @@ async fn a_wait_whose_first_status_is_held_ends_at_its_read_end_with_the_timeout
 async fn a_wait_whose_later_status_is_held_returns_the_status_it_has() {
     let (_hub, frames, mut mcp) = held_bench(&["success"]).await;
     let session = attached(&mut mcp, json!({})).await;
-    mcp.ok("debug_run", json!({"session_id": session})).await;
+    mcp.ok("opi_debug_run", json!({"session_id": session}))
+        .await;
     frames.hold_after("session.status", &session, 1, HOLD_LONG);
     let start = Instant::now();
     let (waited, _) = wait(&mut mcp, &session, READ_WAIT_MS).await;
@@ -860,12 +888,12 @@ async fn a_held_status_keeps_no_other_session_waiting() {
     let (_hub, frames, mut mcp) = held_bench(&TWO_PROBES).await;
     let first = attached(&mut mcp, json!({"probe": "scripted-probe-0"})).await;
     let second = attached(&mut mcp, json!({"probe": "scripted-probe-1"})).await;
-    mcp.ok("debug_run", json!({"session_id": first})).await;
+    mcp.ok("opi_debug_run", json!({"session_id": first})).await;
     frames.hold("session.status", &first, HOLD_LONG);
     let held_at = Instant::now();
     let waited = mcp
         .call(
-            "debug_wait_halt",
+            "opi_debug_wait_halt",
             json!({"session_id": first, "timeout_ms": READ_WAIT_MS}),
         )
         .await;
@@ -876,7 +904,7 @@ async fn a_held_status_keeps_no_other_session_waiting() {
     assert!(during < FREE_BOUND, "{during:?}");
     tokio::time::sleep_until((held_at + HOLD_LONG + PASS_BOUND).into()).await;
     frames.release();
-    mcp.ok("debug_halt", json!({"session_id": first})).await;
+    mcp.ok("opi_debug_halt", json!({"session_id": first})).await;
     let (waited, took) = wait(&mut mcp, &first, READ_WAIT_MS).await;
     assert_eq!(waited["halted"], true, "{waited}");
     assert!(took < FREE_BOUND, "{took:?}");
@@ -942,28 +970,28 @@ async fn hub_status_probe_list_and_session_list_answer_short_and_whole_on_reques
     mcp.initialize().await;
     attached(&mut mcp, json!({})).await;
 
-    let short = mcp.ok("hub_status", json!({})).await;
+    let short = mcp.ok("opi_hub_status", json!({})).await;
     assert_eq!(short, short_hub(&reference_read::<HubStatus>(&url).await));
-    let whole = mcp.ok("hub_status", json!({"detail": true})).await;
+    let whole = mcp.ok("opi_hub_status", json!({"detail": true})).await;
     assert_eq!(
         without_uptime(whole),
         without_uptime(reference_read::<HubStatus>(&url).await)
     );
 
-    let short = mcp.ok("probe_list", json!({})).await;
+    let short = mcp.ok("opi_probe_list", json!({})).await;
     assert_eq!(
         short,
         short_probes(&reference_read::<ProbeList>(&url).await)
     );
-    let whole = mcp.ok("probe_list", json!({"detail": true})).await;
+    let whole = mcp.ok("opi_probe_list", json!({"detail": true})).await;
     assert_eq!(whole, reference_read::<ProbeList>(&url).await);
 
-    let short = mcp.ok("session_list", json!({})).await;
+    let short = mcp.ok("opi_session_list", json!({})).await;
     assert_eq!(
         short,
         short_sessions(&reference_read::<SessionList>(&url).await)
     );
-    let whole = mcp.ok("session_list", json!({"detail": true})).await;
+    let whole = mcp.ok("opi_session_list", json!({"detail": true})).await;
     assert_eq!(whole, reference_read::<SessionList>(&url).await);
     assert!(mcp.close().await.success());
 }
@@ -991,7 +1019,8 @@ async fn a_wait_answers_the_short_status_and_the_whole_status_on_request() {
     let mut mcp = Mcp::at(&url);
     mcp.initialize().await;
     let session = attached(&mut mcp, json!({})).await;
-    mcp.ok("debug_run", json!({"session_id": session})).await;
+    mcp.ok("opi_debug_run", json!({"session_id": session}))
+        .await;
 
     let (short, _) = wait(&mut mcp, &session, LONG_WAIT_MS).await;
     assert_eq!(short["halted"], true, "{short}");
@@ -999,7 +1028,7 @@ async fn a_wait_answers_the_short_status_and_the_whole_status_on_request() {
     assert_eq!(short["status"], short_session(&reference));
     let whole = mcp
         .ok(
-            "debug_wait_halt",
+            "opi_debug_wait_halt",
             json!({"session_id": session, "timeout_ms": LONG_WAIT_MS, "detail": true}),
         )
         .await;
@@ -1015,14 +1044,14 @@ async fn short_answers_are_smaller_than_whole_ones() {
     mcp.initialize().await;
     let (short, whole) = short_and_whole_attach(&mut mcp).await;
     let (short_attach, whole_attach) = (short.to_string().len(), whole.to_string().len());
-    let short_list = mcp.call("session_list", json!({})).await.text().len();
+    let short_list = mcp.call("opi_session_list", json!({})).await.text().len();
     let whole_list = mcp
-        .call("session_list", json!({"detail": true}))
+        .call("opi_session_list", json!({"detail": true}))
         .await
         .text()
         .len();
-    eprintln!("session_attach bytes: short {short_attach}, whole {whole_attach}");
-    eprintln!("session_list bytes (2 sessions): short {short_list}, whole {whole_list}");
+    eprintln!("opi_session_attach bytes: short {short_attach}, whole {whole_attach}");
+    eprintln!("opi_session_list bytes (2 sessions): short {short_list}, whole {whole_list}");
     assert!(short_attach < whole_attach, "{short} {whole}");
     assert!(short_list < whole_list);
     assert!(mcp.close().await.success());
@@ -1030,12 +1059,12 @@ async fn short_answers_are_smaller_than_whole_ones() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_held_session_list_in_the_pick_is_cut_at_the_read_end() {
-    common::pick_cut_at_the_read_end("debug_wait_halt").await;
+    common::pick_cut_at_the_read_end("opi_debug_wait_halt").await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cancel_in_the_pick_sends_nothing_after_it() {
-    common::pick_cancel_sends_nothing("debug_wait_halt").await;
+    common::pick_cancel_sends_nothing("opi_debug_wait_halt").await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1045,15 +1074,17 @@ async fn a_cancel_in_the_status_read_of_a_reset_resets_nothing() {
     rig.frames
         .hold_once("session.status", &session, common::HOLD_CHANGE);
     let call = json!({"session_id": session});
-    let waiting = common::cancel_in_the_hold(&mut rig, "debug_reset", call, "session.status").await;
-    common::next_read_on_time_and_no_answer(&mut rig, "debug_reset", waiting, Instant::now()).await;
+    let waiting =
+        common::cancel_in_the_hold(&mut rig, "opi_debug_reset", call, "session.status").await;
+    common::next_read_on_time_and_no_answer(&mut rig, "opi_debug_reset", waiting, Instant::now())
+        .await;
     assert!(rig.mcp.close().await.success());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cancel_in_the_connect_of_an_attach_sends_nothing() {
     common::connect_cancel_sends_nothing(
-        "session_attach",
+        "opi_session_attach",
         json!({"probe": PROBE, "target": TARGET}),
     )
     .await;
@@ -1061,30 +1092,30 @@ async fn a_cancel_in_the_connect_of_an_attach_sends_nothing() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cancel_in_the_connect_of_an_acquire_sends_nothing() {
-    common::connect_cancel_sends_nothing("session_acquire", json!({})).await;
+    common::connect_cancel_sends_nothing("opi_session_acquire", json!({})).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cancel_in_the_connect_of_a_detach_sends_nothing() {
-    common::connect_cancel_sends_nothing("session_detach", json!({})).await;
+    common::connect_cancel_sends_nothing("opi_session_detach", json!({})).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cancel_in_the_connect_of_a_halt_sends_nothing() {
-    common::connect_cancel_sends_nothing("debug_halt", json!({})).await;
+    common::connect_cancel_sends_nothing("opi_debug_halt", json!({})).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cancel_in_the_connect_of_a_run_sends_nothing() {
-    common::connect_cancel_sends_nothing("debug_run", json!({})).await;
+    common::connect_cancel_sends_nothing("opi_debug_run", json!({})).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cancel_in_the_connect_of_a_breakpoint_set_sends_nothing() {
-    common::connect_cancel_sends_nothing("breakpoint_set", json!({"address": FLASH})).await;
+    common::connect_cancel_sends_nothing("opi_breakpoint_set", json!({"address": FLASH})).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cancel_in_the_connect_of_a_breakpoint_clear_sends_nothing() {
-    common::connect_cancel_sends_nothing("breakpoint_clear", json!({"address": FLASH})).await;
+    common::connect_cancel_sends_nothing("opi_breakpoint_clear", json!({"address": FLASH})).await;
 }

@@ -126,7 +126,7 @@ fn a_trim_never_cuts_a_char() {
 
 #[test]
 fn the_description_states_the_text_limit() {
-    let spec = spec("debug_run_to_text").unwrap();
+    let spec = spec("opi_debug_run_to_text").unwrap();
     assert!(
         spec.description
             .contains(&format!("1 to {MAX_TEXT_BYTES} bytes"))
@@ -135,7 +135,7 @@ fn the_description_states_the_text_limit() {
 
 #[test]
 fn the_description_says_a_found_halts_unless_halt_is_false() {
-    let spec = spec("debug_run_to_text").unwrap();
+    let spec = spec("opi_debug_run_to_text").unwrap();
     assert!(spec.description.contains("Found: halts the core"));
     assert!(spec.description.contains("halt_ms (halt false: runs on)"));
     assert!(!spec.description.contains("keeps running"));

@@ -9,14 +9,14 @@ use serde_json::{Map, Value, json};
 
 /// Note for connection lost during call
 pub const LOST: &str = "the connection to opi-hub was lost during this call; it may have \
-     reached the hub and was not sent again. The next call connects again; session_acquire \
+     reached the hub and was not sent again. The next call connects again; opi_session_acquire \
      takes a session's control back if no one else holds it, and a read of the target \
-     (debug_stop_reason) comes before its next change.";
+     (opi_debug_stop_reason) comes before its next change.";
 
 /// Note for refusal on session held before drop
 pub const HELD_BEFORE_A_DROP: &str = "the connection to opi-hub was lost after this server \
-     took control of this session, and the hub released that control; session_acquire takes \
-     it back if no one else holds it, and a read of the target (debug_stop_reason) comes before \
+     took control of this session, and the hub released that control; opi_session_acquire takes \
+     it back if no one else holds it, and a read of the target (opi_debug_stop_reason) comes before \
      its next change.";
 
 /// Note for refusal on a session this server held and lost
@@ -28,7 +28,7 @@ pub const ERASED_NOTE: &str = "the main flash was erased before this failure";
 
 /// Note for refused attach of a call that named no session
 pub const NO_TARGET_NAMED: &str = "the call named no session, so the server attached to the \
-     one available probe and left the target to opi-hub; session_attach with probe and \
+     one available probe and left the target to opi-hub; opi_session_attach with probe and \
      target attaches it by name.";
 
 /// Note for a pick cut while another call held the pick lock
@@ -39,12 +39,12 @@ pub const PICK_WAIT: &str = "this call sent nothing: it waited for another call'
 const RETRY: &str = "call the same tool again";
 const RETRY_LATER: &str = "call the same tool again in a moment";
 const CHECK_TARGET: &str =
-    "debug_stop_reason reads the target's state; read it before the next change";
-const ACQUIRE_CONTROL: &str = "session_acquire acquires control when no other client holds it; \
-     session_list shows who holds it";
-const REATTACH: &str = "session_attach, or a call without session_id";
-const REPLUG_PROBE: &str = "a person unplugs and replugs the probe, probe_list shows it, then \
-     session_attach attaches again";
+    "opi_debug_stop_reason reads the target's state; read it before the next change";
+const ACQUIRE_CONTROL: &str = "opi_session_acquire acquires control when no other client holds it; \
+     opi_session_list shows who holds it";
+const REATTACH: &str = "opi_session_attach, or a call without session_id";
+const REPLUG_PROBE: &str = "a person unplugs and replugs the probe, opi_probe_list shows it, then \
+     opi_session_attach attaches again";
 const FIX_REQUEST: &str =
     "change the call as the message says; the tool list shows each tool's arguments";
 const FIX_SETUP: &str = "a person changes opi-hub's or this server's setup as the message says";
@@ -57,23 +57,23 @@ const ACCEPT_STEP: &str = "call the same tool again with accept_failed_checks as
      allowed this probe and chip at start";
 
 /// Added to the step when the hub says the flash may be partly written
-const FLASH_AGAIN: &str = "; then flash_program again: the flash may be partly written";
+const FLASH_AGAIN: &str = "; then opi_flash_program again: the flash may be partial";
 
 /// Step when the read after a good flash found no RTT control block
-const NO_CONTROL_BLOCK: &str = "the image was written; rtt_read reads RTT once the image has \
-     a control block (elf_symbols finds _SEGGER_RTT)";
+const NO_CONTROL_BLOCK: &str = "the image was written; opi_rtt_read reads RTT once the image has \
+     a control block (opi_elf_symbols finds _SEGGER_RTT)";
 
 /// Step of a refusal on a session the hub does not know
 const PICK_STEP: &str = "call the same tool again without session_id (a new session is fine), \
-     or one from session_list if it needs one; ask first only before a write, flash or reset";
+     or one from opi_session_list if it needs one; ask first only before a write, flash or reset";
 
 /// Step of a refusal on a probe that already has a session
-const IN_SESSION_STEP: &str = "this probe already has a session: session_list shows it, and \
-     session_acquire takes control of it";
+const IN_SESSION_STEP: &str = "this probe already has a session: opi_session_list shows it, and \
+     opi_session_acquire takes control of it";
 
 /// Step of a refusal to clear a breakpoint the session does not have
 const NO_BREAKPOINT_STEP: &str = "this session has no breakpoint at that address, so nothing \
-     was cleared; breakpoint_set makes one";
+     was cleared; opi_breakpoint_set makes one";
 
 /// Step of a refusal on an RTT up channel the target does not list
 const NO_CHANNEL_STEP: &str = "the target's RTT block has no such up channel; call again with a \
@@ -84,7 +84,7 @@ const RESUBSCRIBE_STEP: &str = "this server dropped its RTT read connection; cal
      again and it subscribes again";
 
 /// Step of a call refused on a core not halted
-const HALT_FIRST_STEP: &str = "the core is not halted: debug_halt halts it, then call this \
+const HALT_FIRST_STEP: &str = "the core is not halted: opi_debug_halt halts it, then call this \
      tool again";
 
 /// Step of a hub refusal by its reason, before the step of the action
@@ -100,7 +100,7 @@ const HALTED_AFTER_MATCH: &str = "; but this call halted the core after the matc
 
 /// Cause and step of a read cut while the hub searched RAM for the block
 pub const BLOCK_SEARCH: &str = "opi-hub's search of RAM for the RTT block used the time; call \
-     again with control_block, the _SEGGER_RTT address elf_symbols gives, so the hub skips the \
+     again with control_block, the _SEGGER_RTT address opi_elf_symbols gives, to skip the \
      search";
 
 /// Summary head of a halted start that ended before the run
@@ -144,7 +144,7 @@ pub enum Failure {
     Noted(Box<Failure>, &'static str),
     /// Call refused on a core not halted
     HaltFirst(Box<Failure>),
-    /// Failure after the flash of `flash_and_run`, the flash result kept
+    /// Failure after the flash of `opi_flash_and_run`, the flash result kept
     AfterFlash { failure: Box<Failure>, flash: Value },
     /// Failure after text seen, with text members and answered halt time
     AfterMatch {

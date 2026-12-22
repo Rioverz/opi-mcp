@@ -29,8 +29,8 @@ The [glossary](https://github.com/Rioverz/opi-hub/blob/main/docs/glossary.md) de
 An agent with a shell can use opi-cli (typed `opi`): every command can print JSON with `--json`, and it exits with codes
 a script can branch on. opi-mcp is for limits fixed when the server starts, which the agent cannot lift from a call. Its
 tools also carry hints that tell the MCP client which tools only read and which may destroy what the target holds, so
-the client can ask the user before running them. And its task tools do a job in one call: `debug_run_to`,
-`debug_run_to_text` and `flash_and_run`.
+the client can ask the user before running them. And its task tools do a job in one call: `opi_debug_run_to`,
+`opi_debug_run_to_text` and `opi_flash_and_run`.
 
 | You want | Use |
 |---|---|
@@ -67,8 +67,8 @@ entry looks like this:
 ```
 
 - Use the full path to `opi-mcp` as the command if your client does not see the shell's `PATH`.
-- With no `--allow-read` folder the server reads no file, so `flash_program`, `flash_and_run`, `elf_symbols`,
-  `debug_stop_reason` and `debug_run_to` fail. Name only build output folders.
+- With no `--allow-read` folder the server reads no file, so `opi_flash_program`, `opi_flash_and_run`,
+  `opi_elf_symbols`, `opi_debug_stop_reason` and `opi_debug_run_to` fail. Name only build output folders.
 - Start the hub before the agent's first call (`opi hub start`, or `opi hub doctor`). The server connects at the
   first tool call, and a call made while no hub runs fails with an error the agent can read.
 
@@ -76,12 +76,13 @@ entry looks like this:
 
 1. Plug in a supported probe and a board, and run `opi hub doctor`.
 2. Add the configuration above to your client and restart it.
-3. Ask the agent for the probes on the desk. It calls `probe_list`, then `session_attach` with the target name.
-4. Ask it to flash your RTT-enabled ELF and show the output. It calls `flash_and_run`, which flashes, resets and
+3. Ask the agent for the probes on the desk. It calls `opi_probe_list`, then `opi_session_attach` with the target name.
+4. Ask it to flash your RTT-enabled ELF and show the output. It calls `opi_flash_and_run`, which flashes, resets and
    returns the first text the new image prints.
 
-A tool that takes `session_id` may leave it out, except `session_acquire` and `session_detach`, which require it. The
-server then picks the one open session, or attaches to the one available probe ([how it picks](docs/sessions.md)).
+A tool that takes `session_id` may leave it out, except `opi_session_acquire` and `opi_session_detach`, which require
+it. The server then picks the one open session, or attaches to the one available probe ([how it
+picks](docs/sessions.md)).
 
 ## Tools
 
@@ -89,17 +90,17 @@ All 25 tools are listed here; arguments and results are in the [tool reference](
 
 | Tool | What it does |
 |---|---|
-| `hub_status`, `probe_list`, `target_list`, `session_list` | Hub, probe, target and session overviews |
-| `session_attach`, `session_acquire`, `session_detach` | Open a session, take control of it, close it |
-| `debug_halt`, `debug_run`, `debug_reset` | Halt, run or single-step, reset the core |
-| `register_read`, `memory_read`, `memory_write` | Core registers and target memory |
-| `breakpoint_set`, `breakpoint_clear` | Hardware breakpoints |
-| `debug_wait_halt`, `debug_run_until` | Wait for a halt, or run until a memory word reaches a value |
-| `debug_stop_reason`, `debug_run_to` | Where the target stopped, and run to a function or address |
-| `flash_program`, `flash_and_run` | Flash an image, optionally read its first RTT text |
-| `rtt_read`, `debug_run_to_text` | Read RTT text, or run until a text appears |
-| `elf_symbols` | Look up a symbol in an ELF file |
-| `events_read` | Session events since the last read |
+| `opi_hub_status`, `opi_probe_list`, `opi_target_list`, `opi_session_list` | Hub, probe, target and session overviews |
+| `opi_session_attach`, `opi_session_acquire`, `opi_session_detach` | Open a session, take control of it, close it |
+| `opi_debug_halt`, `opi_debug_run`, `opi_debug_reset` | Halt, run or single-step, reset the core |
+| `opi_register_read`, `opi_memory_read`, `opi_memory_write` | Core registers and target memory |
+| `opi_breakpoint_set`, `opi_breakpoint_clear` | Hardware breakpoints |
+| `opi_debug_wait_halt`, `opi_debug_run_until` | Wait for a halt, or run until a memory word reaches a value |
+| `opi_debug_stop_reason`, `opi_debug_run_to` | Where the target stopped, and run to a function or address |
+| `opi_flash_program`, `opi_flash_and_run` | Flash an image, optionally read its first RTT text |
+| `opi_rtt_read`, `opi_debug_run_to_text` | Read RTT text, or run until a text appears |
+| `opi_elf_symbols` | Look up a symbol in an ELF file |
+| `opi_events_read` | Session events since the last read |
 
 ## Settings
 
@@ -116,12 +117,12 @@ Everything else, including exit codes, is in [docs/running.md](docs/running.md).
 
 ## Supported hardware
 
-opi-mcp reaches the chips and probes the hub does, plus chips you describe in a
-user target file. OPI's built-in chip list is the one its debug engine ships; the `target_list` tool with a `query`, or
-`opi target search`, shows whether the hub knows your part. On Linux a udev rule gives your user access to the probe;
-`opi hub doctor` prints the rule and the commands that install it when a probe cannot be opened. The shipped rule covers
-ST-LINK probes and the Raspberry Pi Debug Probe only. ESP32 chips and the ESP USB-JTAG probe are not covered yet; they
-need an add-on that OPI does not include.
+opi-mcp reaches the chips and probes the hub does, plus chips you describe in a user target file. OPI's built-in chip
+list is the one its debug engine ships; the `opi_target_list` tool with a `query`, or `opi target search`, shows whether
+the hub knows your part. On Linux a udev rule gives your user access to the probe; `opi hub doctor` prints the rule and
+the commands that install it when a probe cannot be opened. The shipped rule covers ST-LINK probes and the Raspberry Pi
+Debug Probe only. ESP32 chips and the ESP USB-JTAG probe are not covered yet; they need an add-on that OPI does not
+include.
 
 **Tested on:** boards with Arm Cortex-M0, M0+, M4, M7 and M33 cores. The
 [results page](https://github.com/Rioverz/opi#supported-hardware) lists each board, probe and wire protocol. OPI should
@@ -142,14 +143,15 @@ OPI.
 - The tool hints (read-only, destructive) are advice to your client. The server enforces only `--read-only`, the
   `--allow-read` folders and the failed-check guard.
 - An agent that can edit this server's configuration and restart it can lift every limit above. Do not give it that.
-- `debug_run_to_text` can miss the last lines printed before a breakpoint stop. After a `raw` or `hex` image, or an ELF
-  without `_SEGGER_RTT`, `flash_and_run` can return the old image's text ([flash_and_run](docs/tools.md#flash_and_run)).
+- `opi_debug_run_to_text` can miss the last lines printed before a breakpoint stop. After a `raw` or `hex` image, or an
+  ELF without `_SEGGER_RTT`, `opi_flash_and_run` can return the old image's text
+  ([opi_flash_and_run](docs/tools.md#opi_flash_and_run)).
 - JTAG is tested on Arm Cortex-M4 (STM32F446, at 1 MHz) and Cortex-M7 (STM32H743, at 1, 4 and
   12 MHz) with our in-house CMSIS-DAP probe. No commercial probe has been tested on JTAG yet.
 
 ## More
 
-- [Tool reference](docs/tools.md): every tool, its arguments and results, `flash_and_run`, hints and file access.
+- [Tool reference](docs/tools.md): every tool, its arguments and results, `opi_flash_and_run`, hints and file access.
 - [Errors](docs/errors.md): the failure view and the next step for each action.
 - [Debugging tools](docs/debugging.md): halt, step, breakpoints and waits.
 - [RTT](docs/rtt.md): reading the target's text.

@@ -26,7 +26,7 @@ fn read() -> Value {
 
 /// The hub's sessions as the server lists them
 async fn sessions(mcp: &mut Mcp) -> Vec<Value> {
-    mcp.ok("session_list", json!({})).await["sessions"]
+    mcp.ok("opi_session_list", json!({})).await["sessions"]
         .as_array()
         .unwrap()
         .clone()
@@ -45,7 +45,7 @@ async fn choice(mcp: &mut Mcp, tool: &str, arguments: Value, argument: &str) -> 
 
 /// Second half of a choice message of the session pick
 const GIVE: &str =
-    "; give session_id, or session_attach with probe; nothing was changed on opi-hub";
+    "; give session_id, or opi_session_attach with probe; nothing was changed on opi-hub";
 
 /// Selectors of the probes the hub lists
 async fn selectors(client: &Client) -> Vec<String> {
@@ -60,7 +60,7 @@ async fn selectors(client: &Client) -> Vec<String> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn one_probe_a_change_attaches_and_holds_it() {
     let (_hub, frames, mut mcp) = held_bench(&["success"]).await;
-    mcp.ok("memory_write", write()).await;
+    mcp.ok("opi_memory_write", write()).await;
     let listed = sessions(&mut mcp).await;
     assert_eq!(listed.len(), 1, "{listed:?}");
     assert_eq!(
@@ -74,7 +74,7 @@ async fn one_probe_a_change_attaches_and_holds_it() {
 
     // Held now: no list, no attach, the same session
     let mark = frames.mark();
-    mcp.ok("memory_write", write()).await;
+    mcp.ok("opi_memory_write", write()).await;
     assert_eq!(frames.since(mark), ["session.status", "debug.write_memory"]);
     assert_eq!(sessions(&mut mcp).await.len(), 1);
     assert!(mcp.close().await.success());
@@ -83,13 +83,13 @@ async fn one_probe_a_change_attaches_and_holds_it() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn one_probe_a_read_watches_and_a_later_change_acquires() {
     let (_hub, frames, mut mcp) = held_bench(&["success"]).await;
-    mcp.ok("memory_read", read()).await;
+    mcp.ok("opi_memory_read", read()).await;
     let listed = sessions(&mut mcp).await;
     assert_eq!(listed.len(), 1, "{listed:?}");
     assert!(listed[0]["controller"].is_null(), "{listed:?}");
 
     let mark = frames.mark();
-    mcp.ok("memory_write", write()).await;
+    mcp.ok("opi_memory_write", write()).await;
     let sent = frames.since(mark);
     assert_eq!(
         sent,
@@ -113,7 +113,7 @@ async fn one_probe_a_read_watches_and_a_later_change_acquires() {
     let (events, _) = mcp.events_until(acquired).await;
     assert!(events.iter().any(acquired), "{events:?}");
     let mark = frames.mark();
-    mcp.ok("memory_write", write()).await;
+    mcp.ok("opi_memory_write", write()).await;
     assert_eq!(frames.since(mark), ["session.status", "debug.write_memory"]);
     assert!(mcp.close().await.success());
 }
@@ -121,13 +121,13 @@ async fn one_probe_a_read_watches_and_a_later_change_acquires() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn two_probes_are_a_choice() {
     let (_hub, _frames, mut mcp) = held_bench(&TWO_PROBES).await;
-    let failure = choice(&mut mcp, "memory_write", write(), "session_id").await;
+    let failure = choice(&mut mcp, "opi_memory_write", write(), "session_id").await;
     let candidates = failure["candidates"].as_array().unwrap();
     assert_eq!(candidates.len(), 2, "{failure}");
     assert_ne!(candidates[0]["selector"], candidates[1]["selector"]);
     assert!(candidates[0]["selector"].is_string(), "{failure}");
 
-    let failure = choice(&mut mcp, "session_attach", json!({}), "probe").await;
+    let failure = choice(&mut mcp, "opi_session_attach", json!({}), "probe").await;
     assert_eq!(
         failure["candidates"].as_array().unwrap().len(),
         2,
@@ -147,7 +147,7 @@ async fn two_open_sessions_are_a_choice() {
             .await
             .unwrap();
     }
-    for (tool, arguments) in [("memory_write", write()), ("memory_read", read())] {
+    for (tool, arguments) in [("opi_memory_write", write()), ("opi_memory_read", read())] {
         let failure = choice(&mut mcp, tool, arguments, "session_id").await;
         let candidates = failure["candidates"].as_array().unwrap();
         assert_eq!(candidates.len(), 2, "{failure}");
@@ -167,7 +167,7 @@ async fn a_held_session_beats_a_listed_one() {
     let probes = selectors(&other).await;
     let held = mcp
         .ok(
-            "session_attach",
+            "opi_session_attach",
             json!({"probe": probes[0], "target": TARGET}),
         )
         .await;
@@ -177,15 +177,15 @@ async fn a_held_session_beats_a_listed_one() {
         .unwrap();
 
     let mark = frames.mark();
-    mcp.ok("memory_write", write()).await;
-    let data = mcp.ok("memory_read", read()).await;
+    mcp.ok("opi_memory_write", write()).await;
+    let data = mcp.ok("opi_memory_read", read()).await;
     assert_eq!(data["data"], "a1b2c3d4", "{data}");
     assert_eq!(
         frames.since(mark),
         ["session.status", "debug.write_memory", "debug.read_memory"]
     );
     let named = json!({"session_id": held["status"]["session_id"], "address": RAM, "length": 4});
-    assert_eq!(mcp.ok("memory_read", named).await["data"], "a1b2c3d4");
+    assert_eq!(mcp.ok("opi_memory_read", named).await["data"], "a1b2c3d4");
     other.close().await;
     assert!(mcp.close().await.success());
 }
@@ -199,10 +199,10 @@ async fn someone_elses_session_reads_but_does_not_change() {
         .await
         .unwrap();
     let session = session.id().to_string();
-    mcp.ok("memory_read", read()).await;
+    mcp.ok("opi_memory_read", read()).await;
 
     let mark = frames.mark();
-    let failure = choice(&mut mcp, "memory_write", write(), "session_id").await;
+    let failure = choice(&mut mcp, "opi_memory_write", write(), "session_id").await;
     assert_eq!(frames.since(mark), ["session.list", "probe.list"]);
     let candidates = failure["candidates"].as_array().unwrap();
     assert_eq!(candidates.len(), 2, "{failure}");
@@ -230,9 +230,9 @@ async fn a_change_stops_at_another_clients_session_and_attaches_no_free_probe() 
     // First call connects, so the marks see only the pick
     assert_eq!(sessions(&mut mcp).await.len(), 1);
 
-    let mut flash = unnamed("flash_program", 0);
+    let mut flash = unnamed("opi_flash_program", 0);
     flash["path"] = json!(image);
-    for (tool, arguments) in [("memory_write", write()), ("flash_program", flash)] {
+    for (tool, arguments) in [("opi_memory_write", write()), ("opi_flash_program", flash)] {
         let mark = frames.mark();
         let failure = choice(&mut mcp, tool, arguments, "session_id").await;
         assert_eq!(frames.since(mark), ["session.list", "probe.list"], "{tool}");
@@ -252,7 +252,7 @@ async fn a_change_stops_at_another_clients_session_and_attaches_no_free_probe() 
 
     // A read still runs on the session another client controls
     let mark = frames.mark();
-    mcp.ok("memory_read", read()).await;
+    mcp.ok("opi_memory_read", read()).await;
     assert_eq!(frames.since(mark), ["session.list", "debug.read_memory"]);
     assert_eq!(sessions(&mut mcp).await.len(), 1);
     other.close().await;
@@ -278,7 +278,7 @@ async fn a_change_stops_at_another_clients_session_and_leaves_a_free_one_alone()
     assert_eq!(sessions(&mut mcp).await.len(), 2);
 
     let mark = frames.mark();
-    let failure = choice(&mut mcp, "memory_write", write(), "session_id").await;
+    let failure = choice(&mut mcp, "opi_memory_write", write(), "session_id").await;
     assert_eq!(frames.since(mark), ["session.list", "probe.list"]);
     assert_eq!(
         failure["message"],
@@ -302,16 +302,16 @@ async fn a_change_stops_at_another_clients_session_and_leaves_a_free_one_alone()
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn after_a_drop_a_change_runs_without_taking_control_back() {
     let (_hub, frames, mut mcp) = held_bench(&["success"]).await;
-    mcp.ok("memory_write", write()).await;
+    mcp.ok("opi_memory_write", write()).await;
     let session: SessionId =
         serde_json::from_value(sessions(&mut mcp).await[0]["session_id"].clone()).unwrap();
     // A read the drop cuts off is sent once more on a new connection
     frames.drop_on("debug.read_memory", &id(session));
-    mcp.ok("memory_read", read()).await;
+    mcp.ok("opi_memory_read", read()).await;
     until_unheld(&mut mcp, session).await;
 
     let mark = frames.mark();
-    mcp.ok("memory_write", write()).await;
+    mcp.ok("opi_memory_write", write()).await;
     let sent = frames.since(mark);
     assert_eq!(count(&sent, "session.acquire_control"), 0, "{sent:?}");
     assert_eq!(count(&sent, "debug.write_memory"), 1, "{sent:?}");
@@ -326,17 +326,17 @@ async fn two_calls_without_an_id_pick_once() {
     let (_hub, frames, mut mcp) = held_bench(&["success"]).await;
     // The first write is still running when the second picks
     frames.hold("debug.write_memory", ANY_SESSION, HOLD_CHANGE);
-    let first = mcp.send_call("memory_write", write()).await;
+    let first = mcp.send_call("opi_memory_write", write()).await;
     frames.until_sent(0, "debug.write_memory").await;
-    let second = mcp.call("memory_write", write()).await;
+    let second = mcp.call("opi_memory_write", write()).await;
     assert!(is_busy(&second), "{}", second.0);
     assert_eq!(
         second.json()["message"],
-        format!("memory_write{BUSY_TEXT}"),
+        format!("opi_memory_write{BUSY_TEXT}"),
         "{}",
         second.0
     );
-    let answer = mcp.call_answer(first, "memory_write").await;
+    let answer = mcp.call_answer(first, "opi_memory_write").await;
     assert!(!answer.is_error(), "{}", answer.0);
     assert_eq!(count(&frames.sent(), "session.attach"), 1);
     assert_eq!(count(&frames.sent(), "debug.write_memory"), 1);
@@ -349,10 +349,10 @@ async fn a_second_call_waits_for_the_first_attach() {
     let (_hub, frames, mut mcp) = held_bench(&["success"]).await;
     frames.hold("session.attach", "", HOLD_CHANGE);
     let started = Instant::now();
-    let first = mcp.send_call("memory_write", write()).await;
+    let first = mcp.send_call("opi_memory_write", write()).await;
     frames.until_sent(0, "session.attach").await;
     let mark = frames.mark();
-    let second = mcp.send_call("memory_read", read()).await;
+    let second = mcp.send_call("opi_memory_read", read()).await;
     tokio::time::sleep(QUIET).await;
     assert!(
         started.elapsed() < HOLD_CHANGE,
@@ -360,10 +360,10 @@ async fn a_second_call_waits_for_the_first_attach() {
     );
     assert!(frames.since(mark).is_empty(), "{:?}", frames.sent());
 
-    let answer = mcp.call_answer(first, "memory_write").await;
+    let answer = mcp.call_answer(first, "opi_memory_write").await;
     assert!(!answer.is_error(), "{}", answer.0);
     assert!(started.elapsed() >= HOLD_CHANGE);
-    let answer = mcp.call_answer(second, "memory_read").await;
+    let answer = mcp.call_answer(second, "opi_memory_read").await;
     assert!(!answer.is_error(), "{}", answer.0);
     let mut sent = frames.since(mark);
     sent.sort();
@@ -386,7 +386,7 @@ async fn a_refused_attach_keeps_the_hub_answer_and_says_no_target_was_named() {
     else {
         panic!("the Hub attached a chip it cannot name");
     };
-    let refused = mcp.call("memory_write", write()).await;
+    let refused = mcp.call("opi_memory_write", write()).await;
     assert!(refused.is_error(), "{}", refused.0);
     let failure = refused.json();
     assert_eq!(failure["code"], code.code(), "{failure}");
@@ -408,12 +408,12 @@ async fn a_named_session_sends_no_list() {
     let session = &id(unowned_session(&url(&hub)).await);
     let mark = frames.mark();
     mcp.ok(
-        "memory_write",
+        "opi_memory_write",
         json!({"session_id": session, "address": RAM, "data": "a1b2c3d4"}),
     )
     .await;
     mcp.ok(
-        "memory_read",
+        "opi_memory_read",
         json!({"session_id": session, "address": RAM, "length": 4}),
     )
     .await;
@@ -432,7 +432,7 @@ async fn a_named_session_sends_no_list() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_session_forced_away_is_picked_no_more() {
     let (hub, frames, mut mcp) = held_bench(&["success"]).await;
-    mcp.ok("memory_write", write()).await;
+    mcp.ok("opi_memory_write", write()).await;
     let session = sessions(&mut mcp).await[0]["session_id"]
         .as_str()
         .unwrap()
@@ -452,7 +452,7 @@ async fn a_session_forced_away_is_picked_no_more() {
     .await;
 
     let mark = frames.mark();
-    let failure = choice(&mut mcp, "memory_write", write(), "session_id").await;
+    let failure = choice(&mut mcp, "opi_memory_write", write(), "session_id").await;
     assert_eq!(frames.since(mark), ["session.list", "probe.list"]);
     assert_eq!(failure["candidates"][0]["session_id"], session, "{failure}");
     assert_eq!(failure["candidates"][0]["controller"], "other", "{failure}");
@@ -460,7 +460,7 @@ async fn a_session_forced_away_is_picked_no_more() {
     // Free again, the next change acquires it
     forced.release_control().await.unwrap();
     let mark = frames.mark();
-    mcp.ok("memory_write", write()).await;
+    mcp.ok("opi_memory_write", write()).await;
     assert_eq!(
         frames.since(mark),
         [
@@ -478,12 +478,12 @@ async fn a_session_forced_away_is_picked_no_more() {
 async fn a_lost_worker_forgets_the_session_and_a_detached_one_is_never_picked() {
     // No restart budget, so the lost worker leaves the session detached
     let (_hub, frames, mut mcp) = held_bench(&CRASHES).await;
-    mcp.ok("memory_write", write()).await;
+    mcp.ok("opi_memory_write", write()).await;
     let session = sessions(&mut mcp).await[0]["session_id"]
         .as_str()
         .unwrap()
         .to_owned();
-    let lost = mcp.call("memory_read", read()).await;
+    let lost = mcp.call("opi_memory_read", read()).await;
     assert!(lost.is_error(), "{}", lost.0);
     mcp.events_until(|event| {
         event["method"] == "session.control_changed" && event["params"]["how"] == "loss"
@@ -494,7 +494,7 @@ async fn a_lost_worker_forgets_the_session_and_a_detached_one_is_never_picked() 
 
     // The detached session freed its probe, so the pick attaches it anew
     let mark = frames.mark();
-    mcp.ok("memory_write", write()).await;
+    mcp.ok("opi_memory_write", write()).await;
     assert_eq!(
         frames.since(mark),
         [
@@ -520,12 +520,12 @@ async fn a_lost_worker_forgets_the_session_and_a_detached_one_is_never_picked() 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_session_acquired_by_the_pick_is_held_for_the_next_change() {
     let (_hub, frames, mut mcp) = held_bench(&["success"]).await;
-    mcp.ok("memory_read", read()).await;
-    mcp.ok("memory_write", write()).await;
+    mcp.ok("opi_memory_read", read()).await;
+    mcp.ok("opi_memory_write", write()).await;
 
     // Held since the acquire, so the next change sends no list
     let mark = frames.mark();
-    mcp.ok("memory_write", write()).await;
+    mcp.ok("opi_memory_write", write()).await;
     assert_eq!(frames.since(mark), ["session.status", "debug.write_memory"]);
     let listed = sessions(&mut mcp).await;
     assert_eq!(listed.len(), 1, "{listed:?}");
@@ -538,74 +538,82 @@ async fn a_session_acquired_by_the_pick_is_held_for_the_next_change() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cancel_in_the_pick_of_debug_halt_sends_nothing() {
-    common::pick_cancel_sends_nothing("debug_halt").await;
+    common::pick_cancel_sends_nothing("opi_debug_halt").await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cancel_in_the_pick_of_register_read_sends_nothing() {
-    common::pick_cancel_sends_nothing("register_read").await;
+    common::pick_cancel_sends_nothing("opi_register_read").await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cancel_in_the_pick_of_memory_read_sends_nothing() {
-    common::pick_cancel_sends_nothing("memory_read").await;
+    common::pick_cancel_sends_nothing("opi_memory_read").await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cancel_in_the_pick_of_memory_write_sends_nothing() {
-    common::pick_cancel_sends_nothing("memory_write").await;
+    common::pick_cancel_sends_nothing("opi_memory_write").await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cancel_in_the_pick_of_flash_program_sends_nothing() {
-    common::pick_cancel_sends_nothing("flash_program").await;
+    common::pick_cancel_sends_nothing("opi_flash_program").await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cancel_in_the_pick_of_breakpoint_set_sends_nothing() {
-    common::pick_cancel_sends_nothing("breakpoint_set").await;
+    common::pick_cancel_sends_nothing("opi_breakpoint_set").await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cancel_in_the_pick_of_debug_stop_reason_sends_nothing() {
-    common::pick_cancel_sends_nothing("debug_stop_reason").await;
+    common::pick_cancel_sends_nothing("opi_debug_stop_reason").await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cancelled_pick_lets_go_of_the_pick_lock() {
-    let (mut rig, _) = common::picking("debug_halt").await;
+    let (mut rig, _) = common::picking("opi_debug_halt").await;
     rig.frames.hold_once("session.list", "", HOLD_LONG);
-    let (_, first) = send_into_the_hold(&mut rig, "debug_halt", json!({}), "session.list").await;
+    let (_, first) =
+        send_into_the_hold(&mut rig, "opi_debug_halt", json!({}), "session.list").await;
     rig.mcp.cancel(first).await;
     // A send during the held list proves the lock was let go
     let started = Instant::now();
-    let (_, second) = send_into_the_hold(&mut rig, "debug_halt", json!({}), "session.list").await;
+    let (_, second) =
+        send_into_the_hold(&mut rig, "opi_debug_halt", json!({}), "session.list").await;
     let elapsed = started.elapsed();
     assert!(elapsed < QUIET, "second list sent after {elapsed:?}");
     rig.frames.release();
-    let answer = rig.mcp.call_answer(second, "debug_halt").await;
+    let answer = rig.mcp.call_answer(second, "opi_debug_halt").await;
     assert!(!answer.is_error(), "{}", answer.0);
     assert!(rig.mcp.close().await.success());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cancel_in_the_acquire_of_the_pick_sends_no_halt() {
-    let (mut rig, _) = common::picking("debug_halt").await;
+    let (mut rig, _) = common::picking("opi_debug_halt").await;
     // The acquire names the unowned session the pick finds
     let session = rig.session.clone();
     rig.frames
         .hold_once("session.acquire_control", &session, HOLD_CHANGE);
-    let waiting =
-        common::cancel_in_the_hold(&mut rig, "debug_halt", json!({}), "session.acquire_control")
-            .await;
-    common::next_read_on_time_and_no_answer(&mut rig, "debug_halt", waiting, Instant::now()).await;
+    let waiting = common::cancel_in_the_hold(
+        &mut rig,
+        "opi_debug_halt",
+        json!({}),
+        "session.acquire_control",
+    )
+    .await;
+    common::next_read_on_time_and_no_answer(&mut rig, "opi_debug_halt", waiting, Instant::now())
+        .await;
     assert!(rig.mcp.close().await.success());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cancel_in_the_probe_list_of_an_attach_attaches_nothing() {
     let (rig, hub_url) = common::unpicked(&[]).await;
-    common::cancel_in_a_held_pick(rig, &hub_url, "session_attach", json!({}), "probe.list").await;
+    common::cancel_in_a_held_pick(rig, &hub_url, "opi_session_attach", json!({}), "probe.list")
+        .await;
 }
 
 /// The clock the speed tests ask for
@@ -617,7 +625,7 @@ async fn session_attach_sends_the_asked_speed_and_answers_it() {
     let mark = frames.mark();
     let attached = mcp
         .ok(
-            "session_attach",
+            "opi_session_attach",
             json!({"target": TARGET, "speed_khz": ASKED_KHZ}),
         )
         .await;
@@ -632,7 +640,8 @@ async fn session_attach_sends_the_asked_speed_and_answers_it() {
 async fn session_attach_without_a_speed_sends_no_speed_member() {
     let (_hub, frames, mut mcp) = held_bench(&["success"]).await;
     let mark = frames.mark();
-    mcp.ok("session_attach", json!({"target": TARGET})).await;
+    mcp.ok("opi_session_attach", json!({"target": TARGET}))
+        .await;
     let sent = frames.params_since(mark, "session.attach");
     assert_eq!(sent.len(), 1, "{sent:?}");
     // Params read, so the absent member below is not a missing object
@@ -645,7 +654,10 @@ async fn session_attach_without_a_speed_sends_no_speed_member() {
 async fn a_speed_the_hub_or_the_arguments_refuse_holds_no_session() {
     let (_hub, frames, mut mcp) = held_bench(&["success"]).await;
     let refused = mcp
-        .call("session_attach", json!({"target": TARGET, "speed_khz": 0}))
+        .call(
+            "opi_session_attach",
+            json!({"target": TARGET, "speed_khz": 0}),
+        )
         .await;
     assert!(refused.is_error(), "{}", refused.0);
     let failure = refused.json();
@@ -659,7 +671,7 @@ async fn a_speed_the_hub_or_the_arguments_refuse_holds_no_session() {
     let mark = frames.mark();
     let refused = mcp
         .call(
-            "session_attach",
+            "opi_session_attach",
             json!({"target": TARGET, "speed_khz": "4000"}),
         )
         .await;
@@ -672,7 +684,7 @@ async fn a_speed_the_hub_or_the_arguments_refuse_holds_no_session() {
 async fn a_speed_the_probe_refuses_is_the_hubs_error_and_holds_no_session() {
     let (_hub, _frames, mut mcp) = held_bench(&["refuses-speed"]).await;
     let refused = mcp
-        .call("session_attach", json!({"speed_khz": ASKED_KHZ}))
+        .call("opi_session_attach", json!({"speed_khz": ASKED_KHZ}))
         .await;
     assert!(refused.is_error(), "{}", refused.0);
     let failure = refused.json();

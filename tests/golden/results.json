@@ -1,5 +1,5 @@
 {
-  "breakpoint_clear": {
+  "opi_breakpoint_clear": {
     "cases": [
       "one"
     ],
@@ -8,7 +8,7 @@
       "operation_id": "number"
     }
   },
-  "breakpoint_set": {
+  "opi_breakpoint_set": {
     "cases": [
       "one"
     ],
@@ -17,7 +17,7 @@
       "operation_id": "number"
     }
   },
-  "debug_halt": {
+  "opi_debug_halt": {
     "cases": [
       "one"
     ],
@@ -26,7 +26,7 @@
       "operation_id": "number"
     }
   },
-  "debug_reset": {
+  "opi_debug_reset": {
     "cases": [
       "halted",
       "verified",
@@ -43,7 +43,7 @@
       "operation_id": "number"
     }
   },
-  "debug_run": {
+  "opi_debug_run": {
     "cases": [
       "step",
       "one"
@@ -53,7 +53,7 @@
       "operation_id": "number"
     }
   },
-  "debug_run_to": {
+  "opi_debug_run_to": {
     "cases": [
       "timeout",
       "reached"
@@ -68,7 +68,7 @@
       "summary": "string"
     }
   },
-  "debug_run_to_text": {
+  "opi_debug_run_to_text": {
     "cases": [
       "found, halted",
       "found, running",
@@ -89,7 +89,7 @@
       "text": "string"
     }
   },
-  "debug_run_until": {
+  "opi_debug_run_until": {
     "cases": [
       "timeout",
       "met",
@@ -132,7 +132,7 @@
       "word": "null|string"
     }
   },
-  "debug_stop_reason": {
+  "opi_debug_stop_reason": {
     "cases": [
       "running",
       "elf",
@@ -157,7 +157,7 @@
       "summary": "string"
     }
   },
-  "debug_wait_halt": {
+  "opi_debug_wait_halt": {
     "cases": [
       "timeout",
       "halt",
@@ -196,7 +196,7 @@
       }
     }
   },
-  "elf_symbols": {
+  "opi_elf_symbols": {
     "cases": [
       "by name",
       "by address"
@@ -213,7 +213,7 @@
       ]
     }
   },
-  "events_read": {
+  "opi_events_read": {
     "cases": [
       "attach and write"
     ],
@@ -268,7 +268,7 @@
       "lost_unknown": "boolean"
     }
   },
-  "flash_and_run": {
+  "opi_flash_and_run": {
     "cases": [
       "idle_ms",
       "text"
@@ -297,7 +297,7 @@
       "text": "string"
     }
   },
-  "flash_program": {
+  "opi_flash_program": {
     "cases": [
       "raw",
       "erased",
@@ -322,7 +322,7 @@
       ]
     }
   },
-  "hub_status": {
+  "opi_hub_status": {
     "cases": [
       "short",
       "detail"
@@ -337,7 +337,7 @@
       "uptime_ms?": "number"
     }
   },
-  "memory_read": {
+  "opi_memory_read": {
     "cases": [
       "words",
       "tail byte"
@@ -351,7 +351,7 @@
       ]
     }
   },
-  "memory_write": {
+  "opi_memory_write": {
     "cases": [
       "verified",
       "unverified"
@@ -367,7 +367,7 @@
       "operation_id": "number"
     }
   },
-  "probe_list": {
+  "opi_probe_list": {
     "cases": [
       "short",
       "detail"
@@ -389,7 +389,7 @@
       ]
     }
   },
-  "register_read": {
+  "opi_register_read": {
     "cases": [
       "pc"
     ],
@@ -399,7 +399,7 @@
       "value": "string"
     }
   },
-  "rtt_read": {
+  "opi_rtt_read": {
     "cases": [
       "text",
       "busy"
@@ -414,7 +414,7 @@
       "text": "string"
     }
   },
-  "session_acquire": {
+  "opi_session_acquire": {
     "cases": [
       "one"
     ],
@@ -425,7 +425,7 @@
       "role": "string"
     }
   },
-  "session_attach": {
+  "opi_session_attach": {
     "cases": [
       "short",
       "detail"
@@ -463,7 +463,7 @@
       }
     }
   },
-  "session_detach": {
+  "opi_session_detach": {
     "cases": [
       "one"
     ],
@@ -477,7 +477,7 @@
       "target_state_uncertain": "boolean"
     }
   },
-  "session_list": {
+  "opi_session_list": {
     "cases": [
       "short",
       "detail"
@@ -516,7 +516,7 @@
       ]
     }
   },
-  "target_list": {
+  "opi_target_list": {
     "cases": [
       "match",
       "past the page"

@@ -1,24 +1,24 @@
 # Halting, waiting and running to a point
 
-The tools that watch a target stop, and the ones that run it to a place: `breakpoint_set`, `breakpoint_clear`,
-`debug_wait_halt`, `debug_stop_reason`, `debug_run_until` and `debug_run_to`. Read this page for their exact timing
-and what they leave behind. RTT text waits are on [rtt.md](rtt.md).
+The tools that watch a target stop, and the ones that run it to a place: `opi_breakpoint_set`, `opi_breakpoint_clear`,
+`opi_debug_wait_halt`, `opi_debug_stop_reason`, `opi_debug_run_until` and `opi_debug_run_to`. Read this page for their
+exact timing and what they leave behind. RTT text waits are on [rtt.md](rtt.md).
 
 ## Contents
 
 - [Breakpoints](#breakpoints)
-- [debug_wait_halt](#debug_wait_halt)
-- [debug_stop_reason](#debug_stop_reason)
-- [debug_run_until](#debug_run_until)
-- [debug_run_to](#debug_run_to)
+- [opi_debug_wait_halt](#opi_debug_wait_halt)
+- [opi_debug_stop_reason](#opi_debug_stop_reason)
+- [opi_debug_run_until](#opi_debug_run_until)
+- [opi_debug_run_to](#opi_debug_run_to)
 
 ## Breakpoints
 
-`breakpoint_set` sets a hardware breakpoint; `breakpoint_clear` clears one.
+`opi_breakpoint_set` sets a hardware breakpoint; `opi_breakpoint_clear` clears one.
 
-## debug_wait_halt
+## opi_debug_wait_halt
 
-`debug_wait_halt` asks opi-hub for the session's status every 100 ms until the run state is not `running` or
+`opi_debug_wait_halt` asks opi-hub for the session's status every 100 ms until the run state is not `running` or
 `recovering`, or `timeout_ms` has passed. The 100 ms is the same value as the hub's poll; it is not measured in
 opi-mcp. It returns `halted` (true when
 the run state is `halted`) and the last `status`, with its `stop_reason`. A timeout, a locked-up core, a
@@ -32,9 +32,9 @@ false and that status; with none it returns an error that names `timeout_ms` and
 changed. With a `timeout_ms` of 1000 or more, the last status is read at most one poll before the end, so
 a halt in the last 100 ms can read as a timeout.
 
-## debug_stop_reason
+## opi_debug_stop_reason
 
-`debug_stop_reason` answers "where did it stop" in one call and never halts or runs the target. It reads
+`opi_debug_stop_reason` answers "where did it stop" in one call and never halts or runs the target. It reads
 the session status; when the run state is `halted` it reads `pc` by its role name and returns `halted`,
 `stop_reason`, `pc` (0x hex) and a one-line `summary`, such as `halted (breakpoint) at 0x08000274 in
 main+0x14`. With `elf` (the ELF you flashed) it adds `function`, the function symbol holding the pc, and
@@ -42,13 +42,13 @@ main+0x14`. With `elf` (the ELF you flashed) it adds `function`, the function sy
 as startup handler aliases do, `function` is the first by name and `aliases` lists the others. With
 `registers` true it adds `registers`, every core register the hub lists, name to 0x hex, leaving out
 those the core cannot read. Any other run state reads no register: `halted` is false and `summary`
-names the next step (`debug_halt` when running, `session_attach` when detached, `debug_reset` when
+names the next step (`opi_debug_halt` when running, `opi_session_attach` when detached, `opi_debug_reset` when
 locked up, call again when recovering), or the run state when opi-mcp knows no step for it. The ELF is
 read and checked before anything is sent to the hub.
 
-## debug_run_until
+## opi_debug_run_until
 
-`debug_run_until` runs the target until the word at `until.address` is `until.at_least` or more,
+`opi_debug_run_until` runs the target until the word at `until.address` is `until.at_least` or more,
 compared unsigned and read little-endian at `until.width` bits (8, 16 or 32; 32 when left out). A
 counter that wraps past its width is not handled. It works in three phases:
 
@@ -66,37 +66,37 @@ counter that wraps past its width is not handled. It works in three phases:
 
 It returns `met`, `overshot`, `hits`, `word` (the last value read, in hex at the width), `halted`
 and the last `status`. A timeout returns `met` false and leaves the core as it was. Its status and word
-reads end as `debug_wait_halt`'s do (by `timeout_ms`, at least 1 s). A start status still unanswered then
+reads end as `opi_debug_wait_halt`'s do (by `timeout_ms`, at least 1 s). A start status still unanswered then
 is the same timeout error. A later dropped read returns `met` false with the last status and word read;
 that status can be from before a run or halt the call had just sent, so `halted` can be stale either way
-(`debug_stop_reason` reads it again). A run, halt or breakpoint change is never dropped, so the call can end
+(`opi_debug_stop_reason` reads it again). A run, halt or breakpoint change is never dropped, so the call can end
 up to two hub call time limits after the end of its reads (`timeout_ms`, at least 1 s). The breakpoint
 the fine phase set is cleared when the call ends, also one the agent had set at that address before;
 after a hub failure while the connection is up, one clear is tried; it is left when the call is
-cancelled or the hub connection is lost (`breakpoint_clear` removes it). The 100 ms poll, also used by `debug_run_to` and `debug_run_to_text`, is the
+cancelled or the hub connection is lost (`opi_breakpoint_clear` removes it). The 100 ms poll, also used by `opi_debug_run_to` and `opi_debug_run_to_text`, is the
 same value as the hub's poll; it is not measured in opi-mcp. The 200 ms lead (one poll plus a
 hub round trip) is a chosen value. It was checked on one ST-LINK board (3 runs, no overshoot) and is not tuned for
 other probes or rates; it is a known limit.
 
-## debug_run_to
+## opi_debug_run_to
 
-`debug_run_to` runs the target to a function or an instruction address in one call and says where it
+`opi_debug_run_to` runs the target to a function or an instruction address in one call and says where it
 stopped. Give `symbol`, a function name looked up in `elf` (the ELF you flashed), or `address`, not both;
 a name with no function symbol, or one at two addresses (two static functions of the same name), is a
 bad argument; for a name at two addresses it names the addresses to pass instead. The ELF and the name are checked before anything
 is sent to the hub. The call reads the status once: a halted core goes on; a running one is halted
-first; any other run state returns that state's `debug_stop_reason` reply with `reached` false and
+first; any other run state returns that state's `opi_debug_stop_reason` reply with `reached` false and
 nothing sent. It then sets a hardware breakpoint at the address, runs, polls the status every 100 ms
 until the core stops or `timeout_ms` ends, and clears the breakpoint, also one the agent had set at that
 address before. A core already halted at the address goes round once. A halt returns `reached` (the pc
-is the address) and the `debug_stop_reason` fields for it, with `function` and `offset` when `elf` is
+is the address) and the `opi_debug_stop_reason` fields for it, with `function` and `offset` when `elf` is
 given. An odd address counts as reached at the even pc below it (an Arm Thumb address, as `nm`
 prints it). A timeout returns `halted` false, `reached` false and a `summary` naming the next step; the
 target keeps running. When `timeout_ms` ends before the run, nothing is run and the target is left halted; the call halts a running
 target first.
-Its status reads end as `debug_wait_halt`'s do; a set, run, halt or clear is never dropped. After a hub
+Its status reads end as `opi_debug_wait_halt`'s do; a set, run, halt or clear is never dropped. After a hub
 failure while the connection is up, one clear is tried; a clear the hub refuses at the end adds
-`breakpoint at <address> may remain: breakpoint_clear` to the summary; the breakpoint is left when the
+`breakpoint at <address> may remain: opi_breakpoint_clear` to the summary; the breakpoint is left when the
 call is cancelled or the hub connection is lost.
 
 ## See also

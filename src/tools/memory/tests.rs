@@ -14,7 +14,7 @@ async fn an_empty_write_is_refused_on_data_before_any_pick() {
     // A pick would fail on the connect instead
     let hub = unconnected();
     let cancel = CancellationToken::new();
-    let pick = Pick::new(&hub, Effect::Change, "memory_write", &cancel);
+    let pick = Pick::new(&hub, Effect::Change, "opi_memory_write", &cancel);
     let allowed = Allowed::new(Vec::new());
     let arguments = serde_json::json!({"address": "0x20000000", "data": ""});
     let arguments = arguments.as_object().unwrap().clone();

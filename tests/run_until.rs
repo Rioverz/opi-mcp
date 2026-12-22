@@ -82,7 +82,7 @@ impl Bench {
         let written = self
             .mcp
             .ok(
-                "memory_write",
+                "opi_memory_write",
                 json!({"session_id": self.session, "address": WORD, "data": data}),
             )
             .await;
@@ -102,7 +102,7 @@ impl Bench {
     /// Run until, returns result JSON and how long it took
     async fn run_until(&mut self, arguments: Value) -> (Value, Duration) {
         let started = Instant::now();
-        let ran = self.mcp.ok("debug_run_until", arguments).await;
+        let ran = self.mcp.ok("opi_debug_run_until", arguments).await;
         (ran, started.elapsed())
     }
 
@@ -110,7 +110,7 @@ impl Bench {
     async fn clear(&mut self) -> ToolResult {
         self.mcp
             .call(
-                "breakpoint_clear",
+                "opi_breakpoint_clear",
                 json!({"session_id": self.session, "address": BP}),
             )
             .await
@@ -143,10 +143,10 @@ async fn the_fine_loop_meets_and_clears_its_breakpoint() {
     let mark = frames.mark();
     let id = bench
         .mcp
-        .send_call("debug_run_until", bench.until(AT_LEAST, LONG_WAIT_MS))
+        .send_call("opi_debug_run_until", bench.until(AT_LEAST, LONG_WAIT_MS))
         .await;
     word_moves_in_the_fine_phase(&frames, mark, &bench.session, AT_LEAST_DATA).await;
-    let ran = bench.mcp.call_answer(id, "debug_run_until").await;
+    let ran = bench.mcp.call_answer(id, "opi_debug_run_until").await;
     assert!(!ran.is_error(), "{}", ran.0);
     let ran = ran.json();
     assert_eq!(ran["met"], true, "{ran}");
@@ -195,7 +195,7 @@ async fn a_fine_phase_that_never_halts_times_out_running() {
     let session = bench.session.clone();
     bench
         .mcp
-        .ok("debug_halt", json!({"session_id": session}))
+        .ok("opi_debug_halt", json!({"session_id": session}))
         .await;
     bench.write("09000000").await;
     let (ran, _) = bench.run_until(bench.until(AT_LEAST, SHORT_WAIT_MS)).await;
@@ -267,7 +267,7 @@ async fn a_lock_up_ends_the_call() {
     let session = bench.session.clone();
     bench
         .mcp
-        .ok("debug_run", json!({"session_id": session}))
+        .ok("opi_debug_run", json!({"session_id": session}))
         .await;
     let (ran, took) = bench.run_until(bench.until(AT_LEAST, LONG_WAIT_MS)).await;
     assert_eq!(ran["halted"], false, "{ran}");
@@ -302,7 +302,10 @@ async fn a_bad_argument_is_named_and_nothing_is_sent() {
         ),
     ];
     for (arguments, name) in cases {
-        let result = bench.mcp.call("debug_run_until", arguments.clone()).await;
+        let result = bench
+            .mcp
+            .call("opi_debug_run_until", arguments.clone())
+            .await;
         assert!(result.is_error(), "{arguments}: {}", result.0);
         assert_eq!(result.json()["argument"], name, "{arguments}: {}", result.0);
     }
@@ -316,7 +319,7 @@ async fn a_cancelled_coarse_phase_sends_nothing_more() {
     let mut bench = bench(&["success"], json!({})).await;
     let id = bench
         .mcp
-        .send_call("debug_run_until", bench.until(1000, LONG_WAIT_MS))
+        .send_call("opi_debug_run_until", bench.until(1000, LONG_WAIT_MS))
         .await;
     until_logged(&bench.log, "read_memory", 2).await;
     bench.mcp.cancel(id).await;
@@ -333,7 +336,7 @@ async fn a_cancelled_fine_phase_leaves_its_breakpoint() {
     bench.write("09000000").await;
     let id = bench
         .mcp
-        .send_call("debug_run_until", bench.until(AT_LEAST, LONG_WAIT_MS))
+        .send_call("opi_debug_run_until", bench.until(AT_LEAST, LONG_WAIT_MS))
         .await;
     until_logged(&bench.log, "breakpoint_set", 1).await;
     until_logged(&bench.log, "run", 2).await;
@@ -343,7 +346,7 @@ async fn a_cancelled_fine_phase_leaves_its_breakpoint() {
     tokio::time::sleep(QUIET).await;
     assert_eq!(commands(&bench.log, "run"), runs);
     let clear = json!({"session_id": bench.session, "address": BP});
-    let cleared = once_free(&mut bench.mcp, "breakpoint_clear", clear).await;
+    let cleared = once_free(&mut bench.mcp, "opi_breakpoint_clear", clear).await;
     assert!(!cleared.is_error(), "{}", cleared.0);
     bench.close().await;
 }
@@ -354,7 +357,7 @@ async fn a_hub_failure_in_the_fine_phase_clears_its_breakpoint() {
     bench.write("09000000").await;
     let ran = bench
         .mcp
-        .call("debug_run_until", bench.until(AT_LEAST, LONG_WAIT_MS))
+        .call("opi_debug_run_until", bench.until(AT_LEAST, LONG_WAIT_MS))
         .await;
     assert!(ran.is_error(), "{}", ran.0);
     assert_eq!(ran.json()["data"]["code"], RUN_REFUSED, "{}", ran.0);
@@ -385,11 +388,11 @@ async fn a_failure_before_the_breakpoint_is_set_clears_nothing() {
     let session = bench.session.clone();
     bench
         .mcp
-        .ok("debug_halt", json!({"session_id": session}))
+        .ok("opi_debug_halt", json!({"session_id": session}))
         .await;
     let ran = bench
         .mcp
-        .call("debug_run_until", bench.until(1000, LONG_WAIT_MS))
+        .call("opi_debug_run_until", bench.until(1000, LONG_WAIT_MS))
         .await;
     assert!(ran.is_error(), "{}", ran.0);
     assert_eq!(ran.json()["data"]["code"], RUN_REFUSED, "{}", ran.0);
@@ -406,14 +409,14 @@ async fn a_coarse_failure_leaves_the_agents_own_breakpoint() {
     bench
         .mcp
         .ok(
-            "breakpoint_set",
+            "opi_breakpoint_set",
             json!({"session_id": session, "address": BP}),
         )
         .await;
     bench.write("00000000").await;
     let ran = bench
         .mcp
-        .call("debug_run_until", bench.until(1000, LONG_WAIT_MS))
+        .call("opi_debug_run_until", bench.until(1000, LONG_WAIT_MS))
         .await;
     assert!(ran.is_error(), "{}", ran.0);
     assert_eq!(ran.json()["data"]["code"], RUN_REFUSED, "{}", ran.0);
@@ -434,12 +437,12 @@ async fn a_drop_after_the_fine_phase_set_sends_no_clear_and_opens_no_connection(
     relay.slow_replies();
     let call = bench
         .mcp
-        .send_call("debug_run_until", bench.until(AT_LEAST, LONG_WAIT_MS))
+        .send_call("opi_debug_run_until", bench.until(AT_LEAST, LONG_WAIT_MS))
         .await;
     until_logged(&bench.log, "breakpoint_set", 1).await;
     until_logged(&bench.log, "run", 1).await;
     relay.cut();
-    let ran = bench.mcp.call_answer(call, "debug_run_until").await;
+    let ran = bench.mcp.call_answer(call, "opi_debug_run_until").await;
     assert!(ran.is_error(), "{}", ran.0);
     let failure = ran.json();
     assert!(failure.get("code").is_none(), "no Hub answered: {failure}");
@@ -485,7 +488,7 @@ async fn another_stop_reason_ends_the_fine_phase() {
 async fn the_schema_has_the_until_word_and_the_timeout_bounds() {
     let mut bench = bench(&["success"], json!({})).await;
     let tools = bench.mcp.tools().await;
-    let tool = tool_named(&tools, "debug_run_until");
+    let tool = tool_named(&tools, "opi_debug_run_until");
     let input = &tool["inputSchema"];
     let until = &input["properties"]["until"];
     for field in ["address", "width", "at_least"] {
@@ -513,10 +516,10 @@ async fn a_word_that_jumps_past_in_the_fine_phase_is_met() {
     let mark = frames.mark();
     let id = bench
         .mcp
-        .send_call("debug_run_until", bench.until(AT_LEAST, LONG_WAIT_MS))
+        .send_call("opi_debug_run_until", bench.until(AT_LEAST, LONG_WAIT_MS))
         .await;
     word_moves_in_the_fine_phase(&frames, mark, &bench.session, FIFTEEN).await;
-    let ran = bench.mcp.call_answer(id, "debug_run_until").await;
+    let ran = bench.mcp.call_answer(id, "opi_debug_run_until").await;
     assert!(!ran.is_error(), "{}", ran.0);
     let ran = ran.json();
     assert_eq!(ran["met"], true, "{ran}");
@@ -603,7 +606,7 @@ async fn a_recovering_session_is_waited_out() {
         let started = Instant::now();
         let ran = mcp
             .ok(
-                "debug_run_until",
+                "opi_debug_run_until",
                 json!({
                     "session_id": session_id,
                     "address": BP,
@@ -640,7 +643,7 @@ async fn a_slow_start_past_its_deadline_sets_and_runs_nothing() {
     let session = bench.session.clone();
     bench
         .mcp
-        .ok("debug_halt", json!({"session_id": session}))
+        .ok("opi_debug_halt", json!({"session_id": session}))
         .await;
     bench.write("09000000").await;
     // Each worker command takes 250 ms so the start passes 1 ms
@@ -670,7 +673,7 @@ async fn a_slow_halted_start_past_its_deadline_sends_no_run() {
     let session = bench.session.clone();
     bench
         .mcp
-        .ok("debug_halt", json!({"session_id": session}))
+        .ok("opi_debug_halt", json!({"session_id": session}))
         .await;
     bench.write("00000000").await;
     // Each worker command takes 250 ms so the start passes 1 ms
@@ -715,7 +718,7 @@ async fn fine_bench() -> (Bench, Frames) {
     let session = bench.session.clone();
     bench
         .mcp
-        .ok("debug_halt", json!({"session_id": session}))
+        .ok("opi_debug_halt", json!({"session_id": session}))
         .await;
     bench.write("09000000").await;
     (bench, frames)
@@ -728,7 +731,7 @@ async fn a_held_start_status_ends_at_the_read_end_with_the_timeout_error() {
     let started = Instant::now();
     let ran = bench
         .mcp
-        .call("debug_run_until", bench.until(AT_LEAST, READ_WAIT_MS))
+        .call("opi_debug_run_until", bench.until(AT_LEAST, READ_WAIT_MS))
         .await;
     let took = started.elapsed();
     assert!(took < READ_END_BOUND, "{took:?}");
@@ -826,7 +829,7 @@ async fn run_until_answers_the_short_status_and_the_whole_status_on_request() {
     let session = bench.session.clone();
     bench
         .mcp
-        .ok("debug_run", json!({"session_id": session}))
+        .ok("opi_debug_run", json!({"session_id": session}))
         .await;
     let mut until = bench.until(AT_LEAST, LONG_WAIT_MS);
 
@@ -846,10 +849,10 @@ async fn run_until_answers_the_short_status_and_the_whole_status_on_request() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_held_session_list_in_the_pick_is_cut_at_the_read_end() {
-    common::pick_cut_at_the_read_end("debug_run_until").await;
+    common::pick_cut_at_the_read_end("opi_debug_run_until").await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cancel_in_the_pick_sends_nothing_after_it() {
-    common::pick_cancel_sends_nothing("debug_run_until").await;
+    common::pick_cancel_sends_nothing("opi_debug_run_until").await;
 }

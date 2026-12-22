@@ -10,8 +10,8 @@ use serde_json::Value;
 const EVAL_XML: &str = "evals/read-only.xml";
 const SAMPLE_ELF: &str = "evals/sample.elf";
 const PAIRS: usize = 10;
-const ELF_SYMBOLS: &str = "elf_symbols";
-const TARGET_LIST: &str = "target_list";
+const ELF_SYMBOLS: &str = "opi_elf_symbols";
+const TARGET_LIST: &str = "opi_target_list";
 
 fn crate_path(relative: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join(relative)
@@ -130,7 +130,7 @@ fn golden_bytes_refuses_other_bytes_and_a_missing_file() {
     }
 }
 
-/// The one symbol of an `elf_symbols` result
+/// The one symbol of an `opi_elf_symbols` result
 fn symbol(result: &Value) -> &Value {
     let symbols = result["symbols"]
         .as_array()
@@ -172,7 +172,7 @@ fn asked_at(call: &common::EvalCall, address: u64) {
     );
 }
 
-/// Field of the row named target in a `target_list` page
+/// Field of the row named target in a `opi_target_list` page
 fn row_field(page: &Value, target: &str, field: &str) -> String {
     let row = page["targets"]
         .as_array()

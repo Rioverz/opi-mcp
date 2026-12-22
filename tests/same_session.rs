@@ -53,7 +53,7 @@ impl Held {
         let frames = Frames::to(&hub.hub).await;
         let mut mcp = Mcp::accepting(&frames.url(), &[hub.dir.path()], &[&pair()]);
         mcp.initialize().await;
-        mcp.ok("session_acquire", json!({"session_id": id(session)}))
+        mcp.ok("opi_session_acquire", json!({"session_id": id(session)}))
             .await;
         Self {
             hub,
@@ -67,7 +67,7 @@ impl Held {
     async fn flashing(&mut self) -> i64 {
         let image = raw_image(self.hub.dir.path());
         let flash = flash_on(json!(id(self.session)), &image, Some(receipt()));
-        let call = self.mcp.send_call("flash_program", flash).await;
+        let call = self.mcp.send_call("opi_flash_program", flash).await;
         until_logged(&self.hub.log, "flash_program", 1).await;
         call
     }
@@ -141,23 +141,23 @@ async fn a_halt_sent_during_a_held_flash_on_its_session_is_refused_and_control_s
     let halt = bench.on(json!({}), true);
     refused_busy(
         &mut bench.mcp,
-        "debug_halt",
+        "opi_debug_halt",
         halt.clone(),
-        "flash_program",
+        "opi_flash_program",
         "(a)",
     )
     .await;
     assert_no_change(&bench.frames.since(mark), "(a)");
 
     bench.hub.release();
-    let flashed = bench.mcp.call_answer(flashing, "flash_program").await;
+    let flashed = bench.mcp.call_answer(flashing, "opi_flash_program").await;
     assert!(!flashed.is_error(), "(b) flash: {}", flashed.0);
     let log = &bench.hub.log;
     assert_eq!(commands(log, "halt"), 0, "(b) {:?}", log_lines(log));
     let after = status(&mut bench.mcp, bench.session).await;
     assert_eq!(after["controller"], controller, "(c) {after}");
     // The next call on the session runs
-    let again = bench.mcp.call("debug_halt", halt).await;
+    let again = bench.mcp.call("opi_debug_halt", halt).await;
     assert!(!again.is_error(), "(d) {}", again.0);
     assert_eq!(commands(log, "halt"), 1, "(d) {:?}", log_lines(log));
     assert!(bench.mcp.close().await.success());
@@ -171,24 +171,27 @@ async fn every_change_during_a_held_flash_is_refused_by_id_and_by_pick() {
     let folder = bench.hub.dir.path().to_owned();
     for by_id in [true, false] {
         let changes = [
-            ("flash_program", bench.on(flash(&folder), by_id)),
-            ("debug_reset", bench.on(json!({}), by_id)),
-            ("memory_write", bench.on(write_on(Value::Null, None), by_id)),
+            ("opi_flash_program", bench.on(flash(&folder), by_id)),
+            ("opi_debug_reset", bench.on(json!({}), by_id)),
+            (
+                "opi_memory_write",
+                bench.on(write_on(Value::Null, None), by_id),
+            ),
         ];
         for (tool, arguments) in changes {
             let case = format!("{tool}, by id {by_id}");
-            refused_busy(&mut bench.mcp, tool, arguments, "flash_program", &case).await;
+            refused_busy(&mut bench.mcp, tool, arguments, "opi_flash_program", &case).await;
         }
     }
     // The session tools take the same guard
-    for tool in ["session_acquire", "session_detach"] {
+    for tool in ["opi_session_acquire", "opi_session_detach"] {
         let arguments = bench.on(json!({}), true);
-        refused_busy(&mut bench.mcp, tool, arguments, "flash_program", tool).await;
+        refused_busy(&mut bench.mcp, tool, arguments, "opi_flash_program", tool).await;
     }
     assert_no_change(&bench.frames.since(mark), "refused");
 
     bench.hub.release();
-    let flashed = bench.mcp.call_answer(flashing, "flash_program").await;
+    let flashed = bench.mcp.call_answer(flashing, "opi_flash_program").await;
     assert!(!flashed.is_error(), "{}", flashed.0);
     let log = &bench.hub.log;
     assert_eq!(commands(log, "flash_program"), 1, "{:?}", log_lines(log));
@@ -202,11 +205,11 @@ async fn reads_during_a_held_flash_reach_the_hub() {
     let flashing = bench.flashing().await;
     let reads = [
         (
-            "memory_read",
+            "opi_memory_read",
             json!({"address": MAIN_AT, "length": 4}),
             "debug.read_memory",
         ),
-        ("debug_stop_reason", json!({}), "session.status"),
+        ("opi_debug_stop_reason", json!({}), "session.status"),
     ];
     let mut answers = Vec::new();
     for (tool, arguments, method) in reads {
@@ -216,7 +219,7 @@ async fn reads_during_a_held_flash_reach_the_hub() {
         answers.push((tool, call));
     }
     bench.hub.release();
-    let flashed = bench.mcp.call_answer(flashing, "flash_program").await;
+    let flashed = bench.mcp.call_answer(flashing, "opi_flash_program").await;
     assert!(!flashed.is_error(), "{}", flashed.0);
     for (tool, call) in answers {
         let answer = bench.mcp.call_answer(call, tool).await;
@@ -238,22 +241,32 @@ async fn a_second_flash_and_run_during_the_first_is_refused() {
     rig.frames
         .hold_once("flash.program", &rig.session, HOLD_CHANGE);
     let mark = rig.frames.mark();
-    let first = rig.mcp.send_call("flash_and_run", arguments.clone()).await;
+    let first = rig
+        .mcp
+        .send_call("opi_flash_and_run", arguments.clone())
+        .await;
     rig.frames.until_sent(mark, "flash.program").await;
     let held = rig.frames.mark();
     refused_busy(
         &mut rig.mcp,
-        "flash_and_run",
+        "opi_flash_and_run",
         arguments,
-        "flash_and_run",
-        "flash_and_run",
+        "opi_flash_and_run",
+        "opi_flash_and_run",
     )
     .await;
     let reset = json!({"session_id": rig.session});
-    refused_busy(&mut rig.mcp, "debug_reset", reset, "flash_and_run", "reset").await;
+    refused_busy(
+        &mut rig.mcp,
+        "opi_debug_reset",
+        reset,
+        "opi_flash_and_run",
+        "reset",
+    )
+    .await;
     assert_no_change(&rig.frames.since(held), "refused");
 
-    let ran = rig.mcp.call_answer(first, "flash_and_run").await;
+    let ran = rig.mcp.call_answer(first, "opi_flash_and_run").await;
     assert!(!ran.is_error(), "{}", ran.0);
     assert_eq!(
         commands(&rig.log, "flash_program"),
@@ -272,25 +285,32 @@ async fn a_change_between_the_steps_of_run_to_is_refused() {
     frames.hold_once("debug.set_breakpoint", &session, HOLD_CHANGE);
     let mark = frames.mark();
     let run_to = json!({"session_id": session, "address": MAIN_AT, "timeout_ms": READ_WAIT_MS});
-    let call = bench.mcp.send_call("debug_run_to", run_to).await;
+    let call = bench.mcp.send_call("opi_debug_run_to", run_to).await;
     frames.until_sent(mark, "debug.set_breakpoint").await;
     let clear = json!({"session_id": session, "address": MAIN_AT});
     refused_busy(
         &mut bench.mcp,
-        "breakpoint_clear",
+        "opi_breakpoint_clear",
         clear,
-        "debug_run_to",
+        "opi_debug_run_to",
         "clear",
     )
     .await;
     let halt = json!({"session_id": session});
-    refused_busy(&mut bench.mcp, "debug_halt", halt, "debug_run_to", "halt").await;
+    refused_busy(
+        &mut bench.mcp,
+        "opi_debug_halt",
+        halt,
+        "opi_debug_run_to",
+        "halt",
+    )
+    .await;
     let sent = frames.since(mark);
     for method in ["debug.clear_breakpoint", "debug.halt", "debug.run"] {
         assert!(!sent.iter().any(|sent| sent == method), "{sent:?}");
     }
 
-    let ran = bench.mcp.call_answer(call, "debug_run_to").await;
+    let ran = bench.mcp.call_answer(call, "opi_debug_run_to").await;
     assert!(!ran.is_error(), "{}", ran.0);
     assert!(bench.mcp.close().await.success());
 }
@@ -302,7 +322,8 @@ async fn a_change_after_the_last_has_answered_runs() {
     mcp.initialize().await;
     let session = attached(&mut mcp, json!({})).await;
     for _ in 0..2 {
-        mcp.ok("debug_reset", json!({"session_id": session})).await;
+        mcp.ok("opi_debug_reset", json!({"session_id": session}))
+            .await;
     }
     assert_eq!(commands(&log, "reset"), 2, "{:?}", log_lines(&log));
     assert!(mcp.close().await.success());
@@ -316,7 +337,7 @@ async fn uncertain_after_a_cut() -> Held {
     let mut bench = Held::start().await;
     let flashing = bench.flashing().await;
     bench.frames.cut();
-    let lost = bench.mcp.call_answer(flashing, "flash_program").await;
+    let lost = bench.mcp.call_answer(flashing, "opi_flash_program").await;
     assert!(lost.is_error(), "(a) {}", lost.0);
     assert_eq!(
         lost.json()["target_state_uncertain"],
@@ -336,7 +357,7 @@ async fn uncertain_after_a_cut() -> Held {
     // A read that fails clears nothing, but it connects again, so the
     // session is held before a drop and a pick reaches its acquire step
     let read = bench.on(json!({"address": MAIN_AT, "length": 4}), true);
-    let refused = bench.mcp.call("memory_read", read).await;
+    let refused = bench.mcp.call("opi_memory_read", read).await;
     assert!(
         refused.is_error(),
         "(b) INVALID: the read during the held flash answered: {}",
@@ -352,9 +373,9 @@ async fn uncertain_after_a_cut() -> Held {
     for by_id in [true, false] {
         let reset = bench
             .mcp
-            .call("debug_reset", bench.on(json!({}), by_id))
+            .call("opi_debug_reset", bench.on(json!({}), by_id))
             .await;
-        assert_uncertain(&reset, "flash_program", &format!("(b) by id {by_id}"));
+        assert_uncertain(&reset, "opi_flash_program", &format!("(b) by id {by_id}"));
     }
     assert_no_change(&bench.frames.since(mark), "(b)");
 
@@ -362,15 +383,15 @@ async fn uncertain_after_a_cut() -> Held {
     // Control is not the target: the mark does not block taking it back
     let acquired = bench
         .mcp
-        .call("session_acquire", bench.on(json!({}), true))
+        .call("opi_session_acquire", bench.on(json!({}), true))
         .await;
     assert!(!acquired.is_error(), "(c) {}", acquired.0);
     // Taking control back leaves the mark
     let reset = bench
         .mcp
-        .call("debug_reset", bench.on(json!({}), true))
+        .call("opi_debug_reset", bench.on(json!({}), true))
         .await;
-    assert_uncertain(&reset, "flash_program", "(c) after the acquire");
+    assert_uncertain(&reset, "opi_flash_program", "(c) after the acquire");
     bench
 }
 
@@ -389,9 +410,9 @@ async fn read_until_answered(bench: &mut Held, tool: &str, arguments: Value) {
         // A failed read left the mark
         let reset = bench
             .mcp
-            .call("debug_reset", bench.on(json!({}), true))
+            .call("opi_debug_reset", bench.on(json!({}), true))
             .await;
-        assert_uncertain(&reset, "flash_program", "(d) after a failed read");
+        assert_uncertain(&reset, "opi_flash_program", "(d) after a failed read");
         tokio::time::sleep(QUIET).await;
     }
 }
@@ -400,7 +421,7 @@ async fn read_until_answered(bench: &mut Held, tool: &str, arguments: Value) {
 async fn reset_runs(mut bench: Held) {
     let reset = bench
         .mcp
-        .call("debug_reset", bench.on(json!({}), true))
+        .call("opi_debug_reset", bench.on(json!({}), true))
         .await;
     assert!(!reset.is_error(), "(e) {}", reset.0);
     let log = &bench.hub.log;
@@ -411,7 +432,7 @@ async fn reset_runs(mut bench: Held) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unknown_flash_outcome_blocks_the_next_reset_until_stop_info_answers() {
     let mut bench = uncertain_after_a_cut().await;
-    read_until_answered(&mut bench, "debug_stop_reason", json!({})).await;
+    read_until_answered(&mut bench, "opi_debug_stop_reason", json!({})).await;
     reset_runs(bench).await;
 }
 
@@ -419,7 +440,7 @@ async fn an_unknown_flash_outcome_blocks_the_next_reset_until_stop_info_answers(
 async fn an_unknown_flash_outcome_blocks_the_next_reset_until_a_memory_read_answers() {
     let mut bench = uncertain_after_a_cut().await;
     let read = json!({"address": MAIN_AT, "length": 4});
-    read_until_answered(&mut bench, "memory_read", read).await;
+    read_until_answered(&mut bench, "opi_memory_read", read).await;
     reset_runs(bench).await;
 }
 
@@ -427,14 +448,18 @@ async fn an_unknown_flash_outcome_blocks_the_next_reset_until_a_memory_read_answ
 async fn a_halt_wait_does_not_clear_the_mark() {
     let mut bench = uncertain_after_a_cut().await;
     let wait = json!({"timeout_ms": SHORT_WAIT_MS});
-    read_until_answered(&mut bench, "debug_wait_halt", wait).await;
+    read_until_answered(&mut bench, "opi_debug_wait_halt", wait).await;
     // Halted or not, a halt wait answer is no target read
     let reset = bench
         .mcp
-        .call("debug_reset", bench.on(json!({}), true))
+        .call("opi_debug_reset", bench.on(json!({}), true))
         .await;
-    assert_uncertain(&reset, "flash_program", "(d) after a halt wait answered");
-    read_until_answered(&mut bench, "debug_stop_reason", json!({})).await;
+    assert_uncertain(
+        &reset,
+        "opi_flash_program",
+        "(d) after a halt wait answered",
+    );
+    read_until_answered(&mut bench, "opi_debug_stop_reason", json!({})).await;
     reset_runs(bench).await;
 }
 
@@ -445,7 +470,7 @@ async fn a_change_on_another_session_runs_during_a_held_flash() {
     let folder = dir.path().to_owned();
     let (_hub, frames, mut mcp) =
         held_bench_with(&TWO_PROBES, |url| Mcp::reading(url, &[&folder])).await;
-    let probes = mcp.ok("probe_list", json!({})).await["probes"].clone();
+    let probes = mcp.ok("opi_probe_list", json!({})).await["probes"].clone();
     let mut sessions = Vec::new();
     for probe in probes.as_array().unwrap() {
         let attached = attach(&mut mcp, json!({"probe": probe["selector"]})).await;
@@ -462,17 +487,19 @@ async fn a_change_on_another_session_runs_during_a_held_flash() {
     frames.hold_once("flash.program", first, HOLD_CHANGE);
     let mark = frames.mark();
     let flashing = mcp
-        .send_call("flash_program", flash_on(json!(first), &image, None))
+        .send_call("opi_flash_program", flash_on(json!(first), &image, None))
         .await;
     frames.until_sent(mark, "flash.program").await;
     let started = Instant::now();
-    let reset = mcp.call("debug_reset", json!({"session_id": second})).await;
+    let reset = mcp
+        .call("opi_debug_reset", json!({"session_id": second}))
+        .await;
     assert!(!reset.is_error(), "{}", reset.0);
     assert!(
         started.elapsed() < HOLD_CHANGE,
         "INVALID: the flash reply was no longer held"
     );
-    let flashed = mcp.call_answer(flashing, "flash_program").await;
+    let flashed = mcp.call_answer(flashing, "opi_flash_program").await;
     assert!(!flashed.is_error(), "{}", flashed.0);
     assert!(mcp.close().await.success());
 }
@@ -481,14 +508,14 @@ async fn a_change_on_another_session_runs_during_a_held_flash() {
 async fn a_call_cancelled_in_the_pick_wait_leaves_the_session_free() {
     let (_hub, frames, mut mcp) = held_bench_with(&["success"], Mcp::at).await;
     frames.hold_once("session.attach", "", HOLD_CHANGE);
-    let first = mcp.send_call("memory_write", write()).await;
+    let first = mcp.send_call("opi_memory_write", write()).await;
     frames.until_sent(0, "session.attach").await;
-    let waiting = mcp.send_call("memory_write", write()).await;
+    let waiting = mcp.send_call("opi_memory_write", write()).await;
     tokio::time::sleep(QUIET.min(HOLD_CHANGE / 2)).await;
     mcp.cancel(waiting).await;
-    let answer = mcp.call_answer(first, "memory_write").await;
+    let answer = mcp.call_answer(first, "opi_memory_write").await;
     assert!(!answer.is_error(), "{}", answer.0);
-    let next = mcp.call("memory_write", write()).await;
+    let next = mcp.call("opi_memory_write", write()).await;
     assert!(!next.is_error(), "{}", next.0);
     let sent = frames.sent();
     assert_eq!(common::count(&sent, "debug.write_memory"), 2, "{sent:?}");
@@ -507,7 +534,7 @@ async fn a_call_cancelled_before_its_send_leaves_the_session_free() {
     frames.hold_once("session.status", &session, HOLD_CHANGE);
     let mark = frames.mark();
     let flashing = mcp
-        .send_call("flash_program", flash_on(json!(session), &image, None))
+        .send_call("opi_flash_program", flash_on(json!(session), &image, None))
         .await;
     frames.until_sent(mark, "session.status").await;
     mcp.cancel(flashing).await;
@@ -515,7 +542,7 @@ async fn a_call_cancelled_before_its_send_leaves_the_session_free() {
     let flashes = frames.flashes_since(mark);
     assert!(flashes.is_empty(), "{flashes:?}");
     let reset = mcp
-        .call("debug_reset", json!({"session_id": session}))
+        .call("opi_debug_reset", json!({"session_id": session}))
         .await;
     assert!(!reset.is_error(), "{}", reset.0);
     assert!(mcp.close().await.success());
@@ -529,16 +556,16 @@ async fn a_call_cancelled_after_its_send_holds_the_session_until_answered() {
     let mark = frames.mark();
     let started = Instant::now();
     let writing = mcp
-        .send_call("memory_write", write_on(json!(session), None))
+        .send_call("opi_memory_write", write_on(json!(session), None))
         .await;
     frames.until_sent(mark, "debug.write_memory").await;
     mcp.cancel(writing).await;
     let reset = json!({"session_id": session});
     refused_busy(
         &mut mcp,
-        "debug_reset",
+        "opi_debug_reset",
         reset.clone(),
-        "memory_write",
+        "opi_memory_write",
         "sent",
     )
     .await;
@@ -547,7 +574,7 @@ async fn a_call_cancelled_after_its_send_holds_the_session_until_answered() {
         "INVALID: the write reply was no longer held"
     );
     tokio::time::sleep((HOLD_CHANGE + QUIET).saturating_sub(started.elapsed())).await;
-    let after = mcp.call("debug_reset", reset).await;
+    let after = mcp.call("opi_debug_reset", reset).await;
     assert!(!after.is_error(), "{}", after.0);
     assert!(mcp.close().await.success());
 }
@@ -561,7 +588,7 @@ async fn a_call_that_fails_before_its_first_change_leaves_the_session_free() {
     let wrong = json!({"target": "x", "checks": ["regions_overlap"], "probe": "x"});
     let flash = flash_on(json!(id(bench.session)), &image, Some(wrong));
     let mark = bench.frames.mark();
-    let refused = bench.mcp.call("flash_program", flash).await;
+    let refused = bench.mcp.call("opi_flash_program", flash).await;
     assert!(refused.is_error(), "{}", refused.0);
     assert_eq!(
         refused.json()["argument"],
@@ -572,7 +599,7 @@ async fn a_call_that_fails_before_its_first_change_leaves_the_session_free() {
     assert_no_change(&bench.frames.since(mark), "refused");
     let next = bench
         .mcp
-        .call("debug_reset", bench.on(json!({}), true))
+        .call("opi_debug_reset", bench.on(json!({}), true))
         .await;
     assert!(!next.is_error(), "{}", next.0);
     assert!(bench.mcp.close().await.success());
@@ -588,17 +615,17 @@ async fn a_cancelled_read_leaves_the_mark() {
     let mark = bench.frames.mark();
     let reading = bench
         .mcp
-        .send_call("debug_stop_reason", bench.on(json!({}), true))
+        .send_call("opi_debug_stop_reason", bench.on(json!({}), true))
         .await;
     bench.frames.until_sent(mark, "session.status").await;
     bench.mcp.cancel(reading).await;
     tokio::time::sleep(HOLD_CHANGE + QUIET).await;
     let reset = bench
         .mcp
-        .call("debug_reset", bench.on(json!({}), true))
+        .call("opi_debug_reset", bench.on(json!({}), true))
         .await;
-    assert_uncertain(&reset, "flash_program", "after a cancelled read");
-    read_until_answered(&mut bench, "debug_stop_reason", json!({})).await;
+    assert_uncertain(&reset, "opi_flash_program", "after a cancelled read");
+    read_until_answered(&mut bench, "opi_debug_stop_reason", json!({})).await;
     reset_runs(bench).await;
 }
 
@@ -611,7 +638,7 @@ async fn a_detach_is_not_blocked_and_takes_the_mark_with_its_session() {
     let detached = loop {
         let detached = bench
             .mcp
-            .call("session_detach", bench.on(json!({}), true))
+            .call("opi_session_detach", bench.on(json!({}), true))
             .await;
         if detached.json()["reason"] != "operation_in_flight" {
             break detached;
@@ -623,7 +650,7 @@ async fn a_detach_is_not_blocked_and_takes_the_mark_with_its_session() {
     // opi-hub answers for the detached session, not the server mark
     let reset = bench
         .mcp
-        .call("debug_reset", bench.on(json!({}), true))
+        .call("opi_debug_reset", bench.on(json!({}), true))
         .await;
     assert!(reset.is_error(), "{}", reset.0);
     assert_ne!(reset.json()["action"], "check_target", "{}", reset.0);
