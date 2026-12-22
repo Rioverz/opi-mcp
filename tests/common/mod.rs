@@ -6,6 +6,7 @@
 mod eval;
 mod golden;
 mod negotiate;
+mod progress;
 mod stall;
 mod wait;
 
@@ -16,6 +17,8 @@ pub use eval::{EvalCall, eval_calls, sample_elf};
 pub use golden::{golden, golden_bytes, type_name};
 #[allow(unused_imports)] // not every test file calls it
 pub use negotiate::negotiated;
+#[allow(unused_imports)] // not every test file calls it
+pub use progress::{AFTER_ANSWER, Note, PROGRESS_INTERVAL, Progressed};
 pub use stall::test_keys;
 #[allow(unused_imports)]
 pub use wait::{CLOSE_BOUND, POLL, until_closed};

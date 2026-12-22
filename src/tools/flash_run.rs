@@ -13,13 +13,13 @@ use tokio_util::sync::CancellationToken;
 
 use super::address::Address;
 use super::pick::Pick;
-use super::poll::{Poll, cancelled};
+use super::poll::{Poll, cancelled, millis};
 use super::reader::{self, Epoch, Opened};
 use super::rtt::{
-    self, Call, Floor, Gathered, check_idle, check_max_bytes, default_read_bytes, idle_schema,
-    max_bytes_schema,
+    self, Call, Floor, Gathered, READ_WAIT, check_idle, check_max_bytes, default_read_bytes,
+    idle_schema, max_bytes_schema,
 };
-use super::run_to_text::{RunToText, Search, check_text, text_schema};
+use super::run_to_text::{RunToText, Search, TEXT_WAIT, check_text, text_schema};
 use super::{
     FlashArgs, READ_FLOOR, WAIT_MAX_MS, arguments, json, program, read_image, schema as schema_of,
     timeout, timeout_schema,
@@ -27,6 +27,7 @@ use super::{
 use crate::accept::Allowed;
 use crate::failure::Failure;
 use crate::hub::Hub;
+use crate::progress::Progress;
 use crate::reads::ReadFolders;
 
 /// Summary end when text was found and the core runs on
@@ -118,6 +119,7 @@ pub(super) async fn flash_and_run(
     allowed: &Allowed,
     arguments_: JsonObject,
     cancel: &CancellationToken,
+    progress: &Progress,
 ) -> Result<Value, Failure> {
     let (flash, args) = split(arguments_)?;
     let wait = timeout(args.timeout_ms)?;
@@ -170,7 +172,11 @@ pub(super) async fn flash_and_run(
             return Ok(cancelled());
         }
     };
-    let flashed = match program(hub, allowed, session_id, &flash, image, &guarded, cancel).await {
+    let flashed = match program(
+        hub, allowed, session_id, &flash, image, &guarded, cancel, progress,
+    )
+    .await
+    {
         Ok(Some(flashed)) => flashed,
         Ok(None) => {
             reading.end(hub).await;
@@ -184,6 +190,7 @@ pub(super) async fn flash_and_run(
     reading.name_block(control_block).await;
     let halt = args.halt.unwrap_or(false);
     let Some(text) = args.text else {
+        progress.waiting(READ_WAIT, millis(wait));
         let call = Call::after_flash(session_id, args.channel, args.max_bytes, args.idle_ms, wait);
         let gathered =
             rtt::gather_from(hub, &mut reading, &call, reader.last(), floor, cancel).await;
@@ -194,6 +201,7 @@ pub(super) async fn flash_and_run(
             Err(failure) => Err(failure.after_flash(flashed)),
         };
     };
+    progress.waiting(TEXT_WAIT, millis(wait));
     // Text window starts after the flash, not at the pick
     let call = RunToText::new(
         hub,

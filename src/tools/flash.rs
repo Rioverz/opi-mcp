@@ -2,6 +2,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use opi_client::{ClientError, Event, Session};
 use opi_protocol::{FlashOutcome, FlashRegion, FlashResult, Lenient, SessionId};
 use rmcp::model::JsonObject;
 use serde_json::Value;
@@ -13,6 +14,7 @@ use super::{FlashArgs, arguments, hex_field, json, poll, with_board};
 use crate::accept::{Allowed, Guarded};
 use crate::failure::{ERASED_NOTE, Failure};
 use crate::hub::Hub;
+use crate::progress::Progress;
 use crate::reads::{FileKind, ReadFolders};
 
 pub(super) async fn flash_program(
@@ -22,6 +24,7 @@ pub(super) async fn flash_program(
     allowed: &Allowed,
     arguments_: JsonObject,
     cancel: &CancellationToken,
+    progress: &Progress,
 ) -> Result<Value, Failure> {
     let args: FlashArgs = arguments(arguments_)?;
     let image = read_image(folders, &args).await?;
@@ -40,7 +43,10 @@ pub(super) async fn flash_program(
     else {
         return Ok(poll::cancelled());
     };
-    let reply = program(hub, allowed, session_id, &args, image, &guarded, cancel).await?;
+    let reply = program(
+        hub, allowed, session_id, &args, image, &guarded, cancel, progress,
+    )
+    .await?;
     Ok(reply.unwrap_or_else(poll::cancelled))
 }
 
@@ -62,6 +68,10 @@ enum Sent {
 }
 
 /// Program guarded image as `flash_program`, None if cancelled first
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the call's progress handle rides beside its cancel token"
+)]
 pub(super) async fn program(
     hub: &Hub,
     allowed: &Allowed,
@@ -70,6 +80,7 @@ pub(super) async fn program(
     image: Vec<u8>,
     guarded: &Guarded,
     cancel: &CancellationToken,
+    progress: &Progress,
 ) -> Result<Option<Value>, Failure> {
     let format = args.format;
     let verify = args.verify;
@@ -83,27 +94,30 @@ pub(super) async fn program(
             async move {
                 let session = client.session(session_id);
                 if let Some(token) = token {
-                    let result = match acceptance.clone() {
+                    let acceptance = acceptance.clone();
+                    let erase = async |session: Session<'_>| match acceptance {
                         Some(acceptance) => {
                             session
                                 .erase_accepted(FlashRegion::Main, Some(token), acceptance)
-                                .await?
+                                .await
                         }
-                        None => session.erase(FlashRegion::Main, Some(token)).await?,
+                        None => session.erase(FlashRegion::Main, Some(token)).await,
                     };
+                    let result = watched(session, progress, erase).await?;
                     if let Some(failure) = erase_stop(result) {
                         return Ok(Sent::EraseFailed(failure));
                     }
                     erased.store(true, Ordering::Relaxed);
                 }
-                let result = match acceptance {
+                let program = async |session: Session<'_>| match acceptance {
                     Some(acceptance) => {
                         session
                             .program_accepted(format, image, base_address, verify, acceptance)
-                            .await?
+                            .await
                     }
-                    None => session.program(format, image, base_address, verify).await?,
+                    None => session.program(format, image, base_address, verify).await,
                 };
+                let result = watched(session, progress, program).await?;
                 Ok(Sent::Programmed(result))
             }
         })
@@ -124,6 +138,38 @@ pub(super) async fn program(
         reply["erased"] = Value::Bool(true);
     }
     Ok(Some(with_board(reply, guarded.board.clone())))
+}
+
+/// Run one mutating call, its flash progress reported when asked for
+///
+/// A watched call that fails before it ran the call is run plain,
+/// so asking for progress never fails a flash that would work
+async fn watched<T>(
+    session: Session<'_>,
+    progress: &Progress,
+    call: impl AsyncFnOnce(Session<'_>) -> Result<T, ClientError>,
+) -> Result<T, ClientError> {
+    if !progress.wanted() {
+        return call(session).await;
+    }
+    let mut call = Some(call);
+    let watched = session
+        .call_with_events(
+            async |session| match call.take() {
+                Some(call) => call(session).await,
+                None => Err(ClientError::Closed),
+            },
+            |event| {
+                if let Event::FlashProgress(report) = event {
+                    progress.flashed(&report);
+                }
+            },
+        )
+        .await;
+    match call {
+        Some(call) => call(session).await,
+        None => watched,
+    }
 }
 
 /// Failure of the flash, noted when the main flash was erased before it

@@ -24,6 +24,12 @@ use super::{
 };
 use crate::failure::{BLOCK_SEARCH, Failure};
 use crate::hub::{Hub, raced};
+use crate::progress::Progress;
+
+/// Progress message of the halt wait
+const HALT_WAIT: &str = "waiting for halt";
+/// Progress message of the run-until wait
+const CONDITION_WAIT: &str = "waiting for the condition";
 
 /// One call's deadline and cancel token
 pub(crate) struct Poll<'a> {
@@ -241,6 +247,7 @@ pub(super) async fn wait_halt(
     pick: &Pick<'_>,
     arguments_: JsonObject,
     cancel: &CancellationToken,
+    progress: &Progress,
 ) -> Result<Value, Failure> {
     let WaitArgs {
         session_id,
@@ -251,6 +258,7 @@ pub(super) async fn wait_halt(
     let Some(poll) = Poll::connected(hub, timeout, cancel).await? else {
         return Ok(cancelled());
     };
+    progress.waiting(HALT_WAIT, millis(timeout));
     let Some(session_id) = pick.session_in(session_id, &poll).await? else {
         return Ok(cancelled());
     };
@@ -453,6 +461,7 @@ pub(super) async fn run_until(
     pick: &Pick<'_>,
     arguments_: JsonObject,
     cancel: &CancellationToken,
+    progress: &Progress,
 ) -> Result<Value, Failure> {
     let RunUntilArgs {
         session_id,
@@ -476,6 +485,7 @@ pub(super) async fn run_until(
     let Some(poll) = Poll::connected(hub, timeout, cancel).await? else {
         return Ok(cancelled());
     };
+    progress.waiting(CONDITION_WAIT, millis(timeout));
     let Some(session_id) = pick.session_in(session_id, &poll).await? else {
         return Ok(cancelled());
     };

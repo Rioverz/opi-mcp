@@ -308,7 +308,10 @@ async fn a_cancel_ends_each_read_tool_in_its_first_hub_wait() {
         let (hub, _listener) = stalled_hub();
         let cancel = CancellationToken::new();
         let arguments = arguments.as_object().unwrap().clone();
-        let called = call(&hub, &folders, &allowed, name, arguments, &cancel);
+        let progress = crate::progress::Progress::off();
+        let called = call(
+            &hub, &folders, &allowed, name, arguments, &cancel, &progress,
+        );
         let (result, heard) = cancelled_wait(&cancel, called).await;
         let reply = serde_json::to_value(result.expect(name)).unwrap();
         assert_eq!(

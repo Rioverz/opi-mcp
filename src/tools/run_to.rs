@@ -11,13 +11,17 @@ use tokio_util::sync::CancellationToken;
 use super::address::{Address, hex_value};
 use super::pick::{Pick, session_schema};
 use super::poll::{
-    Change, Poll, Polled, Stop, cancelled, change, clears_after, read_status, wait_stop,
+    Change, Poll, Polled, Stop, cancelled, change, clears_after, millis, read_status, wait_stop,
 };
 use super::stop::status_info;
 use super::{arguments, json, symbols, timeout, timeout_schema};
 use crate::failure::{Failure, nothing_run};
 use crate::hub::Hub;
+use crate::progress::Progress;
 use crate::reads::ReadFolders;
+
+/// Progress message of the run to a location
+const RUN_TO_WAIT: &str = "running to the location";
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -73,6 +77,7 @@ pub(super) async fn run_to(
     folders: &ReadFolders,
     arguments_: JsonObject,
     cancel: &CancellationToken,
+    progress: &Progress,
 ) -> Result<Value, Failure> {
     let RunToArgs {
         session_id,
@@ -106,6 +111,7 @@ pub(super) async fn run_to(
     let Some(poll) = Poll::connected(hub, timeout, cancel).await? else {
         return Ok(cancelled());
     };
+    progress.waiting(RUN_TO_WAIT, millis(timeout));
     let Some(session_id) = pick.session_in(session_id, &poll).await? else {
         return Ok(cancelled());
     };

@@ -21,6 +21,10 @@ use super::reader::{self, Connection, Cut, Opened, RttReading};
 use super::{READ_FLOOR, arguments, json, poll, timeout, timeout_schema};
 use crate::failure::Failure;
 use crate::hub::{Hub, RttLast};
+use crate::progress::Progress;
+
+/// Progress message of an RTT read
+pub(super) const READ_WAIT: &str = "reading RTT text";
 
 /// Default bytes of one call, an agent context is the cost
 pub(super) const DEFAULT_READ_BYTES: usize = 4096;
@@ -400,11 +404,13 @@ pub(super) async fn read(
     pick: &Pick<'_>,
     arguments_: JsonObject,
     cancel: &CancellationToken,
+    progress: &Progress,
 ) -> Result<Value, Failure> {
     let args: RttReadArgs = arguments(arguments_)?;
     let wait = Call::check(&args)?;
     // Pick in the window of this call, no connect wait first
     let (deadline, read_end) = ends(wait);
+    progress.waiting(READ_WAIT, poll::millis(wait));
     let poll = poll::Poll::ending(deadline, read_end, wait, cancel);
     let session_id = match pick.session_in(args.session_id, &poll).await {
         Ok(Some(session_id)) => session_id,

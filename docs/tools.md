@@ -12,6 +12,7 @@ debugging, RTT and session tools have their own pages, linked below.
 - [target_list](#target_list)
 - [events_read](#events_read)
 - [flash_and_run](#flash_and_run)
+- [Progress](#progress)
 - [Hints and file access](#hints-and-file-access)
 - Per-tool detail: [debugging.md](debugging.md) (`breakpoint_set`, `debug_wait_halt`, `debug_stop_reason`,
   `debug_run_until`, `debug_run_to`), [rtt.md](rtt.md) (`rtt_read`, `debug_run_to_text`),
@@ -117,6 +118,28 @@ A new epoch shows that RTT attached again, not that its control block is the new
 after a `raw` or `hex` image, or an ELF without `_SEGGER_RTT`, the first epoch can hold the old image's text.
 With no earlier read on this server, an image that resets itself again before the first read has its first
 epoch left out.
+
+## Progress
+
+Seven tools send MCP progress notifications while they run: `flash_program`, `flash_and_run`, `debug_wait_halt`,
+`debug_run_until`, `debug_run_to`, `debug_run_to_text` and `rtt_read`. They are sent only when the request
+carries a progress token (`_meta.progressToken`). Results are the same with or without one, and no notification
+follows the call's result.
+
+Each notification holds `progress`, `total` and `message`. `progress` only rises within one call.
+
+- A wait reports the milliseconds waited against the call's `timeout_ms`, at most once every 250 ms, so a call
+  that ends within 250 ms reports nothing. The message names the wait: `waiting for halt`, `waiting for the
+  condition`, `running to the location`, `waiting for the text` or `reading RTT text`.
+- A flash reports the bytes done in its stage against the stage's bytes; the message is `flash: erase`,
+  `flash: program` or `flash: verify`. Each stage counts on top of the stages before it, so `total` grows from
+  stage to stage, and an erase before the write counts first. A stage's last report is sent at once; the
+  others at most once every 250 ms. When the flash ends, the last `progress` equals its `total`.
+- `flash_and_run` reports its flash and then its wait, which counts on top of the flash's last value: there
+  `total` is that value plus `timeout_ms`.
+
+While a flash that reports progress runs, other calls of this server that change a target wait until it ends,
+and it waits for such calls already running.
 
 ## Hints and file access
 

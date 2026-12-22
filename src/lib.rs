@@ -8,6 +8,7 @@ mod endpoint;
 mod failure;
 mod feed;
 mod hub;
+mod progress;
 mod reads;
 mod server;
 mod tools;
@@ -357,10 +358,15 @@ pub fn tool_calls_for_fuzzing(bytes: &[u8]) -> ToolCallsRead {
     let hub = Hub::new(Endpoint::Discovered(PathBuf::from(NO_HUB_RUN_DIR)));
     let allowed = Allowed::default();
     let cancel = tokio_util::sync::CancellationToken::new();
+    let progress = progress::Progress::off();
     runtime.block_on(async {
         for (name, arguments) in calls {
             read.run += 1;
-            match tools::call(&hub, &folders, &allowed, &name, arguments, &cancel).await {
+            match tools::call(
+                &hub, &folders, &allowed, &name, arguments, &cancel, &progress,
+            )
+            .await
+            {
                 Some(result) => read.count(&result),
                 None => read.unknown += 1,
             }
