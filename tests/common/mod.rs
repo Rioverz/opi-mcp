@@ -186,7 +186,7 @@ pub const REMOVED: [&str; 7] = [
 ];
 
 /// All tools in docs/tools.md order
-pub const TOOLS: [&str; 25] = [
+pub const TOOLS: [&str; 26] = [
     "opi_hub_status",
     "opi_probe_list",
     "opi_target_list",
@@ -209,13 +209,14 @@ pub const TOOLS: [&str; 25] = [
     "opi_elf_symbols",
     "opi_rtt_read",
     "opi_debug_stop_reason",
+    "opi_debug_stack_trace",
     "opi_debug_run_to",
     "opi_debug_run_to_text",
     "opi_flash_and_run",
 ];
 
 /// Read-only tools the client may run without asking
-pub const READ_TOOLS: [&str; 11] = [
+pub const READ_TOOLS: [&str; 12] = [
     "opi_hub_status",
     "opi_probe_list",
     "opi_target_list",
@@ -227,6 +228,7 @@ pub const READ_TOOLS: [&str; 11] = [
     "opi_elf_symbols",
     "opi_rtt_read",
     "opi_debug_stop_reason",
+    "opi_debug_stack_trace",
 ];
 
 /// Tools that may destroy target contents
@@ -809,6 +811,7 @@ pub struct Frames {
     drops: Arc<Mutex<Vec<(String, String)>>>, // Method and session, each cuts once
     rewrites: Arc<Mutex<Vec<Rewrite>>>,
     answers: Arc<Mutex<Vec<Answer>>>,
+    notices: Arc<Mutex<Option<Duration>>>, // Hold of every hub notification
     senders: Senders,
     sent: Arc<Mutex<Vec<(String, Value)>>>, // Request methods and params in arrival order
     pipes: Arc<Mutex<JoinSet<()>>>,
@@ -823,6 +826,7 @@ struct FramePipe {
     drops: Arc<Mutex<Vec<(String, String)>>>,
     rewrites: Arc<Mutex<Vec<Rewrite>>>,
     answers: Arc<Mutex<Vec<Answer>>>,
+    notices: Arc<Mutex<Option<Duration>>>,
     senders: Senders,
     sent: Arc<Mutex<Vec<(String, Value)>>>,
 }
@@ -911,6 +915,7 @@ impl Frames {
         let drops = Arc::new(Mutex::new(Vec::new()));
         let rewrites = Arc::new(Mutex::new(Vec::new()));
         let answers = Arc::new(Mutex::new(Vec::new()));
+        let notices = Arc::new(Mutex::new(None));
         let senders = Arc::new(Mutex::new(Vec::new()));
         let sent = Arc::new(Mutex::new(Vec::new()));
         let pipes = Arc::new(Mutex::new(JoinSet::new()));
@@ -920,6 +925,7 @@ impl Frames {
             drops: Arc::clone(&drops),
             rewrites: Arc::clone(&rewrites),
             answers: Arc::clone(&answers),
+            notices: Arc::clone(&notices),
             senders: Arc::clone(&senders),
             sent: Arc::clone(&sent),
         };
@@ -930,6 +936,7 @@ impl Frames {
             drops,
             rewrites,
             answers,
+            notices,
             senders,
             sent,
             pipes,
@@ -990,6 +997,12 @@ impl Frames {
     /// Hold as above once skip matching requests have passed
     pub fn hold_after(&self, method: &str, session: &str, skip: usize, delay: Duration) {
         self.arm(method, session, skip, delay, false);
+    }
+
+    /// Hold every later hub notification, such as an event, for delay
+    /// from arrival; replies pass at once
+    pub fn hold_notices(&self, delay: Duration) {
+        *self.notices.lock().unwrap() = Some(delay);
     }
 
     /// Hold the reply to the next method call on session only
@@ -1159,6 +1172,7 @@ async fn frame_pipe<S: AsyncRead + AsyncWrite + Unpin>(near: WebSocketStream<S>,
     // Answered request id to the result member and its value
     let answered = Arc::new(Mutex::new(HashMap::<String, (String, Value)>::new()));
     let to_answer = Arc::clone(&answered);
+    let notices = Arc::clone(&pipe.notices);
     let up = async move {
         while let Some(Ok(mut message)) = near_read.next().await {
             if let Message::Text(text) = &message
@@ -1204,12 +1218,16 @@ async fn frame_pipe<S: AsyncRead + AsyncWrite + Unpin>(near: WebSocketStream<S>,
                 reply["result"][member.as_str()] = value;
                 message = Message::Text(reply.to_string().into());
             }
-            let delay = match &message {
-                Message::Text(text) => serde_json::from_str::<Value>(text.as_str())
-                    .ok()
-                    .and_then(|reply| delays.lock().unwrap().remove(&reply["id"].to_string())),
-                _ => None,
-            };
+            let delay =
+                match &message {
+                    Message::Text(text) => serde_json::from_str::<Value>(text.as_str())
+                        .ok()
+                        .and_then(|reply| match reply.get("id") {
+                            Some(id) => delays.lock().unwrap().remove(&id.to_string()),
+                            None => *notices.lock().unwrap(),
+                        }),
+                    _ => None,
+                };
             if let Some(delay) = delay {
                 let frames = frames.clone();
                 tokio::spawn(async move {

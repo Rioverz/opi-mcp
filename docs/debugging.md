@@ -1,14 +1,15 @@
 # Halting, waiting and running to a point
 
 The tools that watch a target stop, and the ones that run it to a place: `opi_breakpoint_set`, `opi_breakpoint_clear`,
-`opi_debug_wait_halt`, `opi_debug_stop_reason`, `opi_debug_run_until` and `opi_debug_run_to`. Read this page for their
-exact timing and what they leave behind. RTT text waits are on [rtt.md](rtt.md).
+`opi_debug_wait_halt`, `opi_debug_stop_reason`, `opi_debug_stack_trace`, `opi_debug_run_until` and `opi_debug_run_to`.
+Read this page for their exact timing and what they leave behind. RTT text waits are on [rtt.md](rtt.md).
 
 ## Contents
 
 - [Breakpoints](#breakpoints)
 - [opi_debug_wait_halt](#opi_debug_wait_halt)
 - [opi_debug_stop_reason](#opi_debug_stop_reason)
+- [opi_debug_stack_trace](#opi_debug_stack_trace)
 - [opi_debug_run_until](#opi_debug_run_until)
 - [opi_debug_run_to](#opi_debug_run_to)
 
@@ -45,6 +46,52 @@ those the core cannot read. Any other run state reads no register: `halted` is f
 names the next step (`opi_debug_halt` when running, `opi_session_attach` when detached, `opi_debug_reset` when
 locked up, call again when recovering), or the run state when opi-mcp knows no step for it. The ELF is
 read and checked before anything is sent to the hub.
+
+## opi_debug_stack_trace
+
+`opi_debug_stack_trace` returns the call stack of a halted core, innermost frame first, and never halts or runs the
+target. Each frame has `function`, `pc` (0x hex), `inlined` (inlined into the frame after it) and, when the debug info
+knows it, `location` with `file`, `line` and `column`. It gives no variables. `truncated` is true when the walk reached
+`max_frames` (also when the stack is exactly that deep) or the reply had no room for more.
+
+A walk can stop early, for example on a frame the debug engine cannot unwind. The engine then puts its error text in a
+function name: ` : ERROR : ` or ` : ERROR: ` after the name, ` (unwinding stopped due to an error)` at its end, or a
+last frame named `UNWIND: ...`. `ended_on_error` is true when any frame's function carries one of these, so the stack
+may be missing its callers; `truncated` stays about the limit. `ended_on_error` false does not prove the stack is
+whole: the engine also stops with no text, for example on a frame it has already seen or one it cannot read, and
+opi-hub cuts a function name over 1 KiB at its end, which can drop the text. A frame with no function in the debug
+info is named `<unknown function @ 0x...>`.
+
+The hub needs the ELF's debug info for the session. Pass `elf`, the ELF you flashed: opi-mcp reads it inside the
+`--allow-read` folders, sends it to opi-hub in pieces, loads it and answers `loaded` true. Every call with `elf` loads
+it again; a call without `elf` walks with the debug info the session has (`loaded` false). The load takes no control:
+the hub runs it when no client holds control, and refuses it while another client does. A restarted worker has no
+debug info, and the walk then says to pass `elf`.
+
+Pass `elf` after every flash. The hub keeps the old debug info over a flash. opi-mcp follows the hub's events: once any
+client's flash starts (`opi_flash_program`, `opi_flash_and_run`, opi-cli or a GDB load), a call without `elf` is refused
+until a good debug info load by any client. A flash the hub refused before it started changes nothing and is not
+counted. When events are lost, after an event overflow or a lost connection to the hub, every session counts as flashed
+until its next load. The check runs again after the walk, so a walk sent again after a drop gives no stack, with or
+without `elf`. Some changes are not seen, and then a stale ELF gives a wrong stack with no error:
+
+- a flash before this server's first connection to the hub, which comes at its first tool call (also after a restart
+  of opi-mcp): pass `elf` if the image may have changed;
+- code changed with `debug.write_memory`, such as `opi_memory_write` into RAM code.
+
+With `--read-only` this server loads no ELF. When the session has no debug info, or a flash came after the last load,
+the `next_step` says a client that may load must load it (`opi stack --elf`, or this tool on a server without
+`--read-only`); then call again without `elf`.
+
+```json
+{"frames": [{"function": "chain_leaf", "pc": "0x08000274", "inlined": false,
+  "location": {"file": "src/main.c", "line": 42, "column": 5}},
+  {"function": "main", "pc": "0x080002a0", "inlined": false}], "truncated": false, "ended_on_error": false,
+  "loaded": true}
+```
+
+A session with no debug info gets `next_step` "call this tool again with elf". A running core gets the halt step, as
+`opi_register_read` does; a call with `elf` sends and loads the ELF first.
 
 ## opi_debug_run_until
 

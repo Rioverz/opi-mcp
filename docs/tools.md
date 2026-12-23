@@ -1,6 +1,6 @@
 # Tool reference
 
-The 25 tools of opi-mcp, their arguments, and the shape of what they return. Read this page when you write or debug an
+The 26 tools of opi-mcp, their arguments, and the shape of what they return. Read this page when you write or debug an
 agent's calls. Failures are on [errors.md](errors.md). This page also covers `opi_flash_and_run` and file access; the
 debugging, RTT and session tools have their own pages, linked below.
 
@@ -15,7 +15,8 @@ debugging, RTT and session tools have their own pages, linked below.
 - [Progress](#progress)
 - [Hints and file access](#hints-and-file-access)
 - Per-tool detail: [debugging.md](debugging.md) (`opi_breakpoint_set`, `opi_debug_wait_halt`, `opi_debug_stop_reason`,
-  `opi_debug_run_until`, `opi_debug_run_to`), [rtt.md](rtt.md) (`opi_rtt_read`, `opi_debug_run_to_text`),
+  `opi_debug_stack_trace`, `opi_debug_run_until`, `opi_debug_run_to`), [rtt.md](rtt.md) (`opi_rtt_read`,
+  `opi_debug_run_to_text`),
   [sessions.md](sessions.md) (session picking, dropped connections, cancelling a call).
 
 ## Tool list
@@ -44,6 +45,7 @@ debugging, RTT and session tools have their own pages, linked below.
 | `opi_elf_symbols` | `elf`, `name` or `address` | read-only |
 | `opi_rtt_read` | `session_id` (optional), optional `channel`, `from` (`next`, `oldest`, `latest` or an offset), `max_bytes` (1 to 65,536, 4,096 when left out), `idle_ms`, optional `control_block` (the `_SEGGER_RTT` address, a number or 0x hex), and `timeout_ms` (1 to 60,000) | read-only |
 | `opi_debug_stop_reason` | `session_id` (optional), optional `elf`, `registers` | read-only |
+| `opi_debug_stack_trace` | `session_id` (optional), optional `elf`, `max_frames` (1 to 256, opi-hub walks 64 when left out) | read-only |
 | `opi_debug_run_to` | `session_id` (optional), `symbol` (with `elf`) or `address`, optional `elf`, `timeout_ms` (1 to 60,000) | not destructive |
 | `opi_debug_run_to_text` | `session_id` (optional), `text` (1 to 256 bytes), optional `channel`, `control_block`, `max_bytes` (1 to 65,536, 4,096 when left out), `timeout_ms` (1 to 60,000), `halt` (true when left out) | not destructive |
 | `opi_flash_and_run` | `opi_flash_program`'s (optional `session_id` and `accept_failed_checks`), then `timeout_ms` (1 to 60,000), optional `channel`, `control_block`, `max_bytes` (1 to 65,536, 4,096 when left out), `idle_ms` or `text` (1 to 256 bytes), `halt` only with `text` (false when left out) | destructive; its `flash` names the board |
@@ -58,14 +60,15 @@ addresses and values are `0x` hex strings: `opi_register_read`'s `value` and `op
 the members an agent needs with null members left out, and `detail` true gives the hub's whole result. This short
 session is not the session list a refusal gives.
 
-Fourteen tools have one fixed result shape and declare it as `outputSchema` in the tool list: `opi_target_list`,
+Fifteen tools have one fixed result shape and declare it as `outputSchema` in the tool list: `opi_target_list`,
 `opi_session_acquire`, `opi_session_detach`, `opi_debug_halt`, `opi_debug_run`, `opi_debug_reset`, `opi_register_read`,
 `opi_memory_read`, `opi_memory_write`, `opi_flash_program`, `opi_events_read`, `opi_breakpoint_set`,
-`opi_breakpoint_clear` and `opi_rtt_read`. Their successful results carry the same JSON twice: as `structuredContent`,
-an object that fits the schema, and as the text, unchanged. In a schema, a hub word such as an outcome or a state is a
+`opi_breakpoint_clear`, `opi_rtt_read` and `opi_debug_stack_trace`. Their successful results carry the same JSON twice:
+as `structuredContent`, an object that fits the schema, and as the text, unchanged.
+In a schema, a hub word such as an outcome or a state is a
 string with no fixed list, so a newer opi-hub can send a new word. A member the schema does not require is left out when
 it has no value, is false or is an empty list; a member that can be null is always present. The other eleven tools
-answer with text only. An error result keeps its own shape ([errors.md](errors.md)), and each of the fourteen schemas
+answer with text only. An error result keeps its own shape ([errors.md](errors.md)), and each of the fifteen schemas
 admits it beside the success shape: an object with a string `message`.
 
 `opi_debug_reset`, `opi_memory_write` and `opi_flash_program` add `board`, read from the session status just before the
@@ -154,7 +157,7 @@ and it waits for such calls already running.
 ## Hints and file access
 
 The tool hints the server sends, and the rule for the tools that read a local file: `opi_flash_program`,
-`opi_flash_and_run`, `opi_elf_symbols`, `opi_debug_stop_reason` and `opi_debug_run_to`.
+`opi_flash_and_run`, `opi_elf_symbols`, `opi_debug_stop_reason`, `opi_debug_run_to` and `opi_debug_stack_trace`.
 
 ### The hints are hints
 
@@ -165,18 +168,19 @@ and `opi_breakpoint_clear`. It is false on the other tools that change something
 because the address may be a peripheral register, where a second write sends a byte again or clears a flag again. Every
 tool has `openWorldHint` false: it reaches one opi-hub and its probes, never an open world. They are advice to the
 client, not access control: the server enforces nothing from them, except that `--read-only` runs only the tools marked
-read-only. The failed-check guard is enforced, see [running.md](running.md).
+read-only. One read-only tool writes: `opi_debug_stack_trace` with `elf` replaces the session's debug info, for every
+client that walks it, so `--read-only` refuses `elf`. The failed-check guard is enforced, see [running.md](running.md).
 
 ### Files the server reads
 
-These five tools read a local file, and only inside the `--allow-read` folders. The
+These six tools read a local file, and only inside the `--allow-read` folders. The
 server reads a file only when its real path (links and `..` resolved) is a regular file inside one of the
 folders it was started with; a link inside a folder that points outside is outside. With no
 `--allow-read` it reads no file at all, not even in its working folder. Every other path gets one text,
 `not a file inside the folders this server may read (<folders>)`, whether it is missing, outside or not a
 regular file, so the agent cannot learn which paths exist; with no folder the text says to start the
 server with `--allow-read <folder>`. An image (`opi_flash_program`, `opi_flash_and_run`) has no size limit set by opi-mcp: the file is read into memory whole, then goes to opi-hub in pieces.
-An ELF given to `opi_elf_symbols`, `opi_debug_stop_reason` or `opi_debug_run_to` is read up to 256 MiB. An image must fit its format before anything is sent: an `elf` image starts with the ELF magic, a `hex` image has `:` as its first character after white space,
+An ELF given to `opi_elf_symbols`, `opi_debug_stop_reason`, `opi_debug_run_to` or `opi_debug_stack_trace` is read up to 256 MiB. An image must fit its format before anything is sent: an `elf` image starts with the ELF magic, a `hex` image has `:` as its first character after white space,
 and a `raw` image must be a file named `.bin` (any case), since raw bytes carry no signature and the name
 is the only sign the file is meant as an image. Format `raw` needs `base_address`. After the check, a
 failed open or read says `cannot read <path>: <reason>`. `opi_elf_symbols` starts each error with a name a

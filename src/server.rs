@@ -70,6 +70,7 @@ impl ServerHandler for Server {
     ) -> Result<CallToolResponse, ErrorData> {
         if self.read_only
             && let Some(refusal) = tools::read_only_refusal(&request.name)
+                .or_else(|| tools::load_refusal(&request.name, request.arguments.as_ref()))
         {
             return Ok(refusal.into());
         }

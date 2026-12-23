@@ -300,7 +300,7 @@ async fn every_tool_refuses_an_unknown_member_before_any_hub_contact() {
         "opi_debug_wait_halt" | "opi_debug_run_until" => polled_arguments(tool, &session, 1),
         "opi_rtt_read" => json!({"session_id": session, "timeout_ms": 1}),
         "opi_elf_symbols" => json!({"elf": "a.elf"}),
-        "opi_debug_stop_reason" => json!({"session_id": session}),
+        "opi_debug_stop_reason" | "opi_debug_stack_trace" => json!({"session_id": session}),
         "opi_debug_run_to" | "opi_debug_run_to_text" => polled_arguments(tool, &session, 1000),
         "opi_flash_and_run" => json!({
             "session_id": session, "path": "a.bin", "format": "raw", "timeout_ms": 1000

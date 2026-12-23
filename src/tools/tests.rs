@@ -118,7 +118,7 @@ fn width_and_format_take_the_contracts_names() {
 #[test]
 fn each_tool_is_listed_once_with_its_hints() {
     let tools = list();
-    assert_eq!(tools.len(), 25);
+    assert_eq!(tools.len(), 26);
     let reset = listed_tool("opi_debug_reset");
     let hints = reset.annotations.as_ref().unwrap();
     assert_eq!(hints.read_only_hint, Some(false));
@@ -228,6 +228,7 @@ fn the_file_tools_state_the_read_limits_from_the_constants() {
     for (tool, limit) in [
         ("opi_elf_symbols", crate::reads::MAX_ELF_FILE_BYTES),
         ("opi_debug_stop_reason", crate::reads::MAX_ELF_FILE_BYTES),
+        ("opi_debug_stack_trace", crate::reads::MAX_ELF_FILE_BYTES),
         ("opi_debug_run_to", crate::reads::MAX_ELF_FILE_BYTES),
     ] {
         let spec = spec(tool).unwrap();
@@ -383,7 +384,7 @@ fn read_only_mode_lists_the_read_tools_and_refuses_the_others_by_name() {
         .map(|spec| spec.name)
         .collect();
     assert_eq!(listed, reads);
-    assert_eq!(listed.len(), 11);
+    assert_eq!(listed.len(), 12);
     for spec in &SPECS {
         let refused = read_only_refusal(spec.name).is_some();
         let read = matches!(spec.effect, Effect::Read | Effect::Inspect);
@@ -446,6 +447,17 @@ async fn a_change_whose_connect_fails_is_not_sent() {
     let (outcome, sent) = sent_in(change).await;
     assert!(outcome.is_err(), "{outcome:?}");
     assert!(!sent);
+}
+
+#[test]
+fn the_flash_mark_goes_with_its_session() {
+    let hub = Hub::new(crate::tests::unconnected_at("wss://127.0.0.1:9"));
+    let session: SessionId = serde_json::from_value(json!(UNKNOWN_SESSION)).unwrap();
+    hub.hold(session);
+    hub.flashed(session);
+    assert!(hub.reflashed(session));
+    hub.forget(session);
+    assert!(!hub.reflashed(session));
 }
 
 #[test]

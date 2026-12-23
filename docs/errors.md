@@ -48,6 +48,7 @@ A failure of this server's own has the same view, with `reason` and `origin` nul
 | flash readback differs | `check_target` | false |
 | the hub did not accept the key from its run directory | `retry_later` | false |
 | `busy`: another changing call of this server runs on the session, nothing sent; the message names it, call again when it has answered | `retry_later` | false |
+| `reflashed`: a flash by any client, or lost hub events that may hide one, came since the session's last debug info load, so `opi_debug_stack_trace` gives no stack until a load by any client | `fix_request` | false |
 | `outcome_uncertain`: a change on the session ended with its outcome unknown; no further change to the target is sent on it until `opi_debug_stop_reason`, `opi_memory_read` or `opi_register_read` answers on it | `check_target` | true |
 | any other key refusal: the key file or its folder cannot be read or is not safe, the URL is not the hub, the hub did not accept the key from `OPI_HUB_KEY_FILE`, or its saved pin, the pin store or the trusted certificate does not fit | `fix_setup` | false |
 | any other client error, not a key refusal | `stop` | true |
@@ -55,7 +56,8 @@ A failure of this server's own has the same view, with `reason` and `origin` nul
 ## One changing call per session
 
 This server runs one changing call per session at a time: a second one, from any tool, is refused `busy`
-before it reaches the hub; reads are not held back. A long wait (`opi_debug_run_until`, `opi_debug_run_to`,
+before it reaches the hub; reads are not held back, except `opi_debug_stack_trace` with `elf`, whose load is a
+change. A long wait (`opi_debug_run_until`, `opi_debug_run_to`,
 `opi_debug_run_to_text`, up to 60 s) holds its session to its end; a cancel frees it once the call has ended. A
 change whose outcome is unknown blocks the next change of the target until a read of its state answers;
 `opi_session_acquire`, `opi_session_detach` and `opi_session_attach` still run.
@@ -79,7 +81,7 @@ the refusal's reason where the table names one, whatever its `action`:
 | `acquire_control` | `opi_session_acquire` acquires control; `opi_session_list` shows who holds it |
 | `reattach` | `opi_session_attach`, or a call without `session_id` |
 | `replug_probe` | a person replugs the probe, `opi_probe_list` shows it, then `opi_session_attach` |
-| `fix_request` | change the call as the message says; `unknown_session`: call the same tool again without `session_id` (a new session is fine), or one from `opi_session_list` if it needs one; ask first only before a write, flash or reset; `probe_in_session`: `opi_session_list` shows the session, `opi_session_acquire` takes control; `breakpoint_not_set`: nothing was cleared, `opi_breakpoint_set` makes one; `rtt_channel_missing`: call again with a channel the firmware has; `rtt_not_subscribed`: call the same tool again; `core_not_halted` from `opi_register_read` or a step: `opi_debug_halt`, then call again |
+| `fix_request` | change the call as the message says; `unknown_session`: call the same tool again without `session_id` (a new session is fine), or one from `opi_session_list` if it needs one; ask first only before a write, flash or reset; `probe_in_session`: `opi_session_list` shows the session, `opi_session_acquire` takes control; `breakpoint_not_set`: nothing was cleared, `opi_breakpoint_set` makes one; `rtt_channel_missing`: call again with a channel the firmware has; `rtt_not_subscribed`: call the same tool again; `core_not_halted` from `opi_register_read` or a step: `opi_debug_halt`, then call again; `no_debug_info` from `opi_debug_stack_trace`: call it again with `elf`, the ELF you flashed |
 | `fix_setup` | a person changes the hub's or this server's setup |
 | `confirm` | a person starts this server with `--accept-failed-checks` for this probe and chip, or fixes the target |
 | `stop` | a person reads the message before more calls |

@@ -15,6 +15,7 @@ mod run_to;
 mod run_to_text;
 mod session;
 mod short;
+mod stack;
 mod stop;
 mod symbols;
 
@@ -118,7 +119,7 @@ fn output<T: JsonSchema + 'static>() -> Arc<JsonObject> {
     Arc::new(root)
 }
 
-const SPECS: [Spec; 25] = [
+const SPECS: [Spec; 26] = [
     Spec {
         name: "opi_hub_status",
         description: "opi-hub's status: its API and opi-hub versions, its endpoint, and its logging \
@@ -371,6 +372,21 @@ const SPECS: [Spec; 25] = [
         output: None,
     },
     Spec {
+        name: stack::TOOL,
+        description: "Call stack of the halted core, innermost first: function, pc (hex), \
+                      inlined, file and line if known. No variables. No name: <unknown \
+                      function @ 0x...>. elf: the flashed ELF, under --allow-read, at most 256 \
+                      MiB, loaded with no control. After any flash, a call without elf is \
+                      refused until a load. A flash before this server's first connection to \
+                      the hub is unseen: pass elf. ended_on_error: an engine error ended the \
+                      walk; false does not prove a whole stack. truncated: also at exactly \
+                      max_frames.",
+        effect: Effect::Inspect,
+        idempotent: false,
+        schema: schema::<stack::StackArgs>,
+        output: Some(output::<stack::Stack>),
+    },
+    Spec {
         name: "opi_debug_run_to",
         description: "Runs the target to a function (symbol, needs elf) or an instruction \
                       address, for at most timeout_ms, and says where it stopped: reached plus \
@@ -467,12 +483,25 @@ pub fn read_only_list() -> Vec<Tool> {
         .collect()
 }
 
+/// Why read-only mode refuses an `elf` on the stack tool
+const READ_ONLY_LOAD: &str = "this server runs read-only (--read-only) and loading debug info \
+     is a session write; leave elf out";
+
 /// Refusal of a known tool read-only mode hides
 ///
 /// None for a Read tool or a name that is no tool
 pub fn read_only_refusal(name: &str) -> Option<CallToolResult> {
     let spec = spec(name)?;
     hidden(spec).then(|| Failure::ReadOnly(spec.name).result())
+}
+
+/// Refusal of an ELF load, a session write read-only mode refuses
+///
+/// None for any other call
+pub fn load_refusal(name: &str, arguments: Option<&JsonObject>) -> Option<CallToolResult> {
+    let elf = arguments?.get(stack::ELF)?;
+    (name == stack::TOOL && !elf.is_null())
+        .then(|| Failure::argument(stack::ELF, READ_ONLY_LOAD).result())
 }
 
 /// Tool read-only mode hides, every tool that is not a read
@@ -604,6 +633,7 @@ async fn run(
         "opi_elf_symbols" => symbols::elf_symbols(folders, arguments).await,
         "opi_rtt_read" => rtt::read(hub, pick, arguments, cancel, progress).await,
         "opi_debug_stop_reason" => stop::stop_info(hub, pick, folders, arguments, cancel).await,
+        stack::TOOL => Box::pin(stack::stack_trace(hub, pick, folders, arguments, cancel)).await,
         "opi_debug_run_to" => {
             Box::pin(run_to::run_to(
                 hub, pick, folders, arguments, cancel, progress,

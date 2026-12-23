@@ -38,7 +38,8 @@ held before a drop.
 A read-only tool's watch attach leaves an open session with no controller, and its probe in use: a later
 changing call takes control of it, and another client's attach with control is refused for the probe; that
 client takes the session with `opi_session_acquire` instead. A read-only tool on a session whose control
-another client took keeps reading as an observer; only a changing call is refused. A refusal on a
+another client took keeps reading as an observer; only a changing call is refused, and so is a load of
+`opi_debug_stack_trace` with `elf`. A refusal on a
 session this server held saying it is gone, detached or another's carries a `note`, and the next call
 without `session_id` picks again. A refused implicit attach keeps the hub's refusal and adds a `note`
 naming `opi_session_attach` with `probe` and `target`.
@@ -48,7 +49,8 @@ naming `opi_session_attach` with `probe` and `target`.
 Control of a session belongs to a connection. When the connection drops, the hub releases its control;
 it does not detach the session. The server then:
 
-- sends a read (the read-only tools) once more on a new connection; `opi_debug_wait_halt`,
+- sends a read (the read-only tools) once more on a new connection, but not the debug info load of
+  `opi_debug_stack_trace` with `elf`, which is a change; `opi_debug_wait_halt`,
   `opi_debug_run_until`, `opi_debug_run_to` and `opi_debug_run_to_text` do so for each status poll or word read
   in flight, within the same end of their reads, and `opi_rtt_read`, `opi_debug_run_to_text` and `opi_flash_and_run`
   (after its flash) send an RTT read
@@ -87,7 +89,8 @@ pick sends nothing more. Every other tool that picks a session or checks a chang
 `opi_session_detach`, hears a cancel in its session pick (with no `session_id`), in `opi_session_attach`'s probe list
 read (with no `probe`), in the status read (and, with `accept_failed_checks`, the probe list read) before a
 `opi_flash_program`, or the status read before a `opi_memory_write` or `opi_debug_reset`, and in the hub connect before
-its change, and then sends no change. An attach, acquire or change in flight completes, and these waits have no time
+its change, and then sends no change. `opi_debug_stack_trace` with `elf` also hears it once the ELF is sent, drops
+the sent ELF and loads nothing. An attach, acquire or change in flight completes, and these waits have no time
 limit of this server's own except the connect: it ends 2 s after TCP connects, and TCP may take up to 5 s, while its
 subscribe has none. These hub reads also hear a cancel and end the call there: those of `opi_hub_status`,
 `opi_probe_list`, `opi_session_list`, `opi_target_list`, `opi_register_read`, `opi_memory_read` and

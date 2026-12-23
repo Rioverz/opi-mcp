@@ -91,6 +91,19 @@ const RESUBSCRIBE_STEP: &str = "this server dropped its RTT read connection; cal
 const HALT_FIRST_STEP: &str = "the core is not halted: opi_debug_halt halts it, then call this \
      tool again";
 
+/// Step of a walk refused for want of debug info
+const PASS_ELF_STEP: &str = "this session has no debug info: call this tool again with elf, \
+     the ELF you flashed";
+
+/// Step of a walk refused after a flash or an event gap since the load
+const REFLASHED_STEP: &str = "call this tool again with elf, the ELF you flashed, or, while \
+     another client holds control, have that client load it, then call this tool again \
+     without elf";
+
+const NEEDS_LOAD_STEP: &str = "this server runs read-only (--read-only) and loads no ELF: \
+     a client that may load must load it (opi stack --elf, or this tool on a server without \
+     --read-only), then call this tool again without elf";
+
 /// Step of a hub refusal by its reason, before the step of the action
 const REASON_STEPS: [(HubStateReason, &str); 4] = [
     (HubStateReason::ProbeInSession, IN_SESSION_STEP),
@@ -148,6 +161,8 @@ pub enum Failure {
     Noted(Box<Failure>, &'static str),
     /// Call refused on a core not halted
     HaltFirst(Box<Failure>),
+    /// Walk with no current debug info on a server that loads none
+    NeedsLoad(Box<Failure>),
     /// Failure after the flash of `opi_flash_and_run`, the flash result kept
     AfterFlash { failure: Box<Failure>, flash: Value },
     /// Failure after text seen, with text members and answered halt time
@@ -173,6 +188,9 @@ pub enum Failure {
     OutcomeUncertain(&'static str),
     /// Drop, stop or timeout before a change reached the target
     Unsent(Box<Failure>),
+    /// Walk after a flash or an event gap since the load, or a walk
+    /// that found one itself, with or without elf
+    Reflashed,
 }
 
 impl Failure {
@@ -213,6 +231,16 @@ impl Failure {
     pub fn halt_first(self) -> Self {
         if not_halted(&self) {
             Self::HaltFirst(Box::new(self))
+        } else {
+            self
+        }
+    }
+
+    /// Failure marked as needing a load by another client, in read-only mode
+    #[must_use]
+    pub fn needs_load(self, read_only: bool) -> Self {
+        if read_only && (matches!(self, Self::Reflashed) || no_debug_info(&self)) {
+            Self::NeedsLoad(Box::new(self))
         } else {
             self
         }
@@ -307,7 +335,7 @@ impl Failure {
             Self::AfterADrop(failure) => return with_note(failure, HELD_BEFORE_A_DROP),
             Self::Noted(failure, note) => return with_note(failure, note),
             Self::Unsent(failure) => return unsent_members(failure, self.judged()),
-            Self::HaltFirst(failure) => return failure.members_json(),
+            Self::HaltFirst(failure) | Self::NeedsLoad(failure) => return failure.members_json(),
             Self::AfterFlash { failure, flash } => {
                 let mut members = failure.members_json();
                 if let Value::Object(members) = &mut members {
@@ -329,7 +357,7 @@ impl Failure {
             Self::ReadOnly(tool) => json!({
                 "message": format!("{tool} is not run: this server runs read-only (--read-only)")
             }),
-            Self::Busy(tool) | Self::OutcomeUncertain(tool) => self.refusal(tool),
+            Self::Busy(_) | Self::OutcomeUncertain(_) | Self::Reflashed => self.refusal(),
             Self::Receipt(problem) => json!({
                 "message": format!(
                     "argument `accept_failed_checks`: {problem}; nothing was changed on the target"
@@ -352,18 +380,21 @@ impl Failure {
         members
     }
 
-    /// Members of a session guard refusal, which sent nothing
-    fn refusal(&self, tool: &str) -> Value {
-        let message = if matches!(self, Self::OutcomeUncertain(_)) {
-            format!(
+    /// Members of a session guard or reflash refusal
+    fn refusal(&self) -> Value {
+        let message = match self {
+            Self::OutcomeUncertain(tool) => format!(
                 "the target's state after {tool} is unknown; nothing was sent: check the \
                  target, then call again"
-            )
-        } else {
-            format!(
+            ),
+            Self::Busy(tool) => format!(
                 "{tool} is still running on this session; nothing was sent: call again when it \
                  has answered"
-            )
+            ),
+            _ => "a flash by any client, or lost hub events that may hide one, came since \
+                  this session last loaded debug info, which may be of the old image; no \
+                  stack is given"
+                .to_owned(),
         };
         json!({"message": message})
     }
@@ -389,6 +420,12 @@ impl Failure {
         }
         if let Self::HaltFirst(_) = self {
             return HALT_FIRST_STEP.to_owned();
+        }
+        if let Self::NeedsLoad(_) = self {
+            return NEEDS_LOAD_STEP.to_owned();
+        }
+        if let Self::Reflashed = self {
+            return REFLASHED_STEP.to_owned();
         }
         if let Some(step) = reason_step_of(self.inner()) {
             return step.to_owned();
@@ -481,7 +518,7 @@ impl Failure {
             Self::Client(ClientError::Hub { data, .. }) => {
                 opi_client::error_reading(data.as_deref())
             }
-            Self::Argument { .. } | Self::Choice { .. } | Self::Receipt(_) => {
+            Self::Argument { .. } | Self::Choice { .. } | Self::Receipt(_) | Self::Reflashed => {
                 (ErrorAction::FixRequest, false)
             }
             Self::Connect { .. }
@@ -530,6 +567,7 @@ impl Failure {
             Self::AfterADrop(failure)
             | Self::Noted(failure, _)
             | Self::HaltFirst(failure)
+            | Self::NeedsLoad(failure)
             | Self::AfterFlash { failure, .. }
             | Self::AfterMatch { failure, .. }
             | Self::CheckFailed { failure, .. } => failure.judged(),
@@ -543,6 +581,7 @@ impl Failure {
             Self::AfterADrop(failure)
             | Self::Noted(failure, _)
             | Self::HaltFirst(failure)
+            | Self::NeedsLoad(failure)
             | Self::Unsent(failure)
             | Self::AfterFlash { failure, .. }
             | Self::AfterMatch { failure, .. }
@@ -558,7 +597,8 @@ impl Failure {
             | Self::Receipt(_)
             | Self::ReadOnly(_)
             | Self::Busy(_)
-            | Self::OutcomeUncertain(_) => None,
+            | Self::OutcomeUncertain(_)
+            | Self::Reflashed => None,
         }
     }
 
@@ -581,6 +621,12 @@ fn not_halted(failure: &Failure) -> bool {
         }) if coded(error, WorkerErrorCode::CoreNotHalted.as_str()))
 }
 
+/// opi-hub refused a stack walk, the session has no debug info
+fn no_debug_info(failure: &Failure) -> bool {
+    matches!(failure, Failure::Client(error)
+        if coded(error, WorkerErrorCode::NoDebugInfo.as_str()))
+}
+
 /// opi-hub refused the session as unknown or detached
 pub fn session_gone(failure: &Failure) -> bool {
     session_detached(failure)
@@ -596,6 +642,9 @@ fn session_detached(failure: &Failure) -> bool {
 
 /// Step of the first reason in the table the hub refusal is coded with
 fn reason_step_of(failure: &Failure) -> Option<&'static str> {
+    if no_debug_info(failure) {
+        return Some(PASS_ELF_STEP);
+    }
     let Failure::Client(error) = failure else {
         return None;
     };

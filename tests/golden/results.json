@@ -132,6 +132,28 @@
       "word": "null|string"
     }
   },
+  "opi_debug_stack_trace": {
+    "cases": [
+      "elf"
+    ],
+    "result": {
+      "ended_on_error": "boolean",
+      "frames": [
+        {
+          "function": "string",
+          "inlined": "boolean",
+          "location?": {
+            "column?": "number",
+            "file": "string",
+            "line": "number"
+          },
+          "pc": "string"
+        }
+      ],
+      "loaded": "boolean",
+      "truncated": "boolean"
+    }
+  },
   "opi_debug_stop_reason": {
     "cases": [
       "running",

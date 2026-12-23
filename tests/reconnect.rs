@@ -1446,6 +1446,19 @@ fn data_shapes(image: &Path) -> Vec<Fixed> {
             r#"{"available":false,"name":"d0","value":"0xffffffffffffffff"}"#,
         ),
         fixed(
+            "opi_debug_stack_trace",
+            on(&json!({})),
+            (
+                "debug.stack_trace",
+                json!({"frames": [
+                    {"function": "main", "pc": 0x0800_0274, "inlined": false,
+                        "location": {"file": "main.c", "line": 12}},
+                    {"function": "Reset_Handler", "pc": 0x0800_0100, "inlined": false}],
+                    "truncated": false}),
+            ),
+            r#"{"ended_on_error":false,"frames":[{"function":"main","inlined":false,"location":{"file":"main.c","line":12},"pc":"0x08000274"},{"function":"Reset_Handler","inlined":false,"pc":"0x08000100"}],"loaded":false,"truncated":false}"#,
+        ),
+        fixed(
             "opi_memory_read",
             on(&json!({"address": RAM, "length": 4, "width": 32})),
             (

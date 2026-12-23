@@ -9,7 +9,7 @@ use std::path::Path;
 use common::{
     BP, BREAKPOINTS, HELD_READ_MS, HOLD_CHANGE, Mcp, OutputSchema, RAM, SHORT_WAIT_MS, TARGET,
     TOOLS, TYPED_TOOLS, UNKNOWN, WAITING, assert_error_form_of, assert_form_of, attached,
-    cancel_in_the_hold, dead_url, flash_on, hub, merged, output_schemas, raw_image,
+    cancel_in_the_hold, dead_url, firmware, flash_on, hub, merged, output_schemas, raw_image,
     rtt_rig_reading, rtt_rig_unattached, unanswered, url, write_on,
 };
 use serde_json::{Value, json};
@@ -31,7 +31,7 @@ const BOARD_ACK: [&str; 7] = [
 /// Every member of each typed tool, from the code that writes it
 ///
 /// ? for one the answer may leave out, null for one it writes as null
-const MEMBERS: [(&str, &[&str]); 14] = [
+const MEMBERS: [(&str, &[&str]); 15] = [
     (
         "opi_target_list",
         &[
@@ -125,6 +125,23 @@ const MEMBERS: [(&str, &[&str]); 14] = [
             "next: integer|null",
             "stopped: null|string",
             "text: string",
+        ],
+    ),
+    (
+        "opi_debug_stack_trace",
+        &[
+            "ended_on_error: boolean",
+            "frames: array",
+            "frames[].function: string",
+            "frames[].inlined: boolean",
+            "frames[].location.column?: integer",
+            "frames[].location.file: string",
+            "frames[].location.line?: integer",
+            "frames[].location?: object",
+            "frames[].pc: string",
+            "frames[]: object",
+            "loaded: boolean",
+            "truncated: boolean",
         ],
     ),
 ];
@@ -293,6 +310,10 @@ async fn each_fixed_shape_success_is_structured_and_its_text_is_the_same_json() 
     checked
         .ok("opi_register_read", with(json!({"name": "pc"})))
         .await;
+    let elf = dir.path().join("firmware.elf");
+    std::fs::write(&elf, firmware()).unwrap();
+    let elf = json!({"elf": elf.to_str().unwrap()});
+    checked.ok("opi_debug_stack_trace", with(elf)).await;
     checked
         .ok(
             "opi_memory_read",

@@ -139,3 +139,39 @@ async fn after_an_overflow_the_server_subscribes_again_counts_the_gap_and_keeps_
     assert_eq!(seen.connections.load(Ordering::SeqCst), 1);
     assert!(mcp.close().await.success());
 }
+
+/// Events lost to the overflow may hide a flash, so a walk without elf
+/// is refused; the scripted hub answers no walk, so nothing was sent
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn after_an_overflow_a_walk_without_an_elf_is_refused_unsent() {
+    let seen = Arc::new(Seen::default());
+    let mut mcp = Mcp::at(&scripted_hub(Arc::clone(&seen)).await);
+    mcp.initialize().await;
+    // The event after the overflow comes once the gap is counted
+    let start = Instant::now();
+    while mcp.ok("opi_events_read", json!({})).await["events"]
+        .as_array()
+        .unwrap()
+        .is_empty()
+    {
+        assert!(
+            start.elapsed() < ANSWER_BOUND,
+            "no event after the overflow"
+        );
+        tokio::time::sleep(POLL).await;
+    }
+
+    let session = recovered(0)["params"]["session_id"].clone();
+    let result = mcp
+        .call("opi_debug_stack_trace", json!({"session_id": session}))
+        .await;
+    assert!(result.is_error(), "{}", result.0);
+    let failure = result.json();
+    let message = failure["message"].as_str().unwrap();
+    assert!(
+        message.starts_with("a flash by any client, or lost hub events"),
+        "{failure}"
+    );
+    assert_eq!(seen.subscribes.load(Ordering::SeqCst), 2);
+    assert!(mcp.close().await.success());
+}
