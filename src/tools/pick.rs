@@ -17,6 +17,9 @@ use crate::hub::{Hub, SessionGuard, raced};
 
 /// Argument a session choice names
 const SESSION_ID: &str = "session_id";
+/// Refusal of an open-only pick with no session open
+const NONE_OPEN: &str = "no session is open; attach with opi_session_attach and semihosting true";
+
 /// Argument a probe choice names on `opi_session_attach`
 const PROBE: &str = "probe";
 
@@ -42,6 +45,8 @@ pub(super) struct Pick<'a> {
     guard: Mutex<Option<SessionGuard>>,
     // Session a read resolved
     read: Mutex<Option<SessionId>>,
+    // Refusal when no session is open, None for a pick that attaches
+    none_open: Option<&'static str>,
 }
 
 impl Pick<'_> {
@@ -67,6 +72,15 @@ impl Pick<'_> {
             cancel,
             guard: Mutex::new(None),
             read: Mutex::new(None),
+            none_open: None,
+        }
+    }
+
+    /// Pick that takes an open session only, never attaches
+    pub(super) fn open_only(self) -> Self {
+        Self {
+            none_open: Some(NONE_OPEN),
+            ..self
         }
     }
 
@@ -174,6 +188,9 @@ impl Pick<'_> {
             Ok(Step::None) => Vec::new(),
             Err(controlled) => controlled,
         };
+        if let Some(refusal) = self.none_open {
+            return Err(Failure::argument(SESSION_ID, refusal));
+        }
         let Some(probes) = Box::pin(heard(self.cancel, poll, probes(self.hub))).await? else {
             return Ok(None);
         };

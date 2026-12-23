@@ -33,7 +33,12 @@ pub struct Hub {
     readers: Mutex<HashMap<(SessionId, u32), Arc<RttReader>>>,
     // Run with --read-only, so this server loads no debug info
     read_only: bool,
+    // Kept semihosting offset per session, its lock orders the reads
+    consoles: Mutex<HashMap<SessionId, Console>>,
 }
+
+/// Semihosting offset of a session, None before any read answered
+pub(crate) type Console = Arc<tokio::sync::Mutex<Option<u64>>>;
 
 #[derive(Debug)]
 struct Live {
@@ -118,6 +123,7 @@ impl Hub {
             sessions: Arc::new(Mutex::new(Sessions::default())),
             pick: tokio::sync::Mutex::new(()),
             readers: Mutex::new(HashMap::new()),
+            consoles: Mutex::new(HashMap::new()),
             read_only: false,
         }
     }
@@ -308,8 +314,28 @@ impl Hub {
             .is_some_and(|current| std::ptr::eq(Arc::as_ptr(current), reader))
     }
 
+    /// Semihosting offset of a session, made on first use
+    pub(crate) fn console_next(&self, session: SessionId) -> Console {
+        let mut consoles = self
+            .consoles
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Arc::clone(consoles.entry(session).or_default())
+    }
+
+    /// Forget the semihosting offset of a session
+    pub(crate) fn forget_console(&self, session: SessionId) {
+        self.consoles
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&session);
+    }
+
     /// Forget the readers of a session, free ones closed now
+    ///
+    /// Its semihosting offset goes too
     pub async fn forget_rtt(&self, session: SessionId) {
+        self.forget_console(session);
         let mut gone = Vec::new();
         self.readers().retain(|&(held, _), reader| {
             let keep = held != session;

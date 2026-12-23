@@ -186,7 +186,7 @@ pub const REMOVED: [&str; 7] = [
 ];
 
 /// All tools in docs/tools.md order
-pub const TOOLS: [&str; 26] = [
+pub const TOOLS: [&str; 27] = [
     "opi_hub_status",
     "opi_probe_list",
     "opi_target_list",
@@ -208,6 +208,7 @@ pub const TOOLS: [&str; 26] = [
     "opi_debug_run_until",
     "opi_elf_symbols",
     "opi_rtt_read",
+    "opi_semihosting_read",
     "opi_debug_stop_reason",
     "opi_debug_stack_trace",
     "opi_debug_run_to",
@@ -216,7 +217,7 @@ pub const TOOLS: [&str; 26] = [
 ];
 
 /// Read-only tools the client may run without asking
-pub const READ_TOOLS: [&str; 12] = [
+pub const READ_TOOLS: [&str; 13] = [
     "opi_hub_status",
     "opi_probe_list",
     "opi_target_list",
@@ -227,6 +228,7 @@ pub const READ_TOOLS: [&str; 12] = [
     "opi_debug_wait_halt",
     "opi_elf_symbols",
     "opi_rtt_read",
+    "opi_semihosting_read",
     "opi_debug_stop_reason",
     "opi_debug_stack_trace",
 ];

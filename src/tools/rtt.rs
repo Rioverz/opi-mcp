@@ -57,7 +57,7 @@ pub(super) struct RttReadArgs {
 /// Where a call starts, a byte offset or a word
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(untagged)]
-enum ReadFrom {
+pub(super) enum ReadFrom {
     Offset(u64),
     Word(ReadWord),
 }
@@ -70,7 +70,7 @@ impl Default for ReadFrom {
 
 #[derive(Debug, Clone, Copy, Default, Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum ReadWord {
+pub(super) enum ReadWord {
     #[default]
     Next,
     Oldest,
@@ -81,7 +81,7 @@ pub(super) fn default_read_bytes() -> usize {
     DEFAULT_READ_BYTES
 }
 
-fn from_schema(_: &mut SchemaGenerator) -> Schema {
+pub(super) fn from_schema(_: &mut SchemaGenerator) -> Schema {
     json_schema!({
         "anyOf": [
             {"type": "string", "enum": ["next", "oldest", "latest"]},
@@ -230,12 +230,7 @@ impl Gathered {
             self.stopped = Some(RttStopped::Epoch.into());
             return ControlFlow::Break(());
         }
-        let counted = match start {
-            Some(start) => usize::try_from(next.saturating_sub(start).saturating_sub(lost))
-                .unwrap_or(usize::MAX),
-            None => text.len(),
-        };
-        self.taken = self.taken.saturating_add(counted);
+        self.taken = self.taken.saturating_add(counted(start, next, lost, &text));
         if self.text.is_empty() {
             self.text = text;
         } else {
@@ -314,7 +309,7 @@ pub(super) struct Call {
 }
 
 /// Deadline after wait from now and the read end `READ_FLOOR` past it
-fn ends(wait: Duration) -> (Instant, Instant) {
+pub(super) fn ends(wait: Duration) -> (Instant, Instant) {
     let deadline = Instant::now() + wait;
     (deadline, deadline + READ_FLOOR)
 }
@@ -371,16 +366,32 @@ impl Call {
 
     /// First read start, None for a word with no known offset
     fn first(&self, last: Option<RttLast>) -> (RttFrom, Option<u64>) {
-        match (self.from, last) {
-            (ReadFrom::Offset(offset), _) => (RttFrom::Offset(offset), Some(offset)),
-            (ReadFrom::Word(ReadWord::Next), Some(last)) => {
-                (RttFrom::Offset(last.next), Some(last.next))
-            }
-            (ReadFrom::Word(ReadWord::Next), None) | (ReadFrom::Word(ReadWord::Oldest), _) => {
+        self.from.first(last.map(|last| last.next))
+    }
+}
+
+impl ReadFrom {
+    /// First read start from the kept offset, None for a word read
+    pub(super) fn first(self, next: Option<u64>) -> (RttFrom, Option<u64>) {
+        match (self, next) {
+            (Self::Offset(offset), _) => (RttFrom::Offset(offset), Some(offset)),
+            (Self::Word(ReadWord::Next), Some(next)) => (RttFrom::Offset(next), Some(next)),
+            (Self::Word(ReadWord::Next), None) | (Self::Word(ReadWord::Oldest), _) => {
                 (RttFrom::Word(RttFromWord::Oldest), None)
             }
-            (ReadFrom::Word(ReadWord::Latest), _) => (RttFrom::Word(RttFromWord::Latest), None),
+            (Self::Word(ReadWord::Latest), _) => (RttFrom::Word(RttFromWord::Latest), None),
         }
+    }
+}
+
+/// Bytes a reply counts against max bytes
+//   start is the read offset, None for a first word read
+pub(super) fn counted(start: Option<u64>, next: u64, lost: u64, text: &str) -> usize {
+    match start {
+        Some(start) => {
+            usize::try_from(next.saturating_sub(start).saturating_sub(lost)).unwrap_or(usize::MAX)
+        }
+        None => text.len(),
     }
 }
 

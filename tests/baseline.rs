@@ -12,8 +12,8 @@ use common::{
     HELD_READ_MS, HITS, IDLE_MS, LONG_WAIT_MS, MAIN_AT, Mcp, NEVER, NOWHERE, PC, RAM,
     SECOND_REGION_BASE, SHORT_WAIT_MS, TARGET, TICKS, TOOLS, TWO_PROBES, WAITING, WORD, attached,
     attached_id, drained, elf_bench, flash_on, golden, hub, merged, raw_image, rtt_rig,
-    rtt_rig_reading, scenario_chip, session_with_pc, shape, short_and_whole_attach, url,
-    user_file_hub, write_on,
+    rtt_rig_reading, rtt_rig_unattached, scenario_chip, session_with_pc, shape,
+    short_and_whole_attach, url, user_file_hub, write_on,
 };
 use serde_json::{Value, json};
 
@@ -88,6 +88,7 @@ async fn each_tool_result_matches_the_golden() {
     stop_info_at(&mut results, "alias", u64::from(HANDLER) + 3).await;
     stop_info_at(&mut results, "no symbol", NOWHERE).await;
     rtt(&mut results).await;
+    semihosting(&mut results).await;
     flood(&mut results).await;
     stop_first(&mut results).await;
     golden(RESULTS_GOLDEN, &results.text());
@@ -437,6 +438,17 @@ async fn rtt(results: &mut Results) {
         let ran = rig.mcp.ok("opi_flash_and_run", arguments).await;
         results.record("opi_flash_and_run", case, ran);
     }
+    assert!(rig.mcp.close().await.success());
+}
+
+/// Semihosting text of the first stream, before the exit
+async fn semihosting(results: &mut Results) {
+    let mut rig = rtt_rig_unattached(&["semihosting-console"], &[]).await;
+    let session = attached(&mut rig.mcp, json!({"semihosting": true})).await;
+    let read = json!({"session_id": session, "timeout_ms": 2000});
+    let text = rig.mcp.ok("opi_semihosting_read", read).await;
+    assert!(text.get("exit").is_none(), "{text}");
+    results.record("opi_semihosting_read", "text", text);
     assert!(rig.mcp.close().await.success());
 }
 

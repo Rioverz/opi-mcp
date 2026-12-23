@@ -28,15 +28,28 @@ pub(super) async fn attach(
         .send_change(cancel, |client| {
             let args = args.clone();
             async move {
-                let (_, result) = client
-                    .attach(
-                        &probe,
-                        args.target.as_deref(),
-                        args.transport,
-                        args.under_reset,
-                        args.speed_khz,
-                    )
-                    .await?;
+                let (probe, target) = (probe.as_str(), args.target.as_deref());
+                let (_, result) = if args.semihosting {
+                    client
+                        .attach_semihosting(
+                            probe,
+                            target,
+                            args.transport,
+                            args.under_reset,
+                            args.speed_khz,
+                        )
+                        .await?
+                } else {
+                    client
+                        .attach(
+                            probe,
+                            target,
+                            args.transport,
+                            args.under_reset,
+                            args.speed_khz,
+                        )
+                        .await?
+                };
                 Ok(result)
             }
         })

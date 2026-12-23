@@ -91,9 +91,9 @@ from the root of this repository, with `opi-mcp` on the `PATH` or its path in pl
 $ npx @modelcontextprotocol/inspector@2.20.0 --cli opi-mcp --allow-read evals -- --method tools/list
 ```
 
-A good answer is a JSON object whose `tools` array holds 26 tools, from `opi_hub_status` to `opi_flash_and_run`.
+A good answer is a JSON object whose `tools` array holds 27 tools, from `opi_hub_status` to `opi_flash_and_run`.
 Inspector may also print a `Schema portability` line that counts warnings. That line is Inspector's own note, not a
-failure: exit code 0 with 26 tools is the pass.
+failure: exit code 0 with 27 tools is the pass.
 
 ```console
 $ npx @modelcontextprotocol/inspector@2.20.0 --cli opi-mcp --allow-read evals -- --method tools/call \
