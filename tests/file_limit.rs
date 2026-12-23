@@ -2,31 +2,23 @@
 
 mod common;
 
-use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use common::{
     Frames, Mcp, NOTHING_SENT, RAM, ToolResult, assert_argument_refused, attached, flash_on, hub,
-    merged, relay_bench, write_on,
+    merged, relay_bench, rtt_hub, write_on,
 };
 use opi_hub::HubServerTask;
-use opi_protocol::{
-    FlashProgramParams, JSONRPC_VERSION, MAX_REQUEST_MESSAGE_BYTES, RpcId, RpcRequest,
-    UserFileAcceptance, UserFileCheck,
-};
+use opi_protocol::{UPLOAD_PIECE_BYTES, UploadAppendParams};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-/// Largest image file, written out, not the formula of the code
-const IMAGE_LIMIT: u64 = 12_579_840;
-/// Its base64 text
-const IMAGE_TEXT_LEN: usize = 16_773_120;
+/// The image limit before uploads (one request), written out; a file one byte over it now goes in pieces
+const OLD_IMAGE_LIMIT: usize = 12_579_840;
 /// Largest memory write, written out as well
 const WRITE_LIMIT: usize = 16_384;
 /// Large write whose hex digits still fit a stdin line
 const LARGE_WRITE: usize = 8_000_000;
-/// Longer than any chip name of the catalog
-const LONG_TARGET: usize = 256;
 
 /// Server behind the frame relay, its session and the image folder
 struct Bench {
@@ -38,11 +30,13 @@ struct Bench {
 }
 
 async fn bench() -> Bench {
+    bench_on(hub(&["success"]).await).await
+}
+
+/// Bench on the given hub
+async fn bench_on(hub: HubServerTask) -> Bench {
     let dir = tempfile::tempdir().unwrap();
-    let (hub, frames, mut mcp) = relay_bench(hub(&["success"]).await, |url| {
-        Mcp::reading(url, &[dir.path()])
-    })
-    .await;
+    let (hub, frames, mut mcp) = relay_bench(hub, |url| Mcp::reading(url, &[dir.path()])).await;
     let session = attached(&mut mcp, json!({})).await;
     Bench {
         dir,
@@ -53,11 +47,15 @@ async fn bench() -> Bench {
     }
 }
 
-/// Raw image of the size, its bytes zero and sparse on disk
-fn sized_image(folder: &Path, size: u64) -> PathBuf {
-    let path = folder.join("sized.bin");
-    File::create(&path).unwrap().set_len(size).unwrap();
-    path
+/// Raw image of the size whose bytes differ piece to piece, and the bytes
+fn patterned_image(folder: &Path, size: usize) -> (PathBuf, Vec<u8>) {
+    let path = folder.join("patterned.bin");
+    // 251 is prime, so no piece of 1 MiB repeats the one before
+    let bytes: Vec<u8> = (0..size)
+        .map(|at| u8::try_from(at % 251).unwrap())
+        .collect();
+    std::fs::write(&path, &bytes).unwrap();
+    (path, bytes)
 }
 
 fn hex_of(bytes: usize) -> String {
@@ -108,78 +106,103 @@ fn message(result: &ToolResult) -> String {
     result.json()["message"].as_str().unwrap().to_owned()
 }
 
+/// Over the old one-request limit, both flash tools send the image to a real opi-hub
+/// by upload, in ordered pieces that rebuild the file, name the upload in `flash.program`, and discard it after
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_image_one_byte_over_the_limit_is_refused_unsent_and_control_is_kept() {
-    let mut bench = bench().await;
-    let image = sized_image(bench.dir.path(), IMAGE_LIMIT + 1);
+async fn an_image_over_the_old_limit_goes_up_in_pieces_is_flashed_and_discarded() {
+    // The rtt scenario has an RTT block, so opi_flash_and_run's read after the flash succeeds too
+    let mut bench = bench_on(rtt_hub(&["rtt"]).await).await;
+    let (image, bytes) = patterned_image(bench.dir.path(), OLD_IMAGE_LIMIT + 1);
     for (tool, extra) in [
         ("opi_flash_program", json!({})),
         ("opi_flash_and_run", json!({"timeout_ms": 1_000})),
     ] {
         let mark = bench.frames.mark();
         let arguments = merged(flash_on(json!(bench.session), &image, None), &extra);
-        let refused = bench.mcp.call(tool, arguments).await;
-        assert_argument_refused(&refused, "path");
+        let flashed = bench.mcp.call(tool, arguments).await;
+        assert!(!flashed.is_error(), "{tool}: {}", flashed.0);
+
+        let sent = bench.frames.since(mark);
+        let at = |method: &str| sent.iter().position(|sent| sent == method);
+        let (created, program, discarded) = (
+            at("upload.create"),
+            at("flash.program"),
+            at("upload.discard"),
+        );
+        assert!(
+            created.is_some() && created < program && program < discarded,
+            "{tool}: {sent:?}"
+        );
         assert_eq!(
-            message(&refused),
-            format!(
-                "argument `path`: the file is 12579841 bytes, \
-                 over the 12579840-byte limit{NOTHING_SENT}"
-            ),
+            sent.iter().filter(|sent| *sent == "upload.create").count(),
+            1,
+            "{tool}: {sent:?}"
+        );
+
+        let pieces: Vec<UploadAppendParams> = bench
+            .frames
+            .params_since(mark, "upload.append")
+            .into_iter()
+            .map(|params| serde_json::from_value(params).unwrap())
+            .collect();
+        assert_eq!(
+            pieces.len(),
+            (OLD_IMAGE_LIMIT + 1).div_ceil(UPLOAD_PIECE_BYTES),
             "{tool}"
         );
-        bench.assert_still_in_control(mark).await;
+        let upload = pieces[0].upload_id;
+        let mut rebuilt = Vec::new();
+        for piece in &pieces {
+            assert_eq!(piece.upload_id, upload, "{tool}");
+            assert_eq!(piece.offset, rebuilt.len() as u64, "{tool}");
+            assert!(piece.data.len() <= UPLOAD_PIECE_BYTES, "{tool}");
+            rebuilt.extend_from_slice(&piece.data);
+        }
+        assert!(
+            rebuilt == bytes,
+            "{tool}: the pieces do not rebuild the file"
+        );
+
+        let programs = bench.frames.params_since(mark, "flash.program");
+        assert_eq!(programs.len(), 1, "{tool}");
+        assert_eq!(
+            programs[0]["upload"],
+            json!(upload.0),
+            "{tool}: {}",
+            programs[0]
+        );
+        assert!(
+            programs[0].get("image").is_none(),
+            "{tool}: the image went inline too"
+        );
+        let discards = bench.frames.params_since(mark, "upload.discard");
+        assert_eq!(discards.len(), 1, "{tool}");
+        assert_eq!(discards[0]["upload_id"], json!(upload.0), "{tool}");
+        // The scripted worker reports the staged file's length
+        let report = flashed.json();
+        let written = report
+            .get("bytes_written")
+            .or_else(|| report.pointer("/flash/bytes_written"));
+        assert_eq!(
+            written,
+            Some(&json!(OLD_IMAGE_LIMIT + 1)),
+            "{tool}: {report}"
+        );
+        if tool == "opi_flash_program" {
+            bench.assert_connection_kept(mark);
+        } else {
+            // opi_flash_and_run's RTT reader has its own connection after the flash; the upload and
+            // the flash stay on the first one
+            let before_read = &sent[..discarded.unwrap()];
+            for method in ["hub.negotiate", "session.attach", "session.acquire_control"] {
+                assert!(
+                    !before_read.iter().any(|sent| sent == method),
+                    "{tool}: {method}: {sent:?}"
+                );
+            }
+        }
     }
     assert!(bench.mcp.close().await.success());
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_image_of_exactly_the_limit_reaches_the_hub_and_is_flashed() {
-    let mut bench = bench().await;
-    let image = sized_image(bench.dir.path(), IMAGE_LIMIT);
-    let mark = bench.frames.mark();
-    let flashed = bench
-        .mcp
-        .ok(
-            "opi_flash_program",
-            flash_on(json!(bench.session), &image, None),
-        )
-        .await;
-    assert_eq!(flashed["bytes_written"], IMAGE_LIMIT, "{flashed}");
-    let programs = bench.frames.params_since(mark, "flash.program");
-    assert_eq!(programs.len(), 1);
-    let text = programs[0]["image"].as_str().unwrap();
-    assert_eq!(text.len(), IMAGE_TEXT_LEN);
-    bench.assert_connection_kept(mark);
-    assert!(bench.mcp.close().await.success());
-}
-
-/// Every member as long as it gets, encoded as opi-client encodes it
-#[test]
-fn the_longest_flash_request_at_the_image_limit_fits_one_message() {
-    let params = FlashProgramParams {
-        session_id: serde_json::from_value(json!("sess-0123456789abcdef0123456789abcdef")).unwrap(),
-        client_id: Some("opi-mcp".to_owned()),
-        format: opi_protocol::ImageFormat::Raw,
-        image: Some(vec![0xff; usize::try_from(IMAGE_LIMIT).unwrap()]),
-        upload: None,
-        base_address: Some(u64::MAX),
-        verify: Some(false),
-        accept_failed_checks: Some(UserFileAcceptance {
-            target: "T".repeat(LONG_TARGET),
-            checks: UserFileCheck::ALL.to_vec(),
-        }),
-    };
-    let request = RpcRequest {
-        jsonrpc: JSONRPC_VERSION.to_owned(),
-        id: RpcId::Number(i64::MAX),
-        method: "flash.program".to_owned(),
-        params: Some(serde_json::to_value(params).unwrap()),
-        start_within_ms: Some(u64::MAX),
-    };
-    let length = serde_json::to_string(&request).unwrap().len();
-    assert!(length > IMAGE_TEXT_LEN, "{length}");
-    assert!(length <= MAX_REQUEST_MESSAGE_BYTES, "{length}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -228,14 +251,19 @@ async fn the_descriptions_state_the_limits_and_no_old_one() {
     let mut bench = bench().await;
     let tools = bench.mcp.tools().await;
     for (tool, stated) in [
-        ("opi_flash_program", "about 12 MiB"),
-        ("opi_flash_and_run", "about 12 MiB"),
-        ("opi_memory_write", "at most 16384 bytes"),
+        ("opi_flash_program", None),
+        ("opi_flash_and_run", None),
+        ("opi_memory_write", Some("at most 16384 bytes")),
     ] {
         let tool = common::tool_named(&tools, tool);
         let description = tool["description"].as_str().unwrap();
-        assert!(description.contains(stated), "{description}");
-        assert!(!description.contains("64 MiB"), "{description}");
+        if let Some(stated) = stated {
+            assert!(description.contains(stated), "{description}");
+        }
+        // The image limit went with uploads; neither old text is left
+        for old in ["64 MiB", "about 12 MiB"] {
+            assert!(!description.contains(old), "{description}");
+        }
     }
     assert!(bench.mcp.close().await.success());
 }

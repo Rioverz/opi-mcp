@@ -242,8 +242,8 @@ const SPECS: [Spec; 25] = [
     Spec {
         name: "opi_flash_program",
         description: "Programs the target's flash from a local image file. The file must be \
-                      inside the folders the server was started with (--allow-read), no \
-                      larger than about 12 MiB, and fit its format: an elf image starts with \
+                      inside the folders the server was started with (--allow-read) and \
+                      fit its format: an elf image starts with \
                       the ELF magic, a hex image with ':' after any white space, and a raw \
                       image must be a file named .bin. Format raw needs base_address, a number or a 0x hex string; \
                       affected_address comes back as 0x hex. The result's outcome is verified \
@@ -401,7 +401,7 @@ const SPECS: [Spec; 25] = [
     },
     Spec {
         name: "opi_flash_and_run",
-        description: "Flashes as opi_flash_program (its arguments, image up to about 12 MiB; the \
+        description: "Flashes as opi_flash_program (its arguments, image of any size; the \
                       reset after the write runs the image), then reads RTT text of the epochs after the flash only: as \
                       opi_rtt_read (max_bytes, idle_ms), or with text until it shows (halt true: \
                       halts on it). timeout_ms counts from the flash's answer. Returns \

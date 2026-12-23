@@ -313,5 +313,15 @@
     "reason": null,
     "target_state_uncertain": false,
     "timeout_ms": "number"
+  },
+  "unsent": {
+    "action": "retry_later",
+    "case": "the link dropped before the whole image reached opi-hub",
+    "detail": "null",
+    "message": "string",
+    "note": "string",
+    "origin": null,
+    "reason": null,
+    "target_state_uncertain": false
   }
 }

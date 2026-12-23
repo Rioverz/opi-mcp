@@ -66,6 +66,8 @@ pub(super) async fn read_image(
 enum Sent {
     Programmed(FlashResult),
     EraseFailed(Failure),
+    /// Cancelled once the upload was done, before any erase
+    Cancelled,
 }
 
 /// Program guarded image as `opi_flash_program`, None if cancelled first
@@ -88,12 +90,21 @@ pub(super) async fn program(
     let base_address = args.base_address.map(|Address(address)| address);
     let token = args.erase.then(|| guarded.erase_token()).transpose()?;
     let erased = AtomicBool::new(false);
+    let uploaded = AtomicBool::new(false);
     let sent = hub
         .send_change(cancel, |client| {
             let acceptance = guarded.acceptance.clone();
             let erased = &erased;
+            let uploaded = &uploaded;
             async move {
                 let session = client.session(session_id);
+                // In pieces before any erase, so a failed send changes nothing
+                let upload = client.upload(image.as_slice()).await?;
+                uploaded.store(true, Ordering::Relaxed);
+                if cancel.is_cancelled() {
+                    upload.discard().await.ok();
+                    return Ok(Sent::Cancelled);
+                }
                 if let Some(token) = token {
                     let acceptance = acceptance.clone();
                     let erase = async |session: Session<'_>| match acceptance {
@@ -106,20 +117,28 @@ pub(super) async fn program(
                     };
                     let result = watched(session, progress, erase).await?;
                     if let Some(failure) = erase_stop(result) {
+                        upload.discard().await.ok();
                         return Ok(Sent::EraseFailed(failure));
                     }
                     erased.store(true, Ordering::Relaxed);
                 }
+                let held = &upload;
                 let program = async |session: Session<'_>| match acceptance {
                     Some(acceptance) => {
                         session
-                            .program_accepted(format, image, base_address, verify, acceptance)
+                            .program_upload_accepted(format, held, base_address, verify, acceptance)
                             .await
                     }
-                    None => session.program(format, image, base_address, verify).await,
+                    None => {
+                        session
+                            .program_upload(format, held, base_address, verify)
+                            .await
+                    }
                 };
-                let result = watched(session, progress, program).await?;
-                Ok(Sent::Programmed(result))
+                let result = watched(session, progress, program).await;
+                // A failed discard is left: opi-hub drops the upload at disconnect
+                upload.discard().await.ok();
+                Ok(Sent::Programmed(result?))
             }
         })
         .await;
@@ -127,8 +146,9 @@ pub(super) async fn program(
     let flashed = match sent {
         Ok(Some(Sent::Programmed(flashed))) => flashed,
         Ok(Some(Sent::EraseFailed(failure))) => return Err(failure),
-        Ok(None) => return Ok(None),
+        Ok(Some(Sent::Cancelled) | None) => return Ok(None),
         Err(failure) => {
+            let failure = unsent(failure, uploaded.load(Ordering::Relaxed));
             let failure = hub.refused(failure, session_id);
             let failure = allowed.refused(hub, guarded, failure, cancel).await;
             return Err(after_erase(failure, erased));
@@ -177,6 +197,17 @@ fn after_erase(failure: Failure, erased: bool) -> Failure {
         failure.noted(ERASED_NOTE)
     } else {
         failure
+    }
+}
+
+/// A drop, stop or timeout in the upload, which changed nothing
+///
+/// An opi-hub refusal keeps its own data
+fn unsent(failure: Failure, uploaded: bool) -> Failure {
+    if uploaded || matches!(failure, Failure::Client(ClientError::Hub { .. })) {
+        failure
+    } else {
+        Failure::Unsent(Box::new(failure))
     }
 }
 

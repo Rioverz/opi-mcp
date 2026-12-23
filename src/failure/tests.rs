@@ -764,7 +764,7 @@ fn a_tool_read_only_mode_hides_is_a_setup_step_for_a_person() {
 const ERRORS_GOLDEN: &str = "tests/golden/errors.json";
 
 /// View arms of the error golden
-const VIEW_ARMS: usize = 28;
+const VIEW_ARMS: usize = 29;
 
 /// Most time the one-shot stub hub may take
 const STUB_BOUND: Duration = Duration::from_secs(5);
@@ -841,6 +841,7 @@ fn entry(failure: &Failure) -> &'static str {
         Failure::ReadOnly(_) => "read_only",
         Failure::Busy(_) => "busy",
         Failure::OutcomeUncertain(_) => "outcome_uncertain",
+        Failure::Unsent(_) => "unsent",
     }
 }
 
@@ -1018,6 +1019,11 @@ fn own_samples() -> Vec<(&'static str, &'static str, Failure)> {
             "outcome_uncertain",
             "a change on the session ended with its outcome unknown",
             Failure::OutcomeUncertain("opi_flash_program"),
+        ),
+        (
+            "unsent",
+            "the link dropped before the whole image reached opi-hub",
+            Failure::Unsent(Box::new(Failure::Lost)),
         ),
         ("flash.readback", "flash readback differs", flash(None)),
         (

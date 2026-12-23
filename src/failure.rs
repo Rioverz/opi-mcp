@@ -23,6 +23,10 @@ pub const HELD_BEFORE_A_DROP: &str = "the connection to opi-hub was lost after t
 pub const PICK_AGAIN: &str = "this server no longer holds this session: it is gone, detached \
      or controlled by another client. The next call without session_id picks again.";
 
+/// Note on a failure before the image was all at opi-hub
+pub const UNSENT_NOTE: &str = "the image did not all reach opi-hub, so nothing was erased or \
+     written on the target";
+
 /// Note on a program failure that came after the main flash erase
 pub const ERASED_NOTE: &str = "the main flash was erased before this failure";
 
@@ -167,6 +171,8 @@ pub enum Failure {
     Busy(&'static str),
     /// Session target state unknown after a change until a read answers
     OutcomeUncertain(&'static str),
+    /// Drop, stop or timeout before a change reached the target
+    Unsent(Box<Failure>),
 }
 
 impl Failure {
@@ -300,6 +306,7 @@ impl Failure {
             }
             Self::AfterADrop(failure) => return with_note(failure, HELD_BEFORE_A_DROP),
             Self::Noted(failure, note) => return with_note(failure, note),
+            Self::Unsent(failure) => return unsent_members(failure, self.judged()),
             Self::HaltFirst(failure) => return failure.members_json(),
             Self::AfterFlash { failure, flash } => {
                 let mut members = failure.members_json();
@@ -494,6 +501,7 @@ impl Failure {
             )) => (ErrorAction::FixSetup, false),
             Self::TimedOut { .. }
             | Self::Busy(_)
+            | Self::Unsent(_)
             | Self::Client(
                 ClientError::HubStopped(_) | ClientError::Access(AccessError::Refused { .. }),
             ) => (ErrorAction::RetryLater, false),
@@ -535,6 +543,7 @@ impl Failure {
             Self::AfterADrop(failure)
             | Self::Noted(failure, _)
             | Self::HaltFirst(failure)
+            | Self::Unsent(failure)
             | Self::AfterFlash { failure, .. }
             | Self::AfterMatch { failure, .. }
             | Self::CheckFailed { failure, .. } => failure.hub_data(),
@@ -647,6 +656,18 @@ fn with_note(failure: &Failure, note: &str) -> Value {
     };
     members.insert("note".to_owned(), json!(note));
     Value::Object(members)
+}
+
+/// Members of an unsent upload, with its own action and flag
+///
+/// The inner drop or stop judged a flash that never began
+fn unsent_members(failure: &Failure, (action, uncertain): (ErrorAction, bool)) -> Value {
+    let mut members = with_note(failure, UNSENT_NOTE);
+    if let Value::Object(members) = &mut members {
+        members.insert("action".to_owned(), json!(action));
+        members.insert("target_state_uncertain".to_owned(), json!(uncertain));
+    }
+    members
 }
 
 /// Text of an action, one arm per word

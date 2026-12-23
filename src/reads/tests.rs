@@ -169,10 +169,10 @@ fn the_bound_passes_exactly_the_limit_and_refuses_one_byte_more() {
 
 #[test]
 fn each_kind_owns_its_limit() {
-    assert_eq!(MAX_IMAGE_FILE_BYTES, 12_579_840);
     assert_eq!(MAX_ELF_FILE_BYTES, 256 * 1024 * 1024);
+    // An image goes up in pieces, so it has no limit
     for format in [ImageFormat::Elf, ImageFormat::Hex, ImageFormat::Raw] {
-        assert_eq!(FileKind::Image(format).limit(), MAX_IMAGE_FILE_BYTES);
+        assert_eq!(FileKind::Image(format).limit(), u64::MAX);
     }
     assert_eq!(FileKind::SymbolElf.limit(), MAX_ELF_FILE_BYTES);
 }
