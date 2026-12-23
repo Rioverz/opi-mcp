@@ -35,9 +35,10 @@ async fn assert_refused(mcp: &mut Mcp, tool: &str, arguments: Value) {
     assert_eq!(failure["message"], format!("{tool}{REFUSED}"), "{failure}");
     assert_eq!(failure["action"], "fix_setup", "{failure}");
     assert_eq!(failure["target_state_uncertain"], false, "{failure}");
-    for member in ["reason", "origin", "detail"] {
+    for member in ["reason", "origin"] {
         assert!(failure[member].is_null(), "{member}: {failure}");
     }
+    assert!(failure.get("detail").is_none(), "{failure}");
     assert_eq!(failure["next_step"], FIX_SETUP, "{failure}");
 }
 

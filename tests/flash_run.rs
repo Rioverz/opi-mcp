@@ -376,6 +376,9 @@ async fn fails_after_the_flash(extra: &Value) {
         assert_eq!(error[member], read[member], "{member}: {error}");
     }
     assert_eq!(error["data"]["code"], "rtt_not_found", "{error}");
+    let detail = &read["data"]["detail"];
+    assert!(detail.is_string(), "{read}");
+    assert_eq!(&error["data"]["detail"], detail, "{error}");
     let step = error["next_step"].as_str().unwrap_or_default();
     assert!(
         step.contains("opi_rtt_read") && step.contains("control block"),

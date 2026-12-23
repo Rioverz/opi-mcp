@@ -16,8 +16,8 @@ How a failed tool call looks and what an agent should do next. Read this page wh
 A failed tool is an error result (`isError: true`) whose `structuredContent` is a JSON object and whose
 text is the same JSON. An opi-hub refusal keeps the hub's `code`, `message` and `data` as sent and adds
 the error view: `reason`, `action`,
-`target_state_uncertain` and `origin`, taken from `data`, null when absent. The hub's detail text is in
-`data.detail` and is not repeated at the top level. The hub's error table lists each reason's `data` members. A hub error whose
+`target_state_uncertain` and `origin`, taken from `data`, null when absent. The hub's detail text, when it sent one, is
+in `data.detail` and is not repeated at the top level; `data` itself can be null. The hub's error table lists each reason's `data` members. A hub error whose
 `data` does not read, or lacks `action` or `target_state_uncertain`, reads `action` `stop` with
 `target_state_uncertain` true; an action word this server does not know reads `stop`, the word kept in
 `data`. A flash whose readback differs, or whose outcome this server does not know, is an error result
