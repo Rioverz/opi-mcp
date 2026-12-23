@@ -705,7 +705,12 @@ fn timeout(timeout_ms: u64) -> Result<Duration, Failure> {
 }
 
 fn transport_schema(_: &mut SchemaGenerator) -> Schema {
-    let transports = names(&[TargetTransport::Swd, TargetTransport::Jtag]);
+    let transports = names(&[
+        TargetTransport::Swd,
+        TargetTransport::Jtag,
+        TargetTransport::Cjtag,
+        TargetTransport::CjtagShort,
+    ]);
     json_schema!({"type": "string", "enum": transports})
 }
 

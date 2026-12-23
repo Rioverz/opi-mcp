@@ -26,7 +26,7 @@ debugging, RTT and session tools have their own pages, linked below.
 | `opi_probe_list` | optional `detail` | read-only |
 | `opi_target_list` | optional `query`, `limit` (1 to 200), `offset` | read-only |
 | `opi_session_list` | optional `detail` | read-only |
-| `opi_session_attach` | optional `probe` (the one available probe when left out), `target`, `transport` (`swd`, `jtag`), `under_reset`, `speed_khz` (probe clock in kHz; opi-hub refuses 0 and a clock it cannot set; the answer's `status.speed_khz` is the clock the session holds), `detail` | not destructive |
+| `opi_session_attach` | optional `probe` (the one available probe when left out), `target`, `transport` (`swd`, `jtag`, `cjtag`, `cjtag_short`; a probe that cannot drive cJTAG refuses with `transport_select_failed`, so use `jtag` or `swd` then; cJTAG is not yet tested on a cJTAG target), `under_reset`, `speed_khz` (probe clock in kHz; opi-hub refuses 0 and a clock it cannot set; the answer's `status.speed_khz` is the clock the session holds), `detail` | not destructive |
 | `opi_session_acquire` | `session_id` | not destructive; idempotent |
 | `opi_session_detach` | `session_id` | not destructive; idempotent |
 | `opi_debug_halt` | `session_id` (optional), optional `timeout_ms` (the probe's wait for the halt; the hub's limit) | not destructive; idempotent |

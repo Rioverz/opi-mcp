@@ -215,10 +215,12 @@
         },
         "transport": {
           "default": null,
-          "description": "swd or jtag; opi-hub's default when left out.",
+          "description": "swd, jtag, cjtag or cjtag_short; opi-hub's default when left out. A probe that cannot drive cJTAG refuses (transport_select_failed); use jtag or swd then.",
           "enum": [
             "swd",
-            "jtag"
+            "jtag",
+            "cjtag",
+            "cjtag_short"
           ],
           "type": "string"
         },

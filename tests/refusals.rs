@@ -348,3 +348,51 @@ async fn every_tool_refuses_an_unknown_member_before_any_hub_contact() {
     assert_eq!(again.json()["argument"], "bogus", "{}", again.0);
     assert!(mcp.close().await.success());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn attach_sends_each_cjtag_form_and_returns_the_probes_refusal() {
+    let hub = hub(&["success"]).await;
+    let mut mcp = Mcp::at(&url(&hub));
+    mcp.initialize().await;
+    // The scripted probe cannot drive cJTAG and names the form it was asked for
+    for (transport, form) in [("cjtag", "cJTAG"), ("cjtag_short", "cJTAG (Short OAC)")] {
+        let result = mcp
+            .call(
+                "opi_session_attach",
+                json!({"probe": PROBE, "target": TARGET, "transport": transport}),
+            )
+            .await;
+        assert!(result.is_error(), "{transport}: {}", result.0);
+        let error = result.json();
+        assert_eq!(
+            error["data"]["code"],
+            WorkerErrorCode::TransportSelectFailed.as_str(),
+            "{transport}: {error}"
+        );
+        assert!(
+            result
+                .text()
+                .contains(&format!("The probe does not support the {form} protocol.")),
+            "{transport}: {}",
+            result.0
+        );
+    }
+    assert!(mcp.close().await.success());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn attach_refuses_a_transport_spelled_other_than_its_wire_name() {
+    let mut mcp = Mcp::at(&dead_url());
+    mcp.initialize().await;
+    for transport in ["cJTAG", "cjtag-short"] {
+        refused(
+            &mut mcp,
+            "opi_session_attach",
+            json!({"probe": PROBE, "target": TARGET, "transport": transport}),
+            "transport",
+            "unknown variant",
+        )
+        .await;
+    }
+    assert!(mcp.close().await.success());
+}

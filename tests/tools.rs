@@ -87,14 +87,18 @@ async fn each_tool_says_whether_it_only_reads_and_whether_it_may_destroy() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_attach_schema_names_the_two_transports() {
+async fn the_attach_schema_names_the_four_transports() {
     let mut mcp = Mcp::at(&dead_url());
     mcp.initialize().await;
     let tools = mcp.tools().await;
     let attach = tool_named(&tools, "opi_session_attach");
     let transport = &attach["inputSchema"]["properties"]["transport"];
     assert_eq!(transport["type"], "string", "{transport}");
-    assert_eq!(transport["enum"], json!(["swd", "jtag"]), "{transport}");
+    assert_eq!(
+        transport["enum"],
+        json!(["swd", "jtag", "cjtag", "cjtag_short"]),
+        "{transport}"
+    );
     assert!(mcp.close().await.success());
 }
 

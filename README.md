@@ -14,7 +14,7 @@ The [glossary](https://github.com/Rioverz/opi-hub/blob/main/docs/glossary.md) de
 
 ## What it does
 
-- Lists probes and targets, and attaches a session to a chip over SWD or JTAG.
+- Lists probes and targets, and attaches a session to a chip over SWD, JTAG or cJTAG.
 - Halts, resets and runs the core, sets hardware breakpoints, and waits for a halt or for a memory word to reach a
   value ([debugging](docs/debugging.md)).
 - Reads registers, reads and writes memory, and looks up symbols in your ELF file.
@@ -148,6 +148,7 @@ OPI.
   ([opi_flash_and_run](docs/tools.md#opi_flash_and_run)).
 - JTAG is tested on Arm Cortex-M4 (STM32F446, at 1 MHz) and Cortex-M7 (STM32H743, at 1, 4 and
   12 MHz) with our in-house CMSIS-DAP probe. No commercial probe has been tested on JTAG yet.
+- cJTAG is not yet tested on a cJTAG target. A probe that cannot drive cJTAG refuses the attach.
 
 ## More
 
