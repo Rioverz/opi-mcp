@@ -220,6 +220,17 @@ async fn an_ended_reading_of_a_forgotten_reader_closes_its_connection() {
 }
 
 #[tokio::test]
+async fn a_forgotten_session_keeps_no_semihosting_offset() {
+    let (_seen, hub) = stub_hub().await;
+    *hub.console_next(session()).lock().await = Some(7);
+    hub.forget_rtt(session()).await;
+    assert_eq!(*hub.console_next(session()).lock().await, None);
+    *hub.console_next(session()).lock().await = Some(7);
+    hub.forget_console(session());
+    assert_eq!(*hub.console_next(session()).lock().await, None);
+}
+
+#[tokio::test]
 async fn an_rtt_read_answers_a_stop_word_it_does_not_know_with_its_text() {
     let (seen, hub) = stub_hub().await;
     seen.unknown_stop.store(true, Ordering::SeqCst);

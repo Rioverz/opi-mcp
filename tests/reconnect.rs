@@ -1372,6 +1372,17 @@ fn session_shapes() -> Vec<Fixed> {
             ),
             r#"{"attached":true,"epoch":1,"lost":2,"next":7,"stopped":"idle","text":"tick 0\n"}"#,
         ),
+        fixed(
+            "opi_semihosting_read",
+            on(&json!({"timeout_ms": 1000, "idle_ms": 300})),
+            (
+                "semihosting.read",
+                json!({"text": "hi\n", "stream": "stdout", "next": 3, "lost": 2,
+                    "unsupported": 1, "exit": {"success": false, "reason": 131_107,
+                    "exit_status": 1}, "stopped": "idle"}),
+            ),
+            r#"{"exit":{"exit_status":1,"reason":131107,"success":false},"lost":2,"next":3,"stopped":"idle","stream":"stdout","text":"hi\n","unsupported":1}"#,
+        ),
     ]
 }
 

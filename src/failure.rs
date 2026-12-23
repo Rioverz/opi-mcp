@@ -104,6 +104,15 @@ const NEEDS_LOAD_STEP: &str = "this server runs read-only (--read-only) and load
      a client that may load must load it (opi stack --elf, or this tool on a server without \
      --read-only), then call this tool again without elf";
 
+/// opi-hub refusal text of a session attached without semihosting
+//   The hub gives it no data code, so the text is matched
+const SEMIHOSTING_OFF: &str = "semihosting is off for this session";
+
+/// Step of that refusal, on the read
+const SEMIHOSTING_STEP: &str = "semihosting is set when a session starts: opi_session_detach \
+     (this ends the session for every client), then opi_session_attach with semihosting true, \
+     then opi_debug_reset";
+
 /// Step of a hub refusal by its reason, before the step of the action
 const REASON_STEPS: [(HubStateReason, &str); 4] = [
     (HubStateReason::ProbeInSession, IN_SESSION_STEP),
@@ -427,6 +436,9 @@ impl Failure {
         if let Self::Reflashed = self {
             return REFLASHED_STEP.to_owned();
         }
+        if semihosting_off(self.inner()) {
+            return SEMIHOSTING_STEP.to_owned();
+        }
         if let Some(step) = reason_step_of(self.inner()) {
             return step.to_owned();
         }
@@ -625,6 +637,15 @@ fn not_halted(failure: &Failure) -> bool {
 fn no_debug_info(failure: &Failure) -> bool {
     matches!(failure, Failure::Client(error)
         if coded(error, WorkerErrorCode::NoDebugInfo.as_str()))
+}
+
+/// opi-hub `-32602` refusal of a session attached without semihosting
+fn semihosting_off(failure: &Failure) -> bool {
+    matches!(failure, Failure::Client(ClientError::Hub {
+            code: ErrorCode::InvalidParams,
+            message,
+            ..
+        }) if message == SEMIHOSTING_OFF)
 }
 
 /// opi-hub refused the session as unknown or detached

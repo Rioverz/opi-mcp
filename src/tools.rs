@@ -13,6 +13,7 @@ mod results;
 mod rtt;
 mod run_to;
 mod run_to_text;
+mod semihosting;
 mod session;
 mod short;
 mod stack;
@@ -119,7 +120,7 @@ fn output<T: JsonSchema + 'static>() -> Arc<JsonObject> {
     Arc::new(root)
 }
 
-const SPECS: [Spec; 26] = [
+const SPECS: [Spec; 27] = [
     Spec {
         name: "opi_hub_status",
         description: "opi-hub's status: its API and opi-hub versions, its endpoint, and its logging \
@@ -358,6 +359,20 @@ const SPECS: [Spec; 26] = [
         output: Some(output::<rtt::Gathered>),
     },
     Spec {
+        name: semihosting::TOOL,
+        description: "Text the firmware printed through semihosting, as an observer that never \
+                      takes control; the session must be attached with semihosting true. One \
+                      stream (stdout or stderr) per answer; stopped epoch means the next text is \
+                      of the other. from, max_bytes, idle_ms and timeout_ms work as in \
+                      opi_rtt_read. unsupported counts calls OPI does not serve. exit is set once \
+                      the firmware exited: the core stays halted, and success true is a pass. \
+                      After an exit, read until text is empty.",
+        effect: Effect::Read,
+        idempotent: false,
+        schema: schema::<semihosting::ReadArgs>,
+        output: Some(output::<semihosting::Console>),
+    },
+    Spec {
         name: "opi_debug_stop_reason",
         description: "Where the halted target stopped, in one call: halted, stop_reason, pc as \
                       0x hex and a one-line summary. With elf, the ELF you flashed, inside the \
@@ -546,7 +561,13 @@ pub async fn call(
     progress: &Progress,
 ) -> Option<CallToolResult> {
     let spec = spec(name)?;
-    let pick = &Pick::new(hub, spec.effect, spec.name, cancel);
+    let pick = Pick::new(hub, spec.effect, spec.name, cancel);
+    // An attach this read made could never serve it
+    let pick = &if spec.name == semihosting::TOOL {
+        pick.open_only()
+    } else {
+        pick
+    };
     let (outcome, sent) = sent_in(Box::pin(progress.during(run(
         hub, pick, folders, allowed, name, arguments, cancel, progress,
     ))))
@@ -632,6 +653,7 @@ async fn run(
         }
         "opi_elf_symbols" => symbols::elf_symbols(folders, arguments).await,
         "opi_rtt_read" => rtt::read(hub, pick, arguments, cancel, progress).await,
+        semihosting::TOOL => semihosting::read(hub, pick, arguments, cancel, progress).await,
         "opi_debug_stop_reason" => stop::stop_info(hub, pick, folders, arguments, cancel).await,
         stack::TOOL => Box::pin(stack::stack_trace(hub, pick, folders, arguments, cancel)).await,
         "opi_debug_run_to" => {

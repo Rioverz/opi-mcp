@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 use super::{ToolResult, type_name};
 
 /// Tools whose success is typed, the other tools answer text only
-pub const TYPED_TOOLS: [&str; 15] = [
+pub const TYPED_TOOLS: [&str; 16] = [
     "opi_target_list",
     "opi_session_acquire",
     "opi_session_detach",
@@ -28,6 +28,7 @@ pub const TYPED_TOOLS: [&str; 15] = [
     "opi_breakpoint_clear",
     "opi_rtt_read",
     "opi_debug_stack_trace",
+    "opi_semihosting_read",
 ];
 
 /// Dialect a tool schema names

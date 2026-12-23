@@ -21,6 +21,8 @@ server then picks the session, in this order:
 3. else the one probe whose `connection_state` is `available`: the server attaches to it with no
    target, so the hub identifies the target. A changing tool attaches with control, as
    `opi_session_attach` does; a read-only tool attaches only to watch and takes no control.
+   `opi_semihosting_read` stops before this step: it is refused with a pointer to `opi_session_attach`
+   with `semihosting` true, since a session made here could never serve it.
 
 A changing tool stops before step 2 while another client controls a session the hub lists that is not
 detached. It is refused with the choice, which lists the controlled sessions, the open ones no one controls and

@@ -93,6 +93,12 @@ pub(super) struct AttachArgs {
     )]
     #[serde(default)]
     pub(super) speed_khz: Option<u32>,
+    #[schemars(
+        description = "Serve the firmware's semihosting calls (printf and exit through the \
+                       debugger); debug builds only, since such a build faults with no debugger."
+    )]
+    #[serde(default)]
+    pub(super) semihosting: bool,
     #[serde(default)]
     #[schemars(schema_with = "detail_schema")]
     pub(super) detail: bool,

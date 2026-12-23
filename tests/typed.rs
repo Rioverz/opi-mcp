@@ -31,7 +31,7 @@ const BOARD_ACK: [&str; 7] = [
 /// Every member of each typed tool, from the code that writes it
 ///
 /// ? for one the answer may leave out, null for one it writes as null
-const MEMBERS: [(&str, &[&str]); 15] = [
+const MEMBERS: [(&str, &[&str]); 16] = [
     (
         "opi_target_list",
         &[
@@ -142,6 +142,22 @@ const MEMBERS: [(&str, &[&str]); 15] = [
             "frames[]: object",
             "loaded: boolean",
             "truncated: boolean",
+        ],
+    ),
+    (
+        "opi_semihosting_read",
+        &[
+            "exit.exit_status?: integer",
+            "exit.reason?: integer",
+            "exit.subcode?: integer",
+            "exit.success: boolean",
+            "exit?: object",
+            "lost: integer",
+            "next: integer",
+            "stopped: string",
+            "stream: string",
+            "text: string",
+            "unsupported: integer",
         ],
     ),
 ];
@@ -357,13 +373,21 @@ async fn each_fixed_shape_success_is_structured_and_its_text_is_the_same_json() 
         second.ok(tool, at).await;
     }
 
+    let mut console = rtt_rig_unattached(&["semihosting-console"], &[]).await;
+    let session = attached(&mut console.mcp, json!({"semihosting": true})).await;
+    let mut third = Checked::new(console.mcp).await;
+    let read = json!({"session_id": session, "timeout_ms": SHORT_WAIT_MS});
+    third.ok("opi_semihosting_read", read).await;
+
     let mut tools = checked.tools;
     tools.extend(second.tools);
+    tools.extend(third.tools);
     for tool in TYPED_TOOLS {
         assert!(tools.contains(tool), "{tool} had no success");
     }
     assert!(checked.mcp.close().await.success());
     assert!(second.mcp.close().await.success());
+    assert!(third.mcp.close().await.success());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -419,7 +443,7 @@ async fn each_fixed_shape_failure_fits_the_schema_a_client_checks_it_against() {
             "opi_memory_write" => write_on(json!(UNKNOWN), None),
             "opi_flash_program" => flash_on(json!(UNKNOWN), &image, None),
             "opi_breakpoint_set" | "opi_breakpoint_clear" => on(json!({"address": BP})),
-            "opi_rtt_read" => on(json!({"timeout_ms": SHORT_WAIT_MS})),
+            "opi_rtt_read" | "opi_semihosting_read" => on(json!({"timeout_ms": SHORT_WAIT_MS})),
             _ => on(json!({})),
         };
         let result = mcp.call(tool, arguments).await;

@@ -436,6 +436,19 @@
       "text": "string"
     }
   },
+  "opi_semihosting_read": {
+    "cases": [
+      "text"
+    ],
+    "result": {
+      "lost": "number",
+      "next": "number",
+      "stopped": "string",
+      "stream": "string",
+      "text": "string",
+      "unsupported": "number"
+    }
+  },
   "opi_session_acquire": {
     "cases": [
       "one"

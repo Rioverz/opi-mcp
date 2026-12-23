@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 /// Tool names of 0.9.0, before the prefix
 const OLD_NAMES: [&str; 25] = common::OLD_NAMES;
 /// Tools added after 0.9.0, named with the prefix from the start
-const NEW_TOOLS: [&str; 1] = ["opi_debug_stack_trace"];
+const NEW_TOOLS: [&str; 2] = ["opi_debug_stack_trace", "opi_semihosting_read"];
 /// Names that never were a tool, some close to one
 const NEVER_A_TOOL: [&str; 9] = [
     "no_such_tool",
@@ -53,7 +53,7 @@ async fn the_list_is_each_old_name_once_with_the_prefix() {
     let mut mcp = Mcp::at(&dead_url());
     mcp.initialize().await;
     let names = listed(&mut mcp).await;
-    assert_eq!(names.len(), 26, "{names:?}");
+    assert_eq!(names.len(), 27, "{names:?}");
     assert_eq!(names.iter().cloned().collect::<BTreeSet<_>>(), expected);
     assert!(mcp.close().await.success());
 

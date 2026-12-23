@@ -195,6 +195,11 @@
             "null"
           ]
         },
+        "semihosting": {
+          "default": false,
+          "description": "Serve the firmware's semihosting calls (printf and exit through the debugger); debug builds only, since such a build faults with no debugger.",
+          "type": "boolean"
+        },
         "speed_khz": {
           "default": null,
           "description": "Probe clock in kHz; the probe's own clock when left out. opi-hub refuses 0 and values it cannot set.",
@@ -1603,6 +1608,161 @@
             "epoch",
             "stopped",
             "attached"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "message"
+          ],
+          "type": "object"
+        }
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Text the firmware printed through semihosting, as an observer that never takes control; the session must be attached with semihosting true. One stream (stdout or stderr) per answer; stopped epoch means the next text is of the other. from, max_bytes, idle_ms and timeout_ms work as in opi_rtt_read. unsupported counts calls OPI does not serve. exit is set once the firmware exited: the core stays halted, and success true is a pass. After an exit, read until text is empty.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "anyOf": [
+            {
+              "enum": [
+                "next",
+                "oldest",
+                "latest"
+              ],
+              "type": "string"
+            },
+            {
+              "minimum": 0,
+              "type": "integer"
+            }
+          ],
+          "default": "next",
+          "description": "Where to start: next, oldest, latest or a byte offset"
+        },
+        "idle_ms": {
+          "default": null,
+          "description": "After one byte, return after this many ms with no new byte",
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_bytes": {
+          "default": 4096,
+          "description": "Most target bytes to read, 1 to 65536",
+          "maximum": 65536,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "session_id": {
+          "default": null,
+          "description": "The session's id; left out, the server picks the session (one held or one open; else it refuses with the choices)",
+          "type": "string"
+        },
+        "timeout_ms": {
+          "description": "Longest wait in ms, 1 to 60000",
+          "maximum": 60000,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "timeout_ms"
+      ],
+      "title": "ReadArgs",
+      "type": "object"
+    },
+    "name": "opi_semihosting_read",
+    "outputSchema": {
+      "$defs": {
+        "Exit": {
+          "description": "Exit the firmware asked for",
+          "properties": {
+            "exit_status": {
+              "description": "Exit status, sent on failure",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reason": {
+              "description": "Exit reason code, sent on failure",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "subcode": {
+              "description": "Exit subcode, sent on failure",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "success": {
+              "description": "True when the firmware reported success, a pass",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "success"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "properties": {
+            "exit": {
+              "$ref": "#/$defs/Exit"
+            },
+            "lost": {
+              "description": "Bytes opi-hub no longer had",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "next": {
+              "description": "Offset after the text",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "stopped": {
+              "type": "string"
+            },
+            "stream": {
+              "description": "stdout or stderr",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            },
+            "unsupported": {
+              "description": "Calls OPI does not serve, session total",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "text",
+            "stream",
+            "next",
+            "lost",
+            "unsupported",
+            "stopped"
           ],
           "type": "object"
         },

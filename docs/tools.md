@@ -1,6 +1,6 @@
 # Tool reference
 
-The 26 tools of opi-mcp, their arguments, and the shape of what they return. Read this page when you write or debug an
+The 27 tools of opi-mcp, their arguments, and the shape of what they return. Read this page when you write or debug an
 agent's calls. Failures are on [errors.md](errors.md). This page also covers `opi_flash_and_run` and file access; the
 debugging, RTT and session tools have their own pages, linked below.
 
@@ -16,7 +16,7 @@ debugging, RTT and session tools have their own pages, linked below.
 - [Hints and file access](#hints-and-file-access)
 - Per-tool detail: [debugging.md](debugging.md) (`opi_breakpoint_set`, `opi_debug_wait_halt`, `opi_debug_stop_reason`,
   `opi_debug_stack_trace`, `opi_debug_run_until`, `opi_debug_run_to`), [rtt.md](rtt.md) (`opi_rtt_read`,
-  `opi_debug_run_to_text`),
+  `opi_debug_run_to_text`), [semihosting.md](semihosting.md) (`opi_semihosting_read`),
   [sessions.md](sessions.md) (session picking, dropped connections, cancelling a call).
 
 ## Tool list
@@ -27,7 +27,7 @@ debugging, RTT and session tools have their own pages, linked below.
 | `opi_probe_list` | optional `detail` | read-only |
 | `opi_target_list` | optional `query`, `limit` (1 to 200), `offset` | read-only |
 | `opi_session_list` | optional `detail` | read-only |
-| `opi_session_attach` | optional `probe` (the one available probe when left out), `target`, `transport` (`swd`, `jtag`, `cjtag`, `cjtag_short`; a probe that cannot drive cJTAG refuses with `transport_select_failed`, so use `jtag` or `swd` then; cJTAG is not yet tested on a cJTAG target), `under_reset`, `speed_khz` (probe clock in kHz; opi-hub refuses 0 and a clock it cannot set; the answer's `status.speed_khz` is the clock the session holds), `detail` | not destructive |
+| `opi_session_attach` | optional `probe` (the one available probe when left out), `target`, `transport` (`swd`, `jtag`, `cjtag`, `cjtag_short`; a probe that cannot drive cJTAG refuses with `transport_select_failed`, so use `jtag` or `swd` then; cJTAG is not yet tested on a cJTAG target), `under_reset`, `speed_khz` (probe clock in kHz; opi-hub refuses 0 and a clock it cannot set; the answer's `status.speed_khz` is the clock the session holds), `semihosting` (serve the firmware's semihosting calls; debug builds only), `detail` | not destructive |
 | `opi_session_acquire` | `session_id` | not destructive; idempotent |
 | `opi_session_detach` | `session_id` | not destructive; idempotent |
 | `opi_debug_halt` | `session_id` (optional), optional `timeout_ms` (the probe's wait for the halt; the hub's limit) | not destructive; idempotent |
@@ -44,6 +44,7 @@ debugging, RTT and session tools have their own pages, linked below.
 | `opi_debug_run_until` | `session_id` (optional), `address`, `until` (`address`, optional `width`, `at_least`), `timeout_ms` (1 to 60,000), optional `detail` | not destructive |
 | `opi_elf_symbols` | `elf`, `name` or `address` | read-only |
 | `opi_rtt_read` | `session_id` (optional), optional `channel`, `from` (`next`, `oldest`, `latest` or an offset), `max_bytes` (1 to 65,536, 4,096 when left out), `idle_ms`, optional `control_block` (the `_SEGGER_RTT` address, a number or 0x hex), and `timeout_ms` (1 to 60,000) | read-only |
+| `opi_semihosting_read` | `session_id` (optional), `from` (`next`, `oldest`, `latest` or an offset), `max_bytes` (1 to 65,536, 4,096 when left out), `idle_ms`, and `timeout_ms` (1 to 60,000) | read-only |
 | `opi_debug_stop_reason` | `session_id` (optional), optional `elf`, `registers` | read-only |
 | `opi_debug_stack_trace` | `session_id` (optional), optional `elf`, `max_frames` (1 to 256, opi-hub walks 64 when left out) | read-only |
 | `opi_debug_run_to` | `session_id` (optional), `symbol` (with `elf`) or `address`, optional `elf`, `timeout_ms` (1 to 60,000) | not destructive |
@@ -60,15 +61,15 @@ addresses and values are `0x` hex strings: `opi_register_read`'s `value` and `op
 the members an agent needs with null members left out, and `detail` true gives the hub's whole result. This short
 session is not the session list a refusal gives.
 
-Fifteen tools have one fixed result shape and declare it as `outputSchema` in the tool list: `opi_target_list`,
+Sixteen tools have one fixed result shape and declare it as `outputSchema` in the tool list: `opi_target_list`,
 `opi_session_acquire`, `opi_session_detach`, `opi_debug_halt`, `opi_debug_run`, `opi_debug_reset`, `opi_register_read`,
 `opi_memory_read`, `opi_memory_write`, `opi_flash_program`, `opi_events_read`, `opi_breakpoint_set`,
-`opi_breakpoint_clear`, `opi_rtt_read` and `opi_debug_stack_trace`. Their successful results carry the same JSON twice:
-as `structuredContent`, an object that fits the schema, and as the text, unchanged.
+`opi_breakpoint_clear`, `opi_rtt_read`, `opi_debug_stack_trace` and `opi_semihosting_read`. Their successful results
+carry the same JSON twice: as `structuredContent`, an object that fits the schema, and as the text, unchanged.
 In a schema, a hub word such as an outcome or a state is a
 string with no fixed list, so a newer opi-hub can send a new word. A member the schema does not require is left out when
 it has no value, is false or is an empty list; a member that can be null is always present. The other eleven tools
-answer with text only. An error result keeps its own shape ([errors.md](errors.md)), and each of the fifteen schemas
+answer with text only. An error result keeps its own shape ([errors.md](errors.md)), and each of the sixteen schemas
 admits it beside the success shape: an object with a string `message`.
 
 `opi_debug_reset`, `opi_memory_write` and `opi_flash_program` add `board`, read from the session status just before the

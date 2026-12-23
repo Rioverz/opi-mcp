@@ -87,7 +87,7 @@ picks](docs/sessions.md)).
 
 ## Tools
 
-All 26 tools are listed here; arguments and results are in the [tool reference](docs/tools.md).
+All 27 tools are listed here; arguments and results are in the [tool reference](docs/tools.md).
 
 | Tool | What it does |
 |---|---|
@@ -101,6 +101,7 @@ All 26 tools are listed here; arguments and results are in the [tool reference](
 | `opi_debug_stack_trace` | Call stack of the halted core, from the ELF you flashed |
 | `opi_flash_program`, `opi_flash_and_run` | Flash an image, optionally read its first RTT text |
 | `opi_rtt_read`, `opi_debug_run_to_text` | Read RTT text, or run until a text appears |
+| `opi_semihosting_read` | Read the firmware's semihosting text and its exit |
 | `opi_elf_symbols` | Look up a symbol in an ELF file |
 | `opi_events_read` | Session events since the last read |
 
@@ -160,6 +161,7 @@ OPI.
 - [Errors](docs/errors.md): the failure view and the next step for each action.
 - [Debugging tools](docs/debugging.md): halt, step, breakpoints and waits.
 - [RTT](docs/rtt.md): reading the target's text.
+- [Semihosting](docs/semihosting.md): a debug build's printf text and exit.
 - [Sessions](docs/sessions.md): session picking, dropped connections, cancelling a call.
 - [Running opi-mcp](docs/running.md): start flags and limits.
 
