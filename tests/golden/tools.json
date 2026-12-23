@@ -1657,6 +1657,136 @@
   },
   {
     "annotations": {
+      "openWorldHint": false,
+      "readOnlyHint": true
+    },
+    "description": "Call stack of the halted core, innermost first: function, pc (hex), inlined, file and line if known. No variables. No name: <unknown function @ 0x...>. elf: the flashed ELF, under --allow-read, at most 256 MiB, loaded with no control. After any flash, a call without elf is refused until a load. A flash before this server's first connection to the hub is unseen: pass elf. ended_on_error: an engine error ended the walk; false does not prove a whole stack. truncated: also at exactly max_frames.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "properties": {
+        "elf": {
+          "default": null,
+          "description": "ELF file path on this machine, inside the --allow-read folders",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "max_frames": {
+          "default": null,
+          "description": "Most frames to walk (opi-hub walks 64 when left out)",
+          "maximum": 256,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "session_id": {
+          "default": null,
+          "description": "The session's id; left out, the server picks the session (one held, one open, or one available probe; else it refuses with the choices)",
+          "type": "string"
+        }
+      },
+      "title": "StackArgs",
+      "type": "object"
+    },
+    "name": "opi_debug_stack_trace",
+    "outputSchema": {
+      "$defs": {
+        "Frame": {
+          "properties": {
+            "function": {
+              "description": "Function name, or <unknown function @ 0x...> when it has none",
+              "type": "string"
+            },
+            "inlined": {
+              "description": "Inlined into the frame after it",
+              "type": "boolean"
+            },
+            "location": {
+              "$ref": "#/$defs/Place"
+            },
+            "pc": {
+              "description": "Program counter as 0x hex",
+              "type": "string"
+            }
+          },
+          "required": [
+            "function",
+            "pc",
+            "inlined"
+          ],
+          "type": "object"
+        },
+        "Place": {
+          "properties": {
+            "column": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "file": {
+              "type": "string"
+            },
+            "line": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "file"
+          ],
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "properties": {
+            "ended_on_error": {
+              "description": "A function name carries an error text of the debug engine",
+              "type": "boolean"
+            },
+            "frames": {
+              "items": {
+                "$ref": "#/$defs/Frame"
+              },
+              "type": "array"
+            },
+            "loaded": {
+              "description": "This call loaded the debug info of the ELF",
+              "type": "boolean"
+            },
+            "truncated": {
+              "description": "The walk reached the frame limit or the reply had no room for more",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "frames",
+            "truncated",
+            "ended_on_error",
+            "loaded"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "message"
+          ],
+          "type": "object"
+        }
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
       "destructiveHint": false,
       "idempotentHint": false,
       "openWorldHint": false,

@@ -21,7 +21,7 @@ opi-mcp [--hub <wss://host:port>] [--allow-read <folder>]... [--accept-failed-ch
 
 ## Flags
 
-`--allow-read` names a folder whose files `opi_flash_program`, `opi_flash_and_run`, `opi_elf_symbols`, `opi_debug_stop_reason` and `opi_debug_run_to` may read; give it once
+`--allow-read` names a folder whose files `opi_flash_program`, `opi_flash_and_run`, `opi_elf_symbols`, `opi_debug_stop_reason`, `opi_debug_run_to` and `opi_debug_stack_trace` may read; give it once
 per folder. A folder that does not exist or is not a folder is a usage error. The server logs the
 folders on stderr at start.
 
@@ -40,8 +40,10 @@ can edit this server's configuration and restart it; do not let it.
 
 `--read-only` lists and runs only the tools marked read-only: `opi_hub_status`, `opi_probe_list`, `opi_target_list`,
 `opi_session_list`, `opi_register_read`, `opi_memory_read`, `opi_events_read`, `opi_debug_wait_halt`, `opi_elf_symbols`,
-`opi_rtt_read` and `opi_debug_stop_reason`. A call to any other tool is a tool error, `<tool> is not run: this server
-runs read-only (--read-only)`, with action `fix_setup`, and nothing is sent to the hub; a name that is no tool stays a
+`opi_rtt_read`, `opi_debug_stop_reason` and `opi_debug_stack_trace`. A call to `opi_debug_stack_trace` with `elf` is
+refused as a bad argument, since a load writes to the session; leave `elf` out. A call to any other tool is a tool
+error, `<tool> is not run: this server runs read-only (--read-only)`, with action `fix_setup`, and nothing is sent to
+the hub; a name that is no tool stays a
 protocol error. With `--accept-failed-checks` it is a usage error, since a pair only lets through tools this mode does
 not run; `--allow-read` still serves `opi_elf_symbols` and `opi_debug_stop_reason`. The server logs the mode on stderr
 at start. Only a restart without the flag lifts it, so the caveat in [Known limits](../README.md#known-limits) holds: an
@@ -89,9 +91,9 @@ from the root of this repository, with `opi-mcp` on the `PATH` or its path in pl
 $ npx @modelcontextprotocol/inspector@2.20.0 --cli opi-mcp --allow-read evals -- --method tools/list
 ```
 
-A good answer is a JSON object whose `tools` array holds 25 tools, from `opi_hub_status` to `opi_flash_and_run`.
+A good answer is a JSON object whose `tools` array holds 26 tools, from `opi_hub_status` to `opi_flash_and_run`.
 Inspector may also print a `Schema portability` line that counts warnings. That line is Inspector's own note, not a
-failure: exit code 0 with 25 tools is the pass.
+failure: exit code 0 with 26 tools is the pass.
 
 ```console
 $ npx @modelcontextprotocol/inspector@2.20.0 --cli opi-mcp --allow-read evals -- --method tools/call \

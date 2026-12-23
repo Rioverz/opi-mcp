@@ -37,14 +37,14 @@ a usage error), else OPI_HUB_URL. With OPI_HUB_KEY_FILE set, that key file and
 its saved pins (opi hub trust saves them) reach the URL, and a key file with no
 URL is a usage error; else the URL with the key in the hub's run directory;
 else the hub named in its run directory (OPI_HUB_DATA_DIR, else the user's).
-opi_flash_program, opi_flash_and_run, opi_elf_symbols, opi_debug_stop_reason
-and opi_debug_run_to read files only inside the --allow-read folders; with none
-they read no file.
+opi_flash_program, opi_flash_and_run, opi_elf_symbols, opi_debug_stop_reason,
+opi_debug_run_to and opi_debug_stack_trace read files only inside the
+--allow-read folders; with none they read no file.
 opi_flash_program and opi_flash_and_run refuse a failed target check unless a
 --accept-failed-checks pair names the session's probe and target; the call then
 also sends accept_failed_checks.
 --read-only lists and runs only the tools that read; it refuses
---accept-failed-checks.
+--accept-failed-checks, and an elf on opi_debug_stack_trace.
 -V or --version prints the name and version on stdout and exits.";
 
 /// Usage error of --hub with no value or a blank one
@@ -113,12 +113,12 @@ pub async fn run(
     if allow_read.is_empty() {
         eprintln!(
             "opi-mcp: no --allow-read folder; opi_flash_program, opi_flash_and_run, opi_elf_symbols, \
-             opi_debug_stop_reason and opi_debug_run_to read no file"
+             opi_debug_stop_reason, opi_debug_run_to and opi_debug_stack_trace read no file"
         );
     } else {
         eprintln!(
-            "opi-mcp: opi_flash_program, opi_flash_and_run, opi_elf_symbols, opi_debug_stop_reason and \
-             opi_debug_run_to read files only inside: {}",
+            "opi-mcp: opi_flash_program, opi_flash_and_run, opi_elf_symbols, opi_debug_stop_reason, \
+             opi_debug_run_to and opi_debug_stack_trace read files only inside: {}",
             folders.describe()
         );
     }
@@ -134,7 +134,8 @@ pub async fn run(
             return ExitCode::from(2);
         }
     };
-    let hub = Arc::new(Hub::new(endpoint));
+    let hub = Hub::new(endpoint);
+    let hub = Arc::new(if read_only { hub.read_only() } else { hub });
     let code = match Server::new(Arc::clone(&hub), folders, allowed, read_only)
         .serve(rmcp::transport::stdio())
         .await

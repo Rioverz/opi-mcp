@@ -201,8 +201,8 @@ async fn the_server_names_its_read_folders_once_at_start() {
     let b = tempfile::tempdir().unwrap();
     let mut mcp = Mcp::capturing_reading(&dead_url(), &[a.path(), b.path()]);
     mcp.initialize().await;
-    let prefix = "opi-mcp: opi_flash_program, opi_flash_and_run, opi_elf_symbols, opi_debug_stop_reason and \
-                  opi_debug_run_to read files only inside: ";
+    let prefix = "opi-mcp: opi_flash_program, opi_flash_and_run, opi_elf_symbols, opi_debug_stop_reason, \
+                  opi_debug_run_to and opi_debug_stack_trace read files only inside: ";
     let lines = stderr_line(&mcp, prefix).await;
     let expected = format!(
         "{prefix}{}, {}",
@@ -222,7 +222,7 @@ async fn the_server_names_its_read_folders_once_at_start() {
     let mut mcp = Mcp::capturing(&dead_url());
     mcp.initialize().await;
     let none = "opi-mcp: no --allow-read folder; opi_flash_program, opi_flash_and_run, opi_elf_symbols, \
-                opi_debug_stop_reason and opi_debug_run_to read no file";
+                opi_debug_stop_reason, opi_debug_run_to and opi_debug_stack_trace read no file";
     let lines = stderr_line(&mcp, none).await;
     assert_eq!(count(&lines, none), 1, "{lines:?}");
     assert!(mcp.close().await.success());

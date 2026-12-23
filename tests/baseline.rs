@@ -376,6 +376,9 @@ async fn halted_at_pc(results: &mut Results) {
         let info = bench.mcp.ok("opi_debug_stop_reason", arguments).await;
         results.record("opi_debug_stop_reason", case, info);
     }
+    let arguments = merged(on.clone(), &json!({"elf": bench.elf}));
+    let stack = bench.mcp.ok("opi_debug_stack_trace", arguments).await;
+    results.record("opi_debug_stack_trace", "elf", stack);
     for (case, extra) in [("halt", json!({})), ("detail", json!({"detail": true}))] {
         bench.mcp.ok("opi_debug_run", on.clone()).await;
         let wait = json!({"session_id": session, "timeout_ms": LONG_WAIT_MS});

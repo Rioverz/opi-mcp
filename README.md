@@ -68,7 +68,8 @@ entry looks like this:
 
 - Use the full path to `opi-mcp` as the command if your client does not see the shell's `PATH`.
 - With no `--allow-read` folder the server reads no file, so `opi_flash_program`, `opi_flash_and_run`,
-  `opi_elf_symbols`, `opi_debug_stop_reason` and `opi_debug_run_to` fail. Name only build output folders.
+  `opi_elf_symbols`, `opi_debug_stop_reason`, `opi_debug_run_to` and `opi_debug_stack_trace` fail. Name only build
+  output folders.
 - Start the hub before the agent's first call (`opi hub start`, or `opi hub doctor`). The server connects at the
   first tool call, and a call made while no hub runs fails with an error the agent can read.
 
@@ -86,7 +87,7 @@ picks](docs/sessions.md)).
 
 ## Tools
 
-All 25 tools are listed here; arguments and results are in the [tool reference](docs/tools.md).
+All 26 tools are listed here; arguments and results are in the [tool reference](docs/tools.md).
 
 | Tool | What it does |
 |---|---|
@@ -97,6 +98,7 @@ All 25 tools are listed here; arguments and results are in the [tool reference](
 | `opi_breakpoint_set`, `opi_breakpoint_clear` | Hardware breakpoints |
 | `opi_debug_wait_halt`, `opi_debug_run_until` | Wait for a halt, or run until a memory word reaches a value |
 | `opi_debug_stop_reason`, `opi_debug_run_to` | Where the target stopped, and run to a function or address |
+| `opi_debug_stack_trace` | Call stack of the halted core, from the ELF you flashed |
 | `opi_flash_program`, `opi_flash_and_run` | Flash an image, optionally read its first RTT text |
 | `opi_rtt_read`, `opi_debug_run_to_text` | Read RTT text, or run until a text appears |
 | `opi_elf_symbols` | Look up a symbol in an ELF file |
@@ -149,6 +151,8 @@ OPI.
 - JTAG is tested on Arm Cortex-M4 (STM32F446, at 1 MHz) and Cortex-M7 (STM32H743, at 1, 4 and
   12 MHz) with our in-house CMSIS-DAP probe. No commercial probe has been tested on JTAG yet.
 - cJTAG is not yet tested on a cJTAG target. A probe that cannot drive cJTAG refuses the attach.
+- `opi_debug_stack_trace` does not see a flash from before this server's first connection to the hub, or code changed
+  by a memory write: pass `elf` if the image may have changed. A stale ELF gives a wrong stack with no error.
 
 ## More
 

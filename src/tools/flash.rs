@@ -142,6 +142,9 @@ pub(super) async fn program(
             }
         })
         .await;
+    if flash_sent(&sent, uploaded.load(Ordering::Relaxed)) {
+        hub.flashed(session_id);
+    }
     let erased = erased.load(Ordering::Relaxed);
     let flashed = match sent {
         Ok(Some(Sent::Programmed(flashed))) => flashed,
@@ -191,6 +194,18 @@ async fn watched<T>(
     }
 }
 
+/// Whether the flash may have changed the target and its debug info
+///
+/// A hub refusal changed nothing, a hub error after a start is seen as
+/// its Issued event, a drop or timeout after the upload may have flashed
+fn flash_sent(sent: &Result<Option<Sent>, Failure>, uploaded: bool) -> bool {
+    match sent {
+        Ok(Some(Sent::Programmed(_) | Sent::EraseFailed(_))) => true,
+        Ok(Some(Sent::Cancelled) | None) => false,
+        Err(failure) => uploaded && !matches!(failure, Failure::Client(ClientError::Hub { .. })),
+    }
+}
+
 /// Failure of the flash, noted when the main flash was erased before it
 fn after_erase(failure: Failure, erased: bool) -> Failure {
     if erased {
@@ -203,7 +218,7 @@ fn after_erase(failure: Failure, erased: bool) -> Failure {
 /// A drop, stop or timeout in the upload, which changed nothing
 ///
 /// An opi-hub refusal keeps its own data
-fn unsent(failure: Failure, uploaded: bool) -> Failure {
+pub(super) fn unsent(failure: Failure, uploaded: bool) -> Failure {
     if uploaded || matches!(failure, Failure::Client(ClientError::Hub { .. })) {
         failure
     } else {

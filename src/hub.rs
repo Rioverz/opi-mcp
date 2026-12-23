@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use opi_client::{Client, ClientError, Event, Events};
 use opi_protocol::{
-    ControlHow, ErrorCode, HubStatus, Lenient, SessionControlChangedParams, SessionId,
+    ControlHow, ErrorCode, HubStatus, Lenient, Method, OperationPhase, SessionControlChangedParams,
+    SessionId, SessionOperationParams,
 };
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -30,6 +31,8 @@ pub struct Hub {
     // One pick of a call without a session id at a time
     pick: tokio::sync::Mutex<()>,
     readers: Mutex<HashMap<(SessionId, u32), Arc<RttReader>>>,
+    // Run with --read-only, so this server loads no debug info
+    read_only: bool,
 }
 
 #[derive(Debug)]
@@ -48,6 +51,29 @@ struct Sessions {
     busy: HashMap<SessionId, &'static str>,
     // Tool whose change on a session ended with its outcome unknown
     uncertain: HashMap<SessionId, &'static str>,
+    // Flashed since its last debug info load, by any client
+    reflashed: HashSet<SessionId>,
+    // Event gaps so far, from overflows and lost connections
+    gaps: u64,
+    // Gaps counted at the last debug info load of each session
+    loaded_at: HashMap<SessionId, u64>,
+}
+
+impl Sessions {
+    fn flashed(&mut self, session: SessionId) {
+        self.reflashed.insert(session);
+    }
+
+    fn loaded(&mut self, session: SessionId) {
+        self.reflashed.remove(&session);
+        self.loaded_at.insert(session, self.gaps);
+    }
+
+    // A gap may hide a flash, so it counts for every session
+    fn reflashed(&self, session: SessionId) -> bool {
+        self.reflashed.contains(&session)
+            || self.loaded_at.get(&session).copied().unwrap_or(0) < self.gaps
+    }
 }
 
 /// Session hold of one changing call, freed on drop
@@ -92,7 +118,22 @@ impl Hub {
             sessions: Arc::new(Mutex::new(Sessions::default())),
             pick: tokio::sync::Mutex::new(()),
             readers: Mutex::new(HashMap::new()),
+            read_only: false,
         }
+    }
+
+    /// The same hub for a server run with --read-only
+    #[must_use]
+    pub fn read_only(self) -> Self {
+        Self {
+            read_only: true,
+            ..self
+        }
+    }
+
+    /// Whether this server runs with --read-only
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
     }
 
     pub fn feed(&self) -> &Feed {
@@ -157,6 +198,23 @@ impl Hub {
         sessions.held.remove(&session);
         sessions.held_before_a_drop.remove(&session);
         sessions.uncertain.remove(&session);
+        sessions.reflashed.remove(&session);
+        sessions.loaded_at.remove(&session);
+    }
+
+    /// Note a flash of this server sent to the session
+    pub fn flashed(&self, session: SessionId) {
+        self.sessions().flashed(session);
+    }
+
+    /// Note debug info loaded for the session after any flash
+    pub fn debug_info_loaded(&self, session: SessionId) {
+        self.sessions().loaded(session);
+    }
+
+    /// Whether a flash may have come since the last debug info load
+    pub fn reflashed(&self, session: SessionId) -> bool {
+        self.sessions().reflashed(session)
     }
 
     /// Hold session for a changing call unless busy or marked uncertain
@@ -280,6 +338,8 @@ impl Hub {
         }
         if live.take().is_some() {
             self.dropped_sessions();
+            // Events until the next subscribe are lost
+            self.sessions().gaps += 1;
         }
         let client = Arc::new(self.connect().await?);
         // Read opi-hub identity before subscribe
@@ -397,6 +457,24 @@ fn control_changed(sessions: &Mutex<Sessions>, params: &SessionControlChangedPar
     }
 }
 
+/// Follow flashes and debug info loads of every client
+///
+/// The hub sends no Issued for a command refused before it starts
+fn operation(sessions: &Mutex<Sessions>, params: &SessionOperationParams) {
+    let Lenient::Known(kind) = params.operation.kind else {
+        return;
+    };
+    match (kind, &params.phase) {
+        (Method::FlashProgram | Method::FlashErase, OperationPhase::Issued) => {
+            locked(sessions).flashed(params.session_id);
+        }
+        (Method::DebugLoadDebugInfo, OperationPhase::Result) if params.error.is_none() => {
+            locked(sessions).loaded(params.session_id);
+        }
+        _ => {}
+    }
+}
+
 /// Client error as tool failure, drop counts as lost
 pub(crate) fn failure(error: ClientError) -> Failure {
     if dropped(&error) {
@@ -461,12 +539,16 @@ async fn drain(
                 Ok((snapshot, next)) => {
                     feed.resume(snapshot.event_seq);
                     events = next;
+                    // The events lost to the overflow may hide a flash
+                    locked(&sessions).gaps += 1;
                 }
                 Err(_) => break,
             },
             Some(event) => {
-                if let Event::ControlChanged(params) = &event {
-                    control_changed(&sessions, params);
+                match &event {
+                    Event::ControlChanged(params) => control_changed(&sessions, params),
+                    Event::Operation(params) => operation(&sessions, params),
+                    _ => {}
                 }
                 if let Some(notification) = feed::notification(event) {
                     feed.push(notification);

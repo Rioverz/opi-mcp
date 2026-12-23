@@ -67,7 +67,7 @@ pub(super) async fn load(
 }
 
 /// Path failure with its script name first
-fn named(argument: &str, error: &dyn std::fmt::Display, name: &str) -> Failure {
+pub(super) fn named(argument: &str, error: &dyn std::fmt::Display, name: &str) -> Failure {
     Failure::argument(argument, format!("{name}: {error}"))
 }
 

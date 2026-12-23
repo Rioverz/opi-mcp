@@ -267,6 +267,15 @@
     "reason": null,
     "target_state_uncertain": false
   },
+  "reflashed": {
+    "action": "fix_request",
+    "case": "a walk after a flash",
+    "message": "string",
+    "next_step": "string",
+    "origin": null,
+    "reason": null,
+    "target_state_uncertain": false
+  },
   "stopped": {
     "action": "check_target",
     "case": "Hub stop cut a change",
