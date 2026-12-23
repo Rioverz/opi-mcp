@@ -161,7 +161,8 @@ fn the_longest_flash_request_at_the_image_limit_fits_one_message() {
         session_id: serde_json::from_value(json!("sess-0123456789abcdef0123456789abcdef")).unwrap(),
         client_id: Some("opi-mcp".to_owned()),
         format: opi_protocol::ImageFormat::Raw,
-        image: vec![0xff; usize::try_from(IMAGE_LIMIT).unwrap()],
+        image: Some(vec![0xff; usize::try_from(IMAGE_LIMIT).unwrap()]),
+        upload: None,
         base_address: Some(u64::MAX),
         verify: Some(false),
         accept_failed_checks: Some(UserFileAcceptance {

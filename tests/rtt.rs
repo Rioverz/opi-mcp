@@ -33,7 +33,7 @@ const OWN_TIMEOUT_BOUND: Duration = Duration::from_millis(1800);
 /// Most calls until an epoch stop is followed by the text
 const EPOCH_CALLS: usize = 3;
 /// opi-hub refusal of a subscribe naming another block than the session
-const MISMATCH: &str = "control_block differs from the RTT block of this session";
+const MISMATCH: &str = "differs from the RTT block of this session";
 /// opi-hub refusal of a read that starts past the newest byte
 const PAST_NEWEST: &str = "from is past the newest byte";
 /// Read offset far past any text: a re-attach adds 21 bytes
