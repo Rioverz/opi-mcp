@@ -78,7 +78,9 @@ pub(super) struct AttachArgs {
     #[schemars(description = "The target's name; opi-hub identifies it when left out.")]
     #[serde(default)]
     pub(super) target: Option<String>,
-    #[schemars(description = "swd or jtag; opi-hub's default when left out.")]
+    #[schemars(
+        description = "swd, jtag, cjtag or cjtag_short; opi-hub's default when left out. A probe that cannot drive cJTAG refuses (transport_select_failed); use jtag or swd then."
+    )]
     #[serde(default)]
     #[schemars(schema_with = "transport_schema")]
     pub(super) transport: Option<TargetTransport>,
