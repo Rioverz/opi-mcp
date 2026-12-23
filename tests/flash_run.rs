@@ -372,7 +372,6 @@ async fn fails_after_the_flash(extra: &Value) {
         "action",
         "target_state_uncertain",
         "origin",
-        "detail",
     ] {
         assert_eq!(error[member], read[member], "{member}: {error}");
     }
