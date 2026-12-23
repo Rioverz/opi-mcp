@@ -453,9 +453,10 @@ impl Failure {
     /// Error view from opi-hub error data, else action and flag set here
     ///
     /// Own failure takes action and flag by the hub error rules
-    /// Own failure has no reason, origin or detail
+    /// Own failure has no reason or origin
+    /// Hub detail text stays in data and is not repeated here
     /// Uncertainty wins where the effect is unknown
-    fn view(&self) -> (ErrorAction, [(&'static str, Value); 5]) {
+    fn view(&self) -> (ErrorAction, [(&'static str, Value); 4]) {
         let (action, uncertain) = self.judged();
         let data = self.hub_data();
         let view = members(
@@ -463,7 +464,6 @@ impl Failure {
             action,
             uncertain,
             data.and_then(|data| data.origin.as_ref()),
-            data.and_then(|data| data.detail.as_ref()),
         );
         (action, view)
     }
@@ -692,14 +692,12 @@ fn members(
     action: ErrorAction,
     uncertain: bool,
     origin: Option<&Lenient<opi_protocol::ErrorOrigin>>,
-    detail: Option<&String>,
-) -> [(&'static str, Value); 5] {
+) -> [(&'static str, Value); 4] {
     [
         ("reason", json!(reason)),
         ("action", json!(action)),
         ("target_state_uncertain", json!(uncertain)),
         ("origin", json!(origin)),
-        ("detail", json!(detail)),
     ]
 }
 

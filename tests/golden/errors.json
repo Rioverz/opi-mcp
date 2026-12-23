@@ -4,7 +4,6 @@
     "case": "refusal on a session held before a drop",
     "code": -32012,
     "data": "object",
-    "detail": "string",
     "message": "string",
     "note": "string",
     "origin": "hub",
@@ -16,7 +15,6 @@
     "case": "refusal after the flash of opi_flash_and_run",
     "code": -32012,
     "data": "object",
-    "detail": "string",
     "flash": "object",
     "message": "string",
     "next_step": "string",
@@ -30,7 +28,6 @@
     "case": "refusal after the text was seen, halt answered",
     "code": -32012,
     "data": "object",
-    "detail": "string",
     "epoch": "number",
     "found": "boolean",
     "halt_ms": "number",
@@ -48,7 +45,6 @@
     "action": "fix_request",
     "argument": "string",
     "case": "bad argument",
-    "detail": "null",
     "message": "string",
     "next_step": "string",
     "origin": null,
@@ -58,7 +54,6 @@
   "busy": {
     "action": "retry_later",
     "case": "another changing call runs on the session",
-    "detail": "null",
     "message": "string",
     "next_step": "string",
     "origin": null,
@@ -72,7 +67,6 @@
     "case": "failed target check with a receipt and a probe clash",
     "code": -32012,
     "data": "object",
-    "detail": "null",
     "message": "string",
     "next_step": "string",
     "origin": null,
@@ -85,7 +79,6 @@
     "argument": "string",
     "candidates": "array",
     "case": "more than one session to pick from",
-    "detail": "null",
     "message": "string",
     "next_step": "string",
     "origin": null,
@@ -95,7 +88,6 @@
   "client.access.fix_setup": {
     "action": "fix_setup",
     "case": "Hub key file not safe to use",
-    "detail": "null",
     "message": "string",
     "next_step": "string",
     "origin": null,
@@ -105,7 +97,6 @@
   "client.access.retry_later": {
     "action": "retry_later",
     "case": "Hub did not accept the key",
-    "detail": "null",
     "message": "string",
     "next_step": "string",
     "origin": null,
@@ -115,7 +106,6 @@
   "client.closed": {
     "action": "stop",
     "case": "connection closed",
-    "detail": "null",
     "message": "string",
     "next_step": "string",
     "origin": null,
@@ -127,7 +117,6 @@
     "case": "Hub refusal with a known action and the flag",
     "code": -32012,
     "data": "object",
-    "detail": "string",
     "message": "string",
     "next_step": "string",
     "origin": "hub",
@@ -139,7 +128,6 @@
     "case": "Hub refusal with no error data",
     "code": -32012,
     "data": "null",
-    "detail": "null",
     "message": "string",
     "next_step": "string",
     "origin": null,
@@ -151,7 +139,6 @@
     "case": "Hub refusal with an action word this server does not know",
     "code": -32012,
     "data": "object",
-    "detail": "null",
     "message": "string",
     "next_step": "string",
     "origin": null,
@@ -161,7 +148,6 @@
   "client.hub_stopped": {
     "action": "retry_later",
     "case": "Hub stopped during a read",
-    "detail": "null",
     "message": "string",
     "next_step": "string",
     "origin": null,
@@ -171,7 +157,6 @@
   "client.incompatible": {
     "action": "stop",
     "case": "Hub rejects this client API version",
-    "detail": "null",
     "message": "string",
     "next_step": "string",
     "origin": null,
@@ -181,7 +166,6 @@
   "client.timeout": {
     "action": "stop",
     "case": "no Hub answer in time",
-    "detail": "null",
     "message": "string",
     "next_step": "string",
     "origin": null,
@@ -191,7 +175,6 @@
   "client.transport": {
     "action": "stop",
     "case": "socket failure",
-    "detail": "null",
     "message": "string",
     "next_step": "string",
     "origin": null,
@@ -201,7 +184,6 @@
   "client.transport.unreadable": {
     "action": "check_target",
     "case": "Hub reply that does not read",
-    "detail": "null",
     "message": "string",
     "next_step": "string",
     "origin": null,
@@ -211,7 +193,6 @@
   "connect": {
     "action": "fix_setup",
     "case": "cannot connect to the Hub",
-    "detail": "null",
     "message": "string",
     "next_step": "string",
     "origin": null,
@@ -221,7 +202,6 @@
   "flash.readback": {
     "action": "check_target",
     "case": "flash readback differs",
-    "detail": "null",
     "message": "string",
     "next_step": "string",
     "origin": null,
@@ -232,7 +212,6 @@
   "flash.unknown_outcome": {
     "action": "check_target",
     "case": "flash outcome word not known",
-    "detail": "null",
     "message": "string",
     "next_step": "string",
     "origin": null,
@@ -243,7 +222,6 @@
   "lost": {
     "action": "check_target",
     "case": "connection lost during a change",
-    "detail": "null",
     "message": "string",
     "next_step": "string",
     "origin": null,
@@ -255,7 +233,6 @@
     "case": "refusal with a note",
     "code": -32012,
     "data": "object",
-    "detail": "string",
     "message": "string",
     "note": "string",
     "origin": "hub",
@@ -265,7 +242,6 @@
   "outcome_uncertain": {
     "action": "check_target",
     "case": "a change on the session ended with its outcome unknown",
-    "detail": "null",
     "message": "string",
     "next_step": "string",
     "origin": null,
@@ -275,7 +251,6 @@
   "read_only": {
     "action": "fix_setup",
     "case": "tool hidden by read-only mode",
-    "detail": "null",
     "message": "string",
     "next_step": "string",
     "origin": null,
@@ -286,7 +261,6 @@
     "action": "fix_request",
     "argument": "string",
     "case": "receipt that does not match the session",
-    "detail": "null",
     "message": "string",
     "next_step": "string",
     "origin": null,
@@ -296,7 +270,6 @@
   "stopped": {
     "action": "check_target",
     "case": "Hub stop cut a change",
-    "detail": "null",
     "message": "string",
     "next_step": "string",
     "origin": null,
@@ -306,7 +279,6 @@
   "timed_out": {
     "action": "retry_later",
     "case": "read timed out",
-    "detail": "null",
     "message": "string",
     "next_step": "string",
     "origin": null,
@@ -317,7 +289,6 @@
   "unsent": {
     "action": "retry_later",
     "case": "the link dropped before the whole image reached opi-hub",
-    "detail": "null",
     "message": "string",
     "note": "string",
     "origin": null,

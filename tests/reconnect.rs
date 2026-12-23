@@ -637,7 +637,7 @@ async fn a_read_cut_by_a_hub_stop_fails_with_the_cause_once_and_the_notice_is_an
     assert_eq!(
         result.json(),
         json!({"message": STOPPED, "reason": null, "action": "retry_later",
-            "target_state_uncertain": false, "origin": null, "detail": null,
+            "target_state_uncertain": false, "origin": null,
             "next_step": "call the same tool again in a moment"}),
         "{}",
         result.0
@@ -718,7 +718,7 @@ async fn an_rtt_read_cut_by_a_hub_stop_fails_with_the_cause_once_and_the_next_on
     assert_eq!(
         result.json(),
         json!({"message": STOPPED, "reason": null, "action": "retry_later",
-            "target_state_uncertain": false, "origin": null, "detail": null,
+            "target_state_uncertain": false, "origin": null,
             "next_step": "call the same tool again in a moment"}),
         "{}",
         result.0
@@ -755,7 +755,7 @@ async fn a_resent_read_that_meets_a_hub_stop_fails_with_the_cause_and_connects_a
     assert_eq!(
         result.json(),
         json!({"message": STOPPED, "reason": null, "action": "retry_later",
-            "target_state_uncertain": false, "origin": null, "detail": null,
+            "target_state_uncertain": false, "origin": null,
             "next_step": "call the same tool again in a moment"}),
         "{}",
         result.0

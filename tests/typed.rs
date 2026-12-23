@@ -370,7 +370,7 @@ async fn a_failure_of_a_fixed_shape_tool_keeps_its_error_shape() {
 }
 
 /// Refusal of a `opi_target_list` page size, as it was before the schemas
-const LIMIT_REFUSED: &str = r#"{"action":"fix_request","argument":"limit","detail":null,"message":"argument `limit`: 0 is not from 1 to 200; nothing was sent to opi-hub","next_step":"change the call as the message says; the tool list shows each tool's arguments","origin":null,"reason":null,"target_state_uncertain":false}"#;
+const LIMIT_REFUSED: &str = r#"{"action":"fix_request","argument":"limit","message":"argument `limit`: 0 is not from 1 to 200; nothing was sent to opi-hub","next_step":"change the call as the message says; the tool list shows each tool's arguments","origin":null,"reason":null,"target_state_uncertain":false}"#;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn each_fixed_shape_failure_fits_the_schema_a_client_checks_it_against() {

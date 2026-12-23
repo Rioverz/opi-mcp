@@ -125,7 +125,7 @@ fn access_refusals() -> [(AccessError, &'static str); 12] {
     ]
 }
 
-/// The five view members of a failure, in order
+/// The four view members of a failure, in order
 fn view_of(failure: &Failure) -> Value {
     let json = failure.to_json();
     json!([
@@ -133,7 +133,6 @@ fn view_of(failure: &Failure) -> Value {
         json["action"],
         json["target_state_uncertain"],
         json["origin"],
-        json["detail"],
     ])
 }
 
@@ -155,7 +154,6 @@ fn a_hub_refusal_keeps_its_code_message_and_data_as_fields() {
             "action": "stop",
             "target_state_uncertain": true,
             "origin": null,
-            "detail": null,
             "next_step": "a person reads the message before more calls",
         })
     );
@@ -173,7 +171,7 @@ fn an_argument_failure_names_the_argument_and_is_an_error_result() {
 }
 
 #[test]
-fn a_hub_refusal_lifts_the_five_and_keeps_its_data_whole() {
+fn a_hub_refusal_lifts_the_four_and_keeps_its_data_whole_and_its_detail_only_there() {
     let data = json!({"code": "program_reset_failed", "action": "check_target",
         "target_state_uncertain": false, "origin": "target", "detail": "reset failed",
         "outcome": "verified", "bytes_written": 64});
@@ -182,14 +180,9 @@ fn a_hub_refusal_lifts_the_five_and_keeps_its_data_whole() {
     assert_eq!(json["data"], data);
     assert_eq!(
         view_of(&failure),
-        json!([
-            "program_reset_failed",
-            "check_target",
-            false,
-            "target",
-            "reset failed"
-        ])
+        json!(["program_reset_failed", "check_target", false, "target"])
     );
+    assert!(json.get("detail").is_none(), "{json}");
     let result = serde_json::to_value(failure.result()).unwrap();
     assert_eq!(result["structuredContent"], json);
     let text = result["content"][0]["text"].as_str().unwrap();
@@ -284,9 +277,11 @@ fn own_failures_set_action_and_flag_and_no_reason_origin_or_detail() {
     for (failure, action, uncertain) in cases {
         assert_eq!(
             view_of(&failure),
-            json!([null, action, uncertain, null, null]),
+            json!([null, action, uncertain, null]),
             "{failure:?}"
         );
+        let json = failure.to_json();
+        assert!(json.get("detail").is_none(), "{json}");
         let hub = refusal(
             ErrorCode::InvalidState,
             Some(json!({"action": action, "target_state_uncertain": uncertain})),
@@ -752,10 +747,7 @@ fn a_tool_read_only_mode_hides_is_a_setup_step_for_a_person() {
         json["message"],
         "opi_memory_write is not run: this server runs read-only (--read-only)"
     );
-    assert_eq!(
-        view_of(&failure),
-        json!([null, "fix_setup", false, null, null])
-    );
+    assert_eq!(view_of(&failure), json!([null, "fix_setup", false, null]));
     assert_eq!(json["next_step"], FIX_SETUP);
     assert!(json.get("note").is_none(), "{json}");
 }
