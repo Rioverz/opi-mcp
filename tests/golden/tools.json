@@ -874,7 +874,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Programs the target's flash from a local image file. The file must be inside the folders the server was started with (--allow-read), no larger than about 12 MiB, and fit its format: an elf image starts with the ELF magic, a hex image with ':' after any white space, and a raw image must be a file named .bin. Format raw needs base_address, a number or a 0x hex string; affected_address comes back as 0x hex. The result's outcome is verified (read back and equal) or programmed (written, not checked; only with verify false); a readback that differs is an error result holding the opi-hub's result. warnings lists image bytes written outside boot flash, one line per region.",
+    "description": "Programs the target's flash from a local image file. The file must be inside the folders the server was started with (--allow-read) and fit its format: an elf image starts with the ELF magic, a hex image with ':' after any white space, and a raw image must be a file named .bin. Format raw needs base_address, a number or a 0x hex string; affected_address comes back as 0x hex. The result's outcome is verified (read back and equal) or programmed (written, not checked; only with verify false); a readback that differs is an error result holding the opi-hub's result. warnings lists image bytes written outside boot flash, one line per region.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1804,7 +1804,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Flashes as opi_flash_program (its arguments, image up to about 12 MiB; the reset after the write runs the image), then reads RTT text of the epochs after the flash only: as opi_rtt_read (max_bytes, idle_ms), or with text until it shows (halt true: halts on it). timeout_ms counts from the flash's answer. Returns flash (that tool's result), the RTT fields, skipped (older bytes left out) and summary. After a raw or hex image, or an ELF without _SEGGER_RTT, the first epoch can hold old image text.",
+    "description": "Flashes as opi_flash_program (its arguments, image of any size; the reset after the write runs the image), then reads RTT text of the epochs after the flash only: as opi_rtt_read (max_bytes, idle_ms), or with text until it shows (halt true: halts on it). timeout_ms counts from the flash's answer. Returns flash (that tool's result), the RTT fields, skipped (older bytes left out) and summary. After a raw or hex image, or an ELF without _SEGGER_RTT, the first epoch can hold old image text.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,

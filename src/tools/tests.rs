@@ -238,14 +238,13 @@ fn the_file_tools_state_the_read_limits_from_the_constants() {
             spec.description
         );
     }
-    // Just under a whole number of MiB, so rounded and not exact
-    let image = (crate::reads::MAX_IMAGE_FILE_BYTES + MIB / 2) / MIB;
-    let stated = format!("about {image} MiB");
+    // An image goes up in pieces: the flash tools state no size limit
     for tool in ["opi_flash_program", "opi_flash_and_run"] {
         let spec = spec(tool).unwrap();
         assert!(
-            spec.description.contains(&stated),
-            "{tool}: {stated:?} not in {:?}",
+            !spec.description.contains("about 12 MiB")
+                && !spec.description.contains("no larger than"),
+            "{tool}: a size limit in {:?}",
             spec.description
         );
     }

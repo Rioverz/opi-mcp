@@ -175,9 +175,8 @@ folders it was started with; a link inside a folder that points outside is outsi
 `--allow-read` it reads no file at all, not even in its working folder. Every other path gets one text,
 `not a file inside the folders this server may read (<folders>)`, whether it is missing, outside or not a
 regular file, so the agent cannot learn which paths exist; with no folder the text says to start the
-server with `--allow-read <folder>`. A file that passes is read up to a limit. For an image
-(`opi_flash_program`, `opi_flash_and_run`) that is about 12 MiB, what one request to opi-hub can carry. For an ELF given to
-`opi_elf_symbols`, `opi_debug_stop_reason` or `opi_debug_run_to` it is 256 MiB. An image must fit its format before anything is sent: an `elf` image starts with the ELF magic, a `hex` image has `:` as its first character after white space,
+server with `--allow-read <folder>`. An image (`opi_flash_program`, `opi_flash_and_run`) has no size limit set by opi-mcp: the file is read into memory whole, then goes to opi-hub in pieces.
+An ELF given to `opi_elf_symbols`, `opi_debug_stop_reason` or `opi_debug_run_to` is read up to 256 MiB. An image must fit its format before anything is sent: an `elf` image starts with the ELF magic, a `hex` image has `:` as its first character after white space,
 and a `raw` image must be a file named `.bin` (any case), since raw bytes carry no signature and the name
 is the only sign the file is meant as an image. Format `raw` needs `base_address`. After the check, a
 failed open or read says `cannot read <path>: <reason>`. `opi_elf_symbols` starts each error with a name a

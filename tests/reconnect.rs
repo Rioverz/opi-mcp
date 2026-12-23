@@ -459,6 +459,9 @@ fn stub_reply(method: &str, answers: &[(&str, Value)], negotiate: &Value) -> Val
         "rtt.subscribe" => json!({"result": {"channel": 0, "channels": [], "epoch": 1}}),
         "rtt.read" => json!({"result": {"text": "tick 0\n", "next": 7,
             "lost": 0, "epoch": 1, "stopped": "idle", "attached": true}}),
+        // An image goes up before flash.program; the length is the next offset only
+        "upload.create" | "upload.discard" => json!({"result": {"upload_id": 7}}),
+        "upload.append" => json!({"result": {"length": 4}}),
         _ => json!({"error": {"code": -32012, "message": "answered",
             "data": {"code": "invalid_state"}}}),
     }
@@ -803,6 +806,43 @@ async fn a_hub_stop_during_the_read_after_the_flash_keeps_the_flash_and_its_own_
     assert!(step.contains("same tool"), "{error}");
     assert!(!step.contains("control block"), "{error}");
     assert_eq!(hub.sent("rtt.read"), 1, "the read was sent again");
+    assert!(mcp.close().await.success());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_drop_while_the_image_goes_up_leaves_the_target_certain_and_the_next_flash_runs() {
+    let flashed = json!({"operation_id": 1, "outcome": "verified", "affected_address": FLASH,
+        "affected_region": "main", "bytes_written": IMAGE_BYTES, "warnings": []});
+    // The first upload piece meets a plain close; no stop is ever sent
+    let hub = StoppingHub::start_with(
+        "",
+        0,
+        false,
+        Some(("upload.append", 1)),
+        vec![
+            ("session.status", stub_status("halted")),
+            ("flash.program", flashed),
+        ],
+        0,
+    )
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = raw_image(dir.path());
+    let mut mcp = Mcp::reading(&hub.url, &[dir.path()]);
+    mcp.initialize().await;
+    let flash = flash_on(json!(UNKNOWN), &path, None);
+    let result = mcp.call("opi_flash_program", flash.clone()).await;
+    assert!(result.is_error(), "{}", result.0);
+    let failure = result.json();
+    assert_eq!(failure["target_state_uncertain"], false, "{failure}");
+    assert_eq!(hub.sent("upload.append"), 1);
+    assert_eq!(hub.sent("flash.erase"), 0);
+    assert_eq!(hub.sent("flash.program"), 0);
+
+    // The session is not marked uncertain, so the next change is taken
+    let next = mcp.call("opi_flash_program", flash).await;
+    assert!(!next.is_error(), "{}", next.0);
+    assert_eq!(hub.sent("flash.program"), 1);
     assert!(mcp.close().await.success());
 }
 

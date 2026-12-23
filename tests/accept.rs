@@ -7,10 +7,10 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use common::{
-    FLASH, Frames, HOLD_CHANGE, Mcp, OTHER_TARGET, PROBE, RAM, READ_WAIT_MS, TARGET, TWO_PROBES,
-    ToolResult, assert_receipt_refused, attached, client, commands, count, dead_url, exit_of,
-    flash_on, hub, logged_hub, merged, pair, raw_image, receipt, relay_bench, send_into_the_hold,
-    session_status_of, until_logged, url, user_file_hub, without, write_on,
+    FLASH, Frames, HOLD_CHANGE, Mcp, OTHER_TARGET, PROBE, QUIET, RAM, READ_WAIT_MS, TARGET,
+    TWO_PROBES, ToolResult, assert_receipt_refused, attached, client, commands, count, dead_url,
+    exit_of, flash_on, hub, logged_hub, merged, pair, raw_image, receipt, relay_bench,
+    send_into_the_hold, session_status_of, until_logged, url, user_file_hub, without, write_on,
 };
 use opi_protocol::{ImageFormat, ProbeList};
 use serde_json::{Value, json};
@@ -448,6 +448,35 @@ async fn a_cancel_while_the_erase_is_held_still_programs() {
     assert_eq!(count(&sent, "flash.program"), 1, "{sent:?}");
     assert_eq!(commands(&rig.log, "flash_erase"), 1);
     assert_eq!(commands(&rig.log, "flash_program"), 1);
+    assert!(rig.mcp.close().await.success());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cancel_while_the_image_goes_up_erases_and_programs_nothing() {
+    let images = tempfile::tempdir().unwrap();
+    let image = raw_image(images.path());
+    let mut rig = common::rtt_rig_accepting(&["rtt"], &[images.path()], &[&pair()]).await;
+    let session = rig.session.clone();
+    // An upload names no session
+    rig.frames.hold_once("upload.append", "", HOLD_CHANGE);
+    let arguments = merged(
+        change_on("opi_flash_program", &session, &image, None),
+        &json!({"erase": true}),
+    );
+    let (mark, waiting) =
+        send_into_the_hold(&mut rig, "opi_flash_program", arguments, "upload.append").await;
+    let held = Instant::now();
+    rig.mcp.cancel(waiting).await;
+
+    // Past the hold, so a call that missed the cancel has erased by now
+    tokio::time::sleep((HOLD_CHANGE + QUIET).saturating_sub(held.elapsed())).await;
+    let sent = rig.frames.since(mark);
+    assert_eq!(count(&sent, "flash.erase"), 0, "{sent:?}");
+    assert_eq!(count(&sent, "flash.program"), 0, "{sent:?}");
+    assert_eq!(commands(&rig.log, "flash_erase"), 0);
+    assert_eq!(commands(&rig.log, "flash_program"), 0);
+    common::next_read_on_time_and_no_answer(&mut rig, "opi_flash_program", waiting, Instant::now())
+        .await;
     assert!(rig.mcp.close().await.success());
 }
 
