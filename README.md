@@ -16,11 +16,11 @@ The [glossary](https://github.com/Rioverz/opi-hub/blob/main/docs/glossary.md) de
 
 - Lists probes and targets, and attaches a session to a chip over SWD, JTAG or cJTAG.
 - Halts, resets and runs the core, sets hardware breakpoints, and waits for a halt or for a memory word to reach a
-  value ([debugging](docs/debugging.md)).
+  value ([debugging](https://github.com/Rioverz/opi-mcp/blob/main/docs/debugging.md)).
 - Reads registers, reads and writes memory, and looks up symbols in your ELF file.
 - Flashes an ELF, hex or raw image, and can flash and read the first output in one call.
 - Reads the firmware's RTT text (a debug channel that moves text through a RAM buffer) and runs the target until a
-  given line appears ([RTT](docs/rtt.md)).
+  given line appears ([RTT](https://github.com/Rioverz/opi-mcp/blob/main/docs/rtt.md)).
 - Enforces limits that the agent cannot lift from a call: read-only mode, the folders it may read, and which failed
   target checks a person has accepted.
 
@@ -83,11 +83,11 @@ entry looks like this:
 
 A tool that takes `session_id` may leave it out, except `opi_session_acquire` and `opi_session_detach`, which require
 it. The server then picks the one open session, or attaches to the one available probe ([how it
-picks](docs/sessions.md)).
+picks](https://github.com/Rioverz/opi-mcp/blob/main/docs/sessions.md)).
 
 ## Tools
 
-All 27 tools are listed here; arguments and results are in the [tool reference](docs/tools.md).
+All 27 tools are listed here; arguments and results are in the [tool reference](https://github.com/Rioverz/opi-mcp/blob/main/docs/tools.md).
 
 | Tool | What it does |
 |---|---|
@@ -116,7 +116,7 @@ All 27 tools are listed here; arguments and results are in the [tool reference](
 | `OPI_HUB_KEY_FILE` | Key file for the hub at `--hub` or `OPI_HUB_URL` | the key in the hub's run directory |
 | `OPI_HUB_DATA_DIR` | Hub run directory | the current user's own |
 
-Everything else, including exit codes, is in [docs/running.md](docs/running.md).
+Everything else, including exit codes, is in [docs/running.md](https://github.com/Rioverz/opi-mcp/blob/main/docs/running.md).
 
 ## Supported hardware
 
@@ -148,7 +148,7 @@ OPI.
 - An agent that can edit this server's configuration and restart it can lift every limit above. Do not give it that.
 - `opi_debug_run_to_text` can miss the last lines printed before a breakpoint stop. After a `raw` or `hex` image, or an
   ELF without `_SEGGER_RTT`, `opi_flash_and_run` can return the old image's text
-  ([opi_flash_and_run](docs/tools.md#opi_flash_and_run)).
+  ([opi_flash_and_run](https://github.com/Rioverz/opi-mcp/blob/main/docs/tools.md#opi_flash_and_run)).
 - JTAG is tested on Arm Cortex-M4 (STM32F446, at 1 MHz) and Cortex-M7 (STM32H743, at 1, 4 and
   12 MHz) with our in-house CMSIS-DAP probe. No commercial probe has been tested on JTAG yet.
 - cJTAG is not yet tested on a cJTAG target. A probe that cannot drive cJTAG refuses the attach.
@@ -157,13 +157,13 @@ OPI.
 
 ## More
 
-- [Tool reference](docs/tools.md): every tool, its arguments and results, `opi_flash_and_run`, hints and file access.
-- [Errors](docs/errors.md): the failure view and the next step for each action.
-- [Debugging tools](docs/debugging.md): halt, step, breakpoints and waits.
-- [RTT](docs/rtt.md): reading the target's text.
-- [Semihosting](docs/semihosting.md): a debug build's printf text and exit.
-- [Sessions](docs/sessions.md): session picking, dropped connections, cancelling a call.
-- [Running opi-mcp](docs/running.md): start flags and limits.
+- [Tool reference](https://github.com/Rioverz/opi-mcp/blob/main/docs/tools.md): every tool, its arguments and results, `opi_flash_and_run`, hints and file access.
+- [Errors](https://github.com/Rioverz/opi-mcp/blob/main/docs/errors.md): the failure view and the next step for each action.
+- [Debugging tools](https://github.com/Rioverz/opi-mcp/blob/main/docs/debugging.md): halt, step, breakpoints and waits.
+- [RTT](https://github.com/Rioverz/opi-mcp/blob/main/docs/rtt.md): reading the target's text.
+- [Semihosting](https://github.com/Rioverz/opi-mcp/blob/main/docs/semihosting.md): a debug build's printf text and exit.
+- [Sessions](https://github.com/Rioverz/opi-mcp/blob/main/docs/sessions.md): session picking, dropped connections, cancelling a call.
+- [Running opi-mcp](https://github.com/Rioverz/opi-mcp/blob/main/docs/running.md): start flags and limits.
 
 ## Build from source and test
 
@@ -177,7 +177,7 @@ $ cargo test --locked
 ```
 
 The full check list, which CI runs on every pull request, is in [CONTRIBUTING.md](CONTRIBUTING.md#build-and-test).
-To check a build with a stock MCP client, see [Check with a stock client](docs/running.md#check-with-a-stock-client).
+To check a build with a stock MCP client, see [Check with a stock client](https://github.com/Rioverz/opi-mcp/blob/main/docs/running.md#check-with-a-stock-client).
 
 ## Contributing
 
