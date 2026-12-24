@@ -1,1 +1,0 @@
-`opi_flash_program` and `opi_flash_and_run` now send the image to opi-hub in pieces, and opi-mcp sets no size limit on it. Before, an image over about 12 MiB, what one request can carry, failed as a lost connection, although the tools stated a 64 MiB limit. `opi_memory_write` now refuses more than 16,384 bytes, opi-hub's limit, before it sends anything.

@@ -1,1 +1,0 @@
-opi_flash_program and opi_flash_and_run take restore_unwritten: true to keep the bytes of each erased flash sector that the image does not write. A program erases every sector it touches, whole. A target that erases only the whole chip refuses the option before any erase.
