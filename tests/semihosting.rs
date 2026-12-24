@@ -473,8 +473,8 @@ async fn after_a_reset_the_read_goes_on_to_the_new_run_exit_never_the_old_one() 
     for _ in 0..READS_TO_THE_NEW_EXIT {
         let answer = read(&mut rig.mcp, &rig.session, &next_read()).await;
         assert_ne!(answer["exit"]["success"], true, "{answer}");
-        if answer.get("exit").is_some() {
-            assert_eq!(answer["next"], 2 * TEXT_END, "{answer}");
+        // The exit can come with stdout, before stderr is read
+        if answer.get("exit").is_some() && answer["next"] == 2 * TEXT_END {
             exit = Some(answer["exit"].clone());
             break;
         }
