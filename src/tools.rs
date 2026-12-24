@@ -252,7 +252,8 @@ const SPECS: [Spec; 27] = [
                       (read back and equal) or programmed (written, not checked; only with \
                       verify false); a readback that differs is an error result holding the \
                       opi-hub's result. warnings lists image bytes written outside boot flash, one \
-                      line per region.",
+                      line per region. A program erases every sector the image touches, whole; \
+                      restore_unwritten true keeps the bytes the image does not write.",
         effect: Effect::Destroy,
         idempotent: false,
         schema: schema::<FlashArgs>,

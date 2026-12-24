@@ -881,7 +881,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Programs the target's flash from a local image file. The file must be inside the folders the server was started with (--allow-read) and fit its format: an elf image starts with the ELF magic, a hex image with ':' after any white space, and a raw image must be a file named .bin. Format raw needs base_address, a number or a 0x hex string; affected_address comes back as 0x hex. The result's outcome is verified (read back and equal) or programmed (written, not checked; only with verify false); a readback that differs is an error result holding the opi-hub's result. warnings lists image bytes written outside boot flash, one line per region.",
+    "description": "Programs the target's flash from a local image file. The file must be inside the folders the server was started with (--allow-read) and fit its format: an elf image starts with the ELF magic, a hex image with ':' after any white space, and a raw image must be a file named .bin. Format raw needs base_address, a number or a 0x hex string; affected_address comes back as 0x hex. The result's outcome is verified (read back and equal) or programmed (written, not checked; only with verify false); a readback that differs is an error result holding the opi-hub's result. warnings lists image bytes written outside boot flash, one line per region. A program erases every sector the image touches, whole; restore_unwritten true keeps the bytes the image does not write.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -953,6 +953,14 @@
         "path": {
           "description": "Image file path on this machine, inside the --allow-read folders",
           "type": "string"
+        },
+        "restore_unwritten": {
+          "default": null,
+          "description": "Keep the bytes the image does not write: a program erases every sector the\nimage touches, whole, and this reads the rest of those sectors first and\nwrites it back. Halt the core first if the firmware writes flash. After\nerase true there is nothing to keep in main flash. A sector whose old bytes\ncannot be read fails the program, and the kept bytes are lost if the program\nfails after its erase. A target whose flash erases only the whole chip\nrefuses it before anything is erased. opi-hub's default when left out.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "session_id": {
           "default": null,
@@ -2216,6 +2224,14 @@
         "path": {
           "description": "Image file path on this machine, inside the --allow-read folders",
           "type": "string"
+        },
+        "restore_unwritten": {
+          "default": null,
+          "description": "Keep the bytes the image does not write: a program erases every sector the\nimage touches, whole, and this reads the rest of those sectors first and\nwrites it back. Halt the core first if the firmware writes flash. After\nerase true there is nothing to keep in main flash. A sector whose old bytes\ncannot be read fails the program, and the kept bytes are lost if the program\nfails after its erase. A target whose flash erases only the whole chip\nrefuses it before anything is erased. opi-hub's default when left out.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "session_id": {
           "default": null,

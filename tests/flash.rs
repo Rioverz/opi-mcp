@@ -335,3 +335,28 @@ async fn a_program_that_fails_verify_after_the_erase_says_the_flash_was_erased()
     assert_eq!(error["result"]["outcome"], "verify_failed", "{error}");
     assert_eq!(error["note"], ERASED_NOTE, "{error}");
 }
+
+/// flash.program params of one relayed flash with extra arguments
+async fn program_params(extra: Value) -> Value {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = hub(&["success"]).await;
+    let (_hub, frames, mut mcp) = relay_bench(hub, |url| Mcp::reading(url, &[dir.path()])).await;
+    let session = attached(&mut mcp, json!({})).await;
+    let mark = frames.mark();
+    let flashed = flash(&mut mcp, &session, dir.path(), extra).await;
+    assert!(!flashed.is_error(), "{}", flashed.0);
+    let mut programs = frames.params_since(mark, "flash.program");
+    assert!(mcp.close().await.success());
+    assert_eq!(programs.len(), 1, "{programs:?}");
+    programs.remove(0)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn restore_unwritten_is_sent_only_when_true() {
+    let asked = program_params(json!({"restore_unwritten": true})).await;
+    assert_eq!(asked["restore_unwritten"], true, "{asked}");
+    for extra in [json!({"restore_unwritten": false}), json!({})] {
+        let plain = program_params(extra.clone()).await;
+        assert!(plain.get("restore_unwritten").is_none(), "{extra}: {plain}");
+    }
+}
