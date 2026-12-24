@@ -50,7 +50,7 @@ $ curl -fsSL https://rioverz.com/opi/install.sh | sh
 
 The [install page](https://github.com/Rioverz/opi/blob/main/install/README.md) has the install command with a fixed
 version for CI, how the download is checked, and how to update and uninstall. To build from source instead, see
-[Build from source](#build-from-source-and-test). Check the install with `opi hub doctor`, which starts a hub if none
+[Build from source](#build-from-source-and-test). Check the install with `opi doctor`, which starts a hub if none
 runs and reports the probes it can open.
 
 ## Connect a client
@@ -70,12 +70,12 @@ entry looks like this:
 - With no `--allow-read` folder the server reads no file, so `opi_flash_program`, `opi_flash_and_run`,
   `opi_elf_symbols`, `opi_debug_stop_reason`, `opi_debug_run_to` and `opi_debug_stack_trace` fail. Name only build
   output folders.
-- Start the hub before the agent's first call (`opi hub start`, or `opi hub doctor`). The server connects at the
+- Start the hub before the agent's first call (`opi hub start`, or `opi doctor`). The server connects at the
   first tool call, and a call made while no hub runs fails with an error the agent can read.
 
 ## Quick start
 
-1. Plug in a supported probe and a board, and run `opi hub doctor`.
+1. Plug in a supported probe and a board, and run `opi doctor`.
 2. Add the configuration above to your client and restart it.
 3. Ask the agent for the probes on the desk. It calls `opi_probe_list`, then `opi_session_attach` with the target name.
 4. Ask it to flash your RTT-enabled ELF and show the output. It calls `opi_flash_and_run`, which flashes, resets and
@@ -122,7 +122,7 @@ Everything else, including exit codes, is in [docs/running.md](docs/running.md).
 
 opi-mcp reaches the chips and probes the hub does, plus chips you describe in a user target file. OPI's built-in chip
 list is the one its debug engine ships; the `opi_target_list` tool with a `query`, or `opi target search`, shows whether
-the hub knows your part. On Linux a udev rule gives your user access to the probe; `opi hub doctor` prints the rule and
+the hub knows your part. On Linux a udev rule gives your user access to the probe; `opi doctor` prints the rule and
 the commands that install it when a probe cannot be opened. The shipped rule covers ST-LINK probes and the Raspberry Pi
 Debug Probe only. ESP32 chips and the ESP USB-JTAG probe are not covered yet; they need an add-on that OPI does not
 include.
@@ -139,7 +139,7 @@ OPI.
 
 ## Known limits
 
-- opi-mcp is version 0.9.0. A 0.x release may break the tool interface in a minor update.
+- opi-mcp is version 0.10.0. A 0.x release may break the tool interface in a minor update.
 - Some features exist only in opi-cli: watchpoints, register write, a flash erase on its own, RTT input, GDB,
   `opi control force`, and starting or stopping the hub. opi-mcp erases only before a flash, with `erase`. See
   [opi-mcp or opi-cli](#opi-mcp-or-opi-cli).

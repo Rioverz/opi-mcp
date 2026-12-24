@@ -1,6 +1,6 @@
 [package]
 name = "opi-mcp"
-version = "0.9.0"
+version = "0.10.0"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/Rioverz/opi"
@@ -13,12 +13,12 @@ path = "src/main.rs"
 
 [dependencies]
 # Client and contract types, pinned to one opi-hub commit
-opi-client = { git = "https://github.com/Rioverz/opi-hub", rev = "ac50fa81165e7c3a38844d5766308d69fc0b8c5c" }
-opi-protocol = { git = "https://github.com/Rioverz/opi-hub", rev = "ac50fa81165e7c3a38844d5766308d69fc0b8c5c" }
+opi-client = { git = "https://github.com/Rioverz/opi-hub", rev = "e6229fb3d9c1a0c6aa21cc1434188469be4a2c90" }
+opi-protocol = { git = "https://github.com/Rioverz/opi-hub", rev = "e6229fb3d9c1a0c6aa21cc1434188469be4a2c90" }
 # Panic hook and crash record, pinned to one opi-hub commit
-opi-crash = { git = "https://github.com/Rioverz/opi-hub", rev = "ac50fa81165e7c3a38844d5766308d69fc0b8c5c" }
+opi-crash = { git = "https://github.com/Rioverz/opi-hub", rev = "e6229fb3d9c1a0c6aa21cc1434188469be4a2c90" }
 # ELF symbol lookup for opi_elf_symbols, pinned to one opi-hub commit
-opi-symbols = { git = "https://github.com/Rioverz/opi-hub", rev = "ac50fa81165e7c3a38844d5766308d69fc0b8c5c" }
+opi-symbols = { git = "https://github.com/Rioverz/opi-hub", rev = "e6229fb3d9c1a0c6aa21cc1434188469be4a2c90" }
 # Official MCP SDK, stdio transport needs transport-io feature
 rmcp = { version = "=3.11.0", features = ["server", "transport-io", "macros"] }
 schemars = "1.2.3"
@@ -36,15 +36,15 @@ libc = "0.2.191"
 
 [dev-dependencies]
 # In-process hub with scripted worker from OPI_SCRIPTED_WORKER
-opi-hub = { git = "https://github.com/Rioverz/opi-hub", rev = "ac50fa81165e7c3a38844d5766308d69fc0b8c5c", features = ["test-support"] }
+opi-hub = { git = "https://github.com/Rioverz/opi-hub", rev = "e6229fb3d9c1a0c6aa21cc1434188469be4a2c90", features = ["test-support"] }
 # Scripted worker program as opi-client tests use it
-opi-spawn = { git = "https://github.com/Rioverz/opi-hub", rev = "ac50fa81165e7c3a38844d5766308d69fc0b8c5c", features = ["test-support"] }
+opi-spawn = { git = "https://github.com/Rioverz/opi-hub", rev = "e6229fb3d9c1a0c6aa21cc1434188469be4a2c90", features = ["test-support"] }
 # TestElf builder for symbol tests
-opi-symbols = { git = "https://github.com/Rioverz/opi-hub", rev = "ac50fa81165e7c3a38844d5766308d69fc0b8c5c", features = ["test-support"] }
+opi-symbols = { git = "https://github.com/Rioverz/opi-hub", rev = "e6229fb3d9c1a0c6aa21cc1434188469be4a2c90", features = ["test-support"] }
 # Probe listing builder for accept tests
-opi-protocol = { git = "https://github.com/Rioverz/opi-hub", rev = "ac50fa81165e7c3a38844d5766308d69fc0b8c5c", features = ["test-support"] }
+opi-protocol = { git = "https://github.com/Rioverz/opi-hub", rev = "e6229fb3d9c1a0c6aa21cc1434188469be4a2c90", features = ["test-support"] }
 # Crash-record test helpers, pinned to one opi-hub commit
-opi-crash = { git = "https://github.com/Rioverz/opi-hub", rev = "ac50fa81165e7c3a38844d5766308d69fc0b8c5c", features = ["test-support"] }
+opi-crash = { git = "https://github.com/Rioverz/opi-hub", rev = "e6229fb3d9c1a0c6aa21cc1434188469be4a2c90", features = ["test-support"] }
 tempfile = "3.22.0"
 # Scripted hub for overflow test, versions as in opi-client tests
 futures-util = "0.3.34"
