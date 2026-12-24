@@ -27,6 +27,7 @@ Entries are written as fragments in `changelog/` and merged here at each release
 - opi-mcp now needs an opi-hub whose API version is 0.3. A 0.3 hub refuses an opi-mcp built for API 0.2, and this opi-mcp does not work with a 0.2 hub.
 - Tools now say whether a repeat call is safe (`idempotentHint`) and that they reach no open world (`openWorldHint` false). Address fields and `until` show an example, and `opi_memory_read`'s `length` gives its bounds, 1 to opi-hub's 16,384-byte limit.
 - Every tool name now starts with `opi_`: `memory_read` is `opi_memory_read`, and the same for all 25 tools. The old names no longer work: a call with one is refused, and the message names the new tool.
+- With no opi-hub running, opi-mcp now says so ("none is running at ...") and its next step names `opi hub start`. Other connect failures, such as TLS or a timeout, keep the old message.
 
 ### Fixed
 
