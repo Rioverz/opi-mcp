@@ -98,7 +98,7 @@ All 27 tools are listed here; arguments and results are in the [tool reference](
 | `opi_breakpoint_set`, `opi_breakpoint_clear` | Hardware breakpoints |
 | `opi_debug_wait_halt`, `opi_debug_run_until` | Wait for a halt, or run until a memory word reaches a value |
 | `opi_debug_stop_reason`, `opi_debug_run_to` | Where the target stopped, and run to a function or address |
-| `opi_debug_stack_trace` | Call stack of the halted core, from the ELF you flashed |
+| `opi_debug_stack_trace` | Call stack of the halted core; pass the ELF again after each flash |
 | `opi_flash_program`, `opi_flash_and_run` | Flash an image, optionally read its first RTT text |
 | `opi_rtt_read`, `opi_debug_run_to_text` | Read RTT text, or run until a text appears |
 | `opi_semihosting_read` | Read the firmware's semihosting text and its exit |

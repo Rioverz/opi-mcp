@@ -228,6 +228,15 @@
     "reason": null,
     "target_state_uncertain": true
   },
+  "no_hub": {
+    "action": "fix_setup",
+    "case": "no Hub running",
+    "message": "string",
+    "next_step": "string",
+    "origin": null,
+    "reason": null,
+    "target_state_uncertain": false
+  },
   "noted": {
     "action": "acquire_control",
     "case": "refusal with a note",

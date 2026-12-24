@@ -324,6 +324,64 @@ fn a_key_refusal_at_connect_is_the_clients_error_and_any_other_a_connect_failure
     assert_eq!(error, ClientError::Timeout.to_string());
 }
 
+/// Transport failure with this io error kind, as a connect reports it
+fn transport(kind: std::io::ErrorKind) -> ClientError {
+    ClientError::Transport(Arc::new(std::io::Error::from(kind)))
+}
+
+#[test]
+fn a_refused_connect_says_no_hub_runs_and_names_opi_hub_start() {
+    let endpoint = "the address in /run/opi/endpoint.json";
+    let refused = transport(std::io::ErrorKind::ConnectionRefused);
+    let failure = Failure::connect(endpoint.to_owned(), refused.clone());
+    assert!(matches!(failure, Failure::NoHub { .. }), "{failure:?}");
+    let json = failure.to_json();
+    assert_eq!(
+        json["message"],
+        format!("cannot connect to opi-hub: none is running at {endpoint} ({refused})"),
+        "{json}"
+    );
+    assert!(
+        !json["message"]
+            .as_str()
+            .unwrap()
+            .contains("opi-hub at opi-hub"),
+        "{json}"
+    );
+    assert_eq!(view_of(&failure), json!([null, "fix_setup", false, null]));
+    assert_eq!(json["next_step"], START_HUB, "{json}");
+    assert!(START_HUB.contains("`opi hub start`"), "{START_HUB}");
+    assert!(json.get("detail").is_none(), "{json}");
+}
+
+#[test]
+fn a_connect_failure_with_a_listener_keeps_the_connect_view_and_setup_step() {
+    let endpoint = "wss://127.0.0.1:1";
+    for error in [
+        ClientError::Timeout,
+        transport(std::io::ErrorKind::TimedOut),
+        transport(std::io::ErrorKind::ConnectionReset),
+        ClientError::Access(AccessError::NoSecureConnection {
+            url: endpoint.to_owned(),
+            source: Arc::new(std::io::Error::other("no TLS")),
+        }),
+    ] {
+        let failure = Failure::connect(endpoint.to_owned(), error.clone());
+        assert!(
+            matches!(failure, Failure::Connect { .. }),
+            "{error}: {failure:?}"
+        );
+        let json = failure.to_json();
+        assert_eq!(
+            json["message"],
+            format!("cannot connect to opi-hub at {endpoint}: {error}"),
+            "{json}"
+        );
+        assert_eq!(json["action"], "fix_setup", "{json}");
+        assert_eq!(json["next_step"], FIX_SETUP, "{json}");
+    }
+}
+
 #[test]
 fn a_refusal_after_a_drop_keeps_the_inner_view() {
     let inner = refusal(
@@ -756,7 +814,7 @@ fn a_tool_read_only_mode_hides_is_a_setup_step_for_a_person() {
 const ERRORS_GOLDEN: &str = "tests/golden/errors.json";
 
 /// View arms of the error golden
-const VIEW_ARMS: usize = 30;
+const VIEW_ARMS: usize = 31;
 
 /// Most time the one-shot stub hub may take
 const STUB_BOUND: Duration = Duration::from_secs(5);
@@ -812,6 +870,7 @@ fn entry(failure: &Failure) -> &'static str {
         Failure::Lost => "lost",
         Failure::Stopped(_) => "stopped",
         Failure::Connect { .. } => "connect",
+        Failure::NoHub { .. } => "no_hub",
         Failure::Argument { .. } => "argument",
         Failure::TimedOut { .. } => "timed_out",
         Failure::Flash {
@@ -842,7 +901,32 @@ fn entry(failure: &Failure) -> &'static str {
 async fn samples() -> Vec<(&'static str, &'static str, Failure)> {
     let mut samples = client_samples().await;
     samples.extend(own_samples());
+    samples.extend(connect_samples());
     samples
+}
+
+/// Samples of the two arms a failed connect to the Hub ends in
+fn connect_samples() -> Vec<(&'static str, &'static str, Failure)> {
+    let endpoint = || "wss://127.0.0.1:1".to_owned();
+    let error = || "refused".to_owned();
+    vec![
+        (
+            "connect",
+            "cannot connect to the Hub",
+            Failure::Connect {
+                endpoint: endpoint(),
+                error: error(),
+            },
+        ),
+        (
+            "no_hub",
+            "no Hub running",
+            Failure::NoHub {
+                endpoint: endpoint(),
+                error: error(),
+            },
+        ),
+    ]
 }
 
 /// opi-hub refusal with a known action and the flag
@@ -962,14 +1046,6 @@ fn own_samples() -> Vec<(&'static str, &'static str, Failure)> {
             "stopped",
             "Hub stop cut a change",
             Failure::Stopped(ClientError::Closed),
-        ),
-        (
-            "connect",
-            "cannot connect to the Hub",
-            Failure::Connect {
-                endpoint: "wss://127.0.0.1:1".to_owned(),
-                error: "refused".to_owned(),
-            },
         ),
         (
             "argument",
