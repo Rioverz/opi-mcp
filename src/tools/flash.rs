@@ -2,7 +2,7 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use opi_client::{ClientError, Event, Session};
+use opi_client::{ClientError, Event, ProgramOptions, Session};
 use opi_protocol::{FlashOutcome, FlashRegion, FlashResult, Lenient, SessionId};
 use rmcp::model::JsonObject;
 use serde_json::Value;
@@ -87,6 +87,8 @@ pub(super) async fn program(
 ) -> Result<Option<Value>, Failure> {
     let format = args.format;
     let verify = args.verify;
+    // Sent only when true, as an older hub refuses the member
+    let restore_unwritten = args.restore_unwritten.filter(|on| *on);
     let base_address = args.base_address.map(|Address(address)| address);
     let token = args.erase.then(|| guarded.erase_token()).transpose()?;
     let erased = AtomicBool::new(false);
@@ -123,17 +125,15 @@ pub(super) async fn program(
                     erased.store(true, Ordering::Relaxed);
                 }
                 let held = &upload;
-                let program = async |session: Session<'_>| match acceptance {
-                    Some(acceptance) => {
-                        session
-                            .program_upload_accepted(format, held, base_address, verify, acceptance)
-                            .await
-                    }
-                    None => {
-                        session
-                            .program_upload(format, held, base_address, verify)
-                            .await
-                    }
+                let options = ProgramOptions {
+                    verify,
+                    restore_unwritten,
+                    accept_failed_checks: acceptance,
+                };
+                let program = async |session: Session<'_>| {
+                    session
+                        .program_upload_with_options(format, held, base_address, options.clone())
+                        .await
                 };
                 let result = watched(session, progress, program).await;
                 // A failed discard is left: opi-hub drops the upload at disconnect

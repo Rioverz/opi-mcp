@@ -36,7 +36,7 @@ debugging, RTT and session tools have their own pages, linked below.
 | `opi_register_read` | `session_id` (optional), `name` | read-only |
 | `opi_memory_read` | `session_id` (optional), `address`, `length`, optional `width` (8, 16, 32) | read-only |
 | `opi_memory_write` | `session_id` (optional), `address`, `data` (hex, 1 to 16,384 bytes), optional `width` | destructive; the answer names the board |
-| `opi_flash_program` | `session_id` (optional), `path`, `format` (`elf`, `hex`, `raw`), optional `base_address`, `verify`, `erase` (false when left out), `accept_failed_checks` | destructive; the answer names the board |
+| `opi_flash_program` | `session_id` (optional), `path`, `format` (`elf`, `hex`, `raw`), optional `base_address`, `verify`, `erase` (false when left out), `restore_unwritten`, `accept_failed_checks` | destructive; the answer names the board |
 | `opi_events_read` | optional `limit` | read-only |
 | `opi_breakpoint_set` | `session_id` (optional), `address` | not destructive; idempotent |
 | `opi_breakpoint_clear` | `session_id` (optional), `address` | not destructive; idempotent |
@@ -78,6 +78,12 @@ and `identity_warning`, when the hub gives one, so an unverified chip shows. `op
 
 `opi_flash_program`'s result, and `opi_flash_and_run`'s `flash`, holds `warnings` only when the image wrote bytes
 outside boot flash: one line per such region. `opi_flash_and_run`'s summary counts them (`1 warning in flash.warnings`).
+A program erases every flash sector the image touches, whole. With `restore_unwritten: true` the bytes of those
+sectors that the image does not write are read first and written back. Halt the core first if the firmware writes
+flash. The bytes are held only in the hub's memory, so a program that fails after its erase starts loses them. A
+sector whose old bytes cannot be read fails the program. After `erase: true` there is nothing to keep in main flash.
+On a target whose flash erases only the whole chip, the hub refuses the option before anything is erased.
+
 With `erase: true` the whole main flash is erased first, then the image is programmed: the result adds `erased: true`.
 An erase that fails is the error and nothing is programmed; a program failure after the erase carries `note` "the main
 flash was erased before this failure".

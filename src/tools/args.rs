@@ -173,6 +173,11 @@ pub(super) struct FlashArgs {
     #[schemars(description = "Erase the whole main flash first; false when left out.")]
     #[serde(default)]
     pub(super) erase: bool,
+    #[schemars(
+        description = "Keep the bytes the image does not write: a program erases every sector the\nimage touches, whole, and this reads the rest of those sectors first and\nwrites it back. Halt the core first if the firmware writes flash. After\nerase true there is nothing to keep in main flash. A sector whose old bytes\ncannot be read fails the program, and the kept bytes are lost if the program\nfails after its erase. A target whose flash erases only the whole chip\nrefuses it before anything is erased. opi-hub's default when left out."
+    )]
+    #[serde(default)]
+    pub(super) restore_unwritten: Option<bool>,
     #[serde(default)]
     #[schemars(schema_with = "receipt_schema")]
     pub(super) accept_failed_checks: Option<Receipt>,
