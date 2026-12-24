@@ -1,0 +1,1 @@
+The tool reference now says that a flash stage counts whole flash sectors, that `opi_debug_reset` without `halt` does not wait for the firmware to start up, and that peripheral timers keep running while the core is halted unless the chip's debug freeze bits are set.

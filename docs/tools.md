@@ -30,9 +30,9 @@ debugging, RTT and session tools have their own pages, linked below.
 | `opi_session_attach` | optional `probe` (the one available probe when left out), `target`, `transport` (`swd`, `jtag`, `cjtag`, `cjtag_short`; a probe that cannot drive cJTAG refuses with `transport_select_failed`, so use `jtag` or `swd` then; cJTAG is not yet tested on a cJTAG target), `under_reset`, `speed_khz` (probe clock in kHz; opi-hub refuses 0 and a clock it cannot set; the answer's `status.speed_khz` is the clock the session holds), `semihosting` (serve the firmware's semihosting calls; debug builds only), `detail` | not destructive |
 | `opi_session_acquire` | `session_id` | not destructive; idempotent |
 | `opi_session_detach` | `session_id` | not destructive; idempotent |
-| `opi_debug_halt` | `session_id` (optional), optional `timeout_ms` (the probe's wait for the halt; the hub's limit) | not destructive; idempotent |
+| `opi_debug_halt` | `session_id` (optional), optional `timeout_ms` (the probe's wait for the halt; the hub's limit); peripheral timers keep running unless the chip's debug freeze bits are set (`opi_memory_write`) | not destructive; idempotent |
 | `opi_debug_run` | `session_id` (optional), optional `step` (run one instruction and stay halted; false when left out; a step of a core that is not halted is refused, `opi_debug_halt` first) | not destructive |
-| `opi_debug_reset` | `session_id` (optional), optional `halt` (stay halted at the reset vector), optional `timeout_ms` (the probe's wait for that halt, only with `halt`; the hub's limit) | destructive; the answer names the board |
+| `opi_debug_reset` | `session_id` (optional), optional `halt` (stay halted at the reset vector), optional `timeout_ms` (the probe's wait for that halt, only with `halt`; the hub's limit); without `halt` it does not wait for the firmware to start up, so to stop at a known point use `halt` true, then `opi_debug_run_to` | destructive; the answer names the board |
 | `opi_register_read` | `session_id` (optional), `name` | read-only |
 | `opi_memory_read` | `session_id` (optional), `address`, `length`, optional `width` (8, 16, 32) | read-only |
 | `opi_memory_write` | `session_id` (optional), `address`, `data` (hex, 1 to 16,384 bytes), optional `width` | destructive; the answer names the board |
@@ -152,7 +152,8 @@ Each notification holds `progress`, `total` and `message`. `progress` only rises
   that ends within 250 ms reports nothing. The message names the wait: `waiting for halt`, `waiting for the
   condition`, `running to the location`, `waiting for the text` or `reading RTT text`.
 - A flash reports the bytes done in its stage against the stage's bytes; the message is `flash: erase`,
-  `flash: program` or `flash: verify`. Each stage counts on top of the stages before it, so `total` grows from
+  `flash: program` or `flash: verify`. A stage counts whole flash sectors, so it can exceed the image's size.
+  Each stage counts on top of the stages before it, so `total` grows from
   stage to stage, and an erase before the write counts first. A stage's last report is sent at once; the
   others at most once every 250 ms. When the flash ends, the last `progress` equals its `total`.
 - `opi_flash_and_run` reports its flash and then its wait, which counts on top of the flash's last value: there
