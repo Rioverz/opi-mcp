@@ -451,7 +451,7 @@ async fn each_fixed_shape_failure_fits_the_schema_a_client_checks_it_against() {
         assert_error_form_of(tool, schemas[tool].as_ref(), &result);
         let message = result.json()["message"].as_str().unwrap().to_owned();
         assert!(
-            message.starts_with("cannot connect to opi-hub at "),
+            message.starts_with("cannot connect to opi-hub: none is running at "),
             "{tool}: {message}"
         );
     }

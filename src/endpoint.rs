@@ -127,7 +127,7 @@ impl fmt::Display for Endpoint {
             Self::Url { url, .. } => write!(formatter, "{url}"),
             Self::Discovered(run_dir) => write!(
                 formatter,
-                "opi-hub named in {}",
+                "the address in {}",
                 opi_protocol::discovery_path_in(run_dir).display()
             ),
         }

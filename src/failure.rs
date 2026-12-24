@@ -52,6 +52,8 @@ const REPLUG_PROBE: &str = "a person unplugs and replugs the probe, opi_probe_li
 const FIX_REQUEST: &str =
     "change the call as the message says; the tool list shows each tool's arguments";
 const FIX_SETUP: &str = "a person changes opi-hub's or this server's setup as the message says";
+const START_HUB: &str = "a person starts opi-hub with `opi hub start` on the hub's machine, or \
+     starts this server with --hub naming a running one; then call the same tool again";
 const CONFIRM: &str = "a person starts this server with --accept-failed-checks for this probe \
      and chip, or fixes the target";
 const STOP: &str = "a person reads the message before more calls";
@@ -149,6 +151,8 @@ pub enum Failure {
     Stopped(ClientError),
     /// Connect failed
     Connect { endpoint: String, error: String },
+    /// Connect refused, or no discovery file: no opi-hub is running there
+    NoHub { endpoint: String, error: String },
     /// Bad argument, nothing sent
     Argument { name: String, problem: String },
     /// opi-hub read still unanswered when timeout ended, nothing changed
@@ -218,6 +222,10 @@ impl Failure {
             {
                 Self::Client(error)
             }
+            error if error.no_listener() => Self::NoHub {
+                endpoint,
+                error: error.to_string(),
+            },
             error => Self::Connect {
                 endpoint,
                 error: error.to_string(),
@@ -311,9 +319,8 @@ impl Failure {
             },
             Self::Lost => json!({"message": LOST}),
             Self::Stopped(error) => json!({"message": format!("{error}; {LOST}")}),
-            Self::Connect { endpoint, error } => {
-                json!({"message": format!("cannot connect to opi-hub at {endpoint}: {error}")})
-            }
+            Self::Connect { endpoint, error } => connect_members(endpoint, error),
+            Self::NoHub { endpoint, error } => no_hub_members(endpoint, error),
             Self::Argument { name, problem } => json!({
                 "message": format!("argument `{name}`: {problem}; nothing was sent to opi-hub"),
                 "argument": name,
@@ -436,6 +443,9 @@ impl Failure {
         if let Self::Reflashed = self {
             return REFLASHED_STEP.to_owned();
         }
+        if let Self::NoHub { .. } = self {
+            return START_HUB.to_owned();
+        }
         if semihosting_off(self.inner()) {
             return SEMIHOSTING_STEP.to_owned();
         }
@@ -534,6 +544,7 @@ impl Failure {
                 (ErrorAction::FixRequest, false)
             }
             Self::Connect { .. }
+            | Self::NoHub { .. }
             | Self::ReadOnly(_)
             | Self::Client(ClientError::Access(
                 AccessError::Unreadable { .. }
@@ -602,6 +613,7 @@ impl Failure {
             | Self::Lost
             | Self::Stopped(_)
             | Self::Connect { .. }
+            | Self::NoHub { .. }
             | Self::Argument { .. }
             | Self::TimedOut { .. }
             | Self::Flash { .. }
@@ -712,6 +724,18 @@ fn check_failed_members(
         }
     }
     members
+}
+
+/// Members of a connect to opi-hub that failed
+fn connect_members(endpoint: &str, error: &str) -> Value {
+    json!({"message": format!("cannot connect to opi-hub at {endpoint}: {error}")})
+}
+
+/// Members of a connect that found no opi-hub running
+fn no_hub_members(endpoint: &str, error: &str) -> Value {
+    json!({"message": format!(
+        "cannot connect to opi-hub: none is running at {endpoint} ({error})"
+    )})
 }
 
 /// Failure JSON with a note member, after any earlier note

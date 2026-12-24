@@ -134,6 +134,20 @@ fn a_url_without_a_key_file_chooses_the_run_folder_dial() {
 }
 
 #[test]
+fn a_discovered_endpoint_names_the_discovery_file_and_not_opi_hub() {
+    let dir = std::path::absolute(DATA_DIR).unwrap();
+    let shown = Endpoint::Discovered(dir.clone()).to_string();
+    assert_eq!(
+        shown,
+        format!(
+            "the address in {}",
+            opi_protocol::discovery_path_in(&dir).display()
+        )
+    );
+    assert!(!shown.contains("opi-hub"), "{shown}");
+}
+
+#[test]
 fn nothing_set_chooses_discovery() {
     assert_eq!(
         Endpoint::choose(None, &user_environment(&[])),
