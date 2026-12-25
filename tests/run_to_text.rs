@@ -55,6 +55,11 @@ fn needle(number: u64) -> String {
     format!("{number:010}")
 }
 
+/// End of the line number and the filler after it, on every 100th line
+fn recurring_needle(number: u64) -> String {
+    format!("{:02} {FILLER}", number % 100)
+}
+
 /// Number of the last whole flood line in the text
 fn last_line(text: &str) -> Option<u64> {
     text.split_inclusive('\n')
@@ -141,9 +146,10 @@ async fn a_flood_line_is_found_after_the_run_in_one_call() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_running_start_is_not_run_or_halted() {
     let mut rig = rtt_rig(&["rtt-flood"]).await;
-    let wanted = rig.newest_line().await + AHEAD_LINES;
+    // The core runs on before the call reads, so one line could pass unseen
+    let wanted = recurring_needle(rig.newest_line().await + AHEAD_LINES);
     let mark = rig.frames.mark();
-    let mut arguments = rig.arguments(&needle(wanted), LONG_WAIT_MS);
+    let mut arguments = rig.arguments(&wanted, LONG_WAIT_MS);
     arguments["halt"] = json!(false);
     let reply = rig.mcp.ok("opi_debug_run_to_text", arguments).await;
     assert_eq!(reply["found"], true, "{reply}");
