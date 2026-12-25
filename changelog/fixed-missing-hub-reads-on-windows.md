@@ -1,0 +1,1 @@
+On Windows, `opi_rtt_read` and `opi_semihosting_read` now say that no opi-hub is running. They used to answer with a timeout or, with no `session_id`, an empty RTT read. The time to connect no longer counts against `timeout_ms`.

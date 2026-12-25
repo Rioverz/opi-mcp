@@ -2,6 +2,7 @@
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use opi_client::Client;
 use opi_protocol::{
@@ -70,6 +71,7 @@ impl RttReader {
         Some(RttReading {
             reader: self,
             client,
+            fresh: None,
             subscribed: None,
             ended: false,
         })
@@ -153,6 +155,8 @@ pub(super) enum Epoch {
 pub(super) struct RttReading<'a> {
     reader: &'a RttReader,
     client: tokio::sync::MutexGuard<'a, Option<Client>>,
+    // Connected ahead of the first read, not subscribed yet
+    fresh: Option<Box<Client>>,
     // Epoch of the first subscribe answer of this call
     subscribed: Option<u64>,
     // Set by the end of the reading, so its drop marks nothing
@@ -160,6 +164,26 @@ pub(super) struct RttReading<'a> {
 }
 
 impl RttReading<'_> {
+    /// Connect ahead of the first read, the time it took
+    ///
+    ///   return: None once cancelled, zero with a connection held
+    /// The next read subscribes on it
+    pub(super) async fn connect(
+        &mut self,
+        hub: &Hub,
+        timeout_ms: u64,
+        cancel: &CancellationToken,
+    ) -> Result<Option<Duration>, Failure> {
+        if self.client.is_some() {
+            return Ok(Some(Duration::ZERO));
+        }
+        let Some((client, took)) = poll::connect(hub, timeout_ms, cancel).await? else {
+            return Ok(None);
+        };
+        self.fresh = Some(Box::new(client));
+        Ok(Some(took))
+    }
+
     /// One read cut at its end and raced with cancel
     ///
     ///   return: None when cancelled (reading closed)
@@ -344,7 +368,10 @@ impl RttReading<'_> {
         let client = if let Some(client) = self.client.take() {
             client
         } else {
-            let client = hub.connect().await?;
+            let client = match self.fresh.take() {
+                Some(client) => *client,
+                None => hub.connect().await?,
+            };
             match client.call::<RttSubscribe>(self.subscribe_params()).await {
                 Ok(subscribed) => {
                     self.subscribed.get_or_insert(subscribed.epoch);

@@ -219,13 +219,17 @@ pub(super) async fn read(
     let wait = timeout(args.timeout_ms)?;
     check_max_bytes(args.max_bytes)?;
     check_idle(args.idle_ms, args.timeout_ms)?;
+    // The connect a pick needs has its own time, before the window of this call
+    if args.session_id.is_none() && poll::Poll::connected(hub, wait, cancel).await?.is_none() {
+        return Ok(poll::cancelled());
+    }
     let (deadline, read_end) = ends(wait);
     progress.waiting(READ_WAIT, poll::millis(wait));
     let poll = poll::Poll::ending(deadline, read_end, wait, cancel);
     let Some(session_id) = pick.session_in(args.session_id, &poll).await? else {
         return Ok(poll::cancelled());
     };
-    let call = Call {
+    let mut call = Call {
         session_id,
         from: args.from,
         max_bytes: args.max_bytes,
@@ -241,15 +245,11 @@ pub(super) async fn read(
         Some(Err(_)) => return Err(call.timed_out().noted(READ_HELD)),
         None => return Ok(poll::cancelled()),
     };
-    let connected = raced(
-        cancel,
-        poll::cut_at(read_end, call.timeout_ms, hub.connect()),
-    )
-    .await;
-    let client = match connected {
-        Some(client) => client?,
-        None => return Ok(poll::cancelled()),
+    let Some((client, took)) = poll::connect(hub, call.timeout_ms, cancel).await? else {
+        return Ok(poll::cancelled());
     };
+    call.deadline += took;
+    call.read_end += took;
     let gathered = gather(&client, &call, *kept, cancel).await;
     client.close().await;
     match gathered {
