@@ -1,1 +1,2 @@
 # Tests CI does not run on Windows, one per line: <program>::<test path>: <reason>
+typed::each_fixed_shape_failure_fits_the_schema_a_client_checks_it_against: Windows takes about 2 s to refuse a connection to a closed port, and the read gives up after 1 s
