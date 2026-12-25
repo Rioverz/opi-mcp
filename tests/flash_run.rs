@@ -669,7 +669,20 @@ async fn held_ends_on_time(method: &str, skip: usize) {
     let summary = format!(
         "flashed 64 bytes, verified; \"{NEVER}\" not seen after {SHORT_WAIT_MS} ms; target running"
     );
-    common::held_ends_on_time(rig, method, skip, "opi_flash_and_run", arguments, &summary).await;
+    rig.frames.hold_after(method, &rig.session, skip, HOLD_LONG);
+    let (_, waiting) =
+        send_into_the_hold(&mut rig, "opi_flash_and_run", arguments, "rtt.read").await;
+    // The wait counts from the flash's answer, its first read follows at once
+    let started = Instant::now();
+    let result = rig.mcp.call_answer(waiting, "opi_flash_and_run").await;
+    let elapsed = started.elapsed();
+    assert!(!result.is_error(), "{}", result.0);
+    let reply = result.json();
+    assert_eq!(reply["found"], false, "{reply}");
+    assert_eq!(reply["summary"], summary);
+    assert!(elapsed < READ_END_BOUND, "{method}: {elapsed:?}");
+    rig.frames.release();
+    assert!(rig.mcp.close().await.success());
 }
 
 /// One read of the flood so the reader holds a live subscription

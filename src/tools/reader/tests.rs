@@ -11,6 +11,7 @@ use super::*;
 use crate::accept::Allowed;
 use crate::reads::ReadFolders;
 use crate::tests::{negotiated, serve, stub_listener};
+use crate::tools::READ_FLOOR;
 use crate::tools::rtt::{UNKNOWN_STOP, reply};
 use crate::tools::tests::{UNKNOWN_SESSION, session_status};
 
@@ -19,7 +20,7 @@ mod wait;
 
 use wait::{CLOSE_BOUND, until_closed};
 
-/// Read end of each read, where a held read is cut
+/// Read end of a held read, where it is cut
 const CUT_AFTER: Duration = Duration::from_millis(200);
 
 /// What the stub opi-hub saw
@@ -117,7 +118,17 @@ async fn opened(reader: &RttReader) -> RttReading<'_> {
     reading
 }
 
+/// Read the stub hub answers, with the least read time a tool gives
 async fn read(reading: &mut RttReading<'_>, hub: &Hub, then: Connection) -> Result<(), Failure> {
+    read_within(reading, hub, then, READ_FLOOR).await
+}
+
+async fn read_within(
+    reading: &mut RttReading<'_>,
+    hub: &Hub,
+    then: Connection,
+    within: Duration,
+) -> Result<(), Failure> {
     let params = RttReadParams {
         session_id: session(),
         channel: 0,
@@ -127,8 +138,8 @@ async fn read(reading: &mut RttReading<'_>, hub: &Hub, then: Connection) -> Resu
         idle_ms: None,
     };
     let cut = Cut {
-        at: Instant::now() + CUT_AFTER,
-        timeout_ms: poll::millis(CUT_AFTER),
+        at: Instant::now() + within,
+        timeout_ms: poll::millis(within),
         then,
     };
     match reading
@@ -196,7 +207,7 @@ async fn a_read_cut_with_close_closes_and_with_keep_keeps() {
         let mut reading = opened(&reader).await;
         read(&mut reading, &hub, then).await.unwrap();
         seen.hold.store(true, Ordering::SeqCst);
-        let cut = read(&mut reading, &hub, then).await;
+        let cut = read_within(&mut reading, &hub, then, CUT_AFTER).await;
         assert!(matches!(cut, Err(Failure::TimedOut { .. })), "{cut:?}");
         seen.hold.store(false, Ordering::SeqCst);
         read(&mut reading, &hub, then).await.unwrap();
