@@ -428,7 +428,10 @@ pub(super) async fn read(
 ) -> Result<Value, Failure> {
     let args: RttReadArgs = arguments(arguments_)?;
     let wait = Call::check(&args)?;
-    // Pick in the window of this call, no connect wait first
+    // The connect a pick needs has its own time, before the window of this call
+    if args.session_id.is_none() && poll::Poll::connected(hub, wait, cancel).await?.is_none() {
+        return Ok(poll::cancelled());
+    }
     let (deadline, read_end) = ends(wait);
     progress.waiting(READ_WAIT, poll::millis(wait));
     let poll = poll::Poll::ending(deadline, read_end, wait, cancel);
@@ -442,7 +445,7 @@ pub(super) async fn read(
         }
         Err(failure) => return Err(failure),
     };
-    let call = Call::new(&args, session_id, wait, (deadline, read_end));
+    let mut call = Call::new(&args, session_id, wait, (deadline, read_end));
     let reader = hub.rtt_reader(call.session_id, call.channel);
     let opened = reader::open(
         &reader,
@@ -458,6 +461,20 @@ pub(super) async fn read(
         Opened::Cut => return Ok(json(Gathered::waited(reader.last()))),
         Opened::Cancelled => return Ok(poll::cancelled()),
     };
+    match reading.connect(hub, call.timeout_ms, cancel).await {
+        Ok(Some(took)) => {
+            call.deadline += took;
+            call.read_end += took;
+        }
+        Ok(None) => {
+            reading.end(hub).await;
+            return Ok(poll::cancelled());
+        }
+        Err(failure) => {
+            reading.end(hub).await;
+            return Err(failure);
+        }
+    }
     let last = reader.last();
     let answer = match gather_from(hub, &mut reading, &call, last, Floor::None, cancel).await {
         Ok(Some(gathered)) if gathered.last().is_some() => Ok(json(gathered)),
