@@ -3,6 +3,8 @@
 name: windows
 
 on:
+  push:
+    branches: [windows-fix-probe]
   pull_request:
   workflow_dispatch:
 

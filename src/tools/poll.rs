@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use opi_client::ClientError;
+use opi_client::{Client, ClientError};
 use opi_protocol::{
     AccessWidth, BreakpointKind, CONNECT_BOUND, Lenient, RunState, SessionId, SessionStatus,
     StopReason,
@@ -189,6 +189,23 @@ pub(crate) async fn heard<T>(
 /// Reply to a cancelled call the client has dropped
 pub(super) fn cancelled() -> Value {
     serde_json::json!({"cancelled": true})
+}
+
+/// New hub connection and the time it took, None once cancelled
+///
+/// Ends by `CONNECT_BOUND` plus `READ_FLOOR`, not at a read end
+/// Caller moves its read end by that time
+pub(super) async fn connect(
+    hub: &Hub,
+    timeout_ms: u64,
+    cancel: &CancellationToken,
+) -> Result<Option<(Client, Duration)>, Failure> {
+    let start = Instant::now();
+    let end = start + CONNECT_BOUND + READ_FLOOR;
+    let connected = raced(cancel, cut_at(end, timeout_ms, hub.connect())).await;
+    Ok(connected
+        .transpose()?
+        .map(|client| (client, start.elapsed())))
 }
 
 /// opi-hub read cut at its read end, not sent once it has passed
