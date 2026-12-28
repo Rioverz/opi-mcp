@@ -10,7 +10,7 @@ use std::path::Path;
 use common::{
     ANSWER_BOUND, ANSWER_BYTES, AT_LEAST, AT_LEAST_DATA, BP, ElfBench, FILLER, Frames, HALTED,
     HANDLER, HELD_READ_MS, HITS, IDLE_MS, LONG_WAIT_MS, MAIN_AT, Mcp, NEVER, NOWHERE, PC, RAM,
-    SECOND_REGION_BASE, SHORT_WAIT_MS, TARGET, TICKS, TOOLS, TWO_PROBES, WAITING, WORD, attached,
+    SECOND_REGION_BASE, SHORT_WAIT_MS, TARGET, TICKS, TOOLS, TWO_PROBES, WORD, attached,
     attached_id, drained, elf_bench, flash_on, golden, held_bench, hub, merged, raw_image, rtt_rig,
     rtt_rig_reading, scenario_chip, session_with_pc, shape, short_and_whole_attach, url,
     user_file_hub, write_on,
@@ -415,8 +415,9 @@ async fn rtt(results: &mut Results) {
         drained(&mut rig.mcp, &session).await,
     );
     let held = json!({"session_id": session, "timeout_ms": HELD_READ_MS});
+    let mark = rig.frames.mark();
     let held = rig.mcp.send_call("opi_rtt_read", held).await;
-    tokio::time::sleep(WAITING).await;
+    rig.frames.until_sent(mark, "rtt.read").await;
     let queued = json!({"session_id": session, "timeout_ms": SHORT_WAIT_MS});
     let queued = rig.mcp.send_call("opi_rtt_read", queued).await;
     let queued = rig.mcp.call_answer(queued, "opi_rtt_read").await;

@@ -24,7 +24,7 @@ use super::{
 use crate::failure::Failure;
 use crate::hub::{Hub, raced};
 use crate::progress::Progress;
-use crate::state::state_step;
+use crate::state::{self, state_step};
 
 /// Progress message of the halt wait
 const HALT_WAIT: &str = "waiting for halt";
@@ -126,6 +126,7 @@ impl<'a> Poll<'a> {
             ),
             RunState::Running
             | RunState::Recovering
+            | RunState::NotRead
             | RunState::Detached
             | RunState::Unknown(_) => None,
         }
@@ -338,7 +339,7 @@ fn answered(status: &SessionStatus, detail: bool) -> Value {
 /// Halt wait result
 #[derive(Debug, Serialize)]
 struct Waited {
-    halted: bool,
+    halted: Option<bool>, // None when the state is not known
     status: Value,
 }
 
@@ -363,14 +364,15 @@ pub(super) async fn wait_halt(
     let Some(session_id) = pick.session_in(session_id, &poll).await? else {
         return Ok(cancelled());
     };
-    let (halted, status) = match wait_stop(hub, &poll, session_id).await? {
-        StopWait::Stopped(status) => (status.run_state == RunState::Halted, status),
-        StopWait::TimedOut(status) | StopWait::Cut(Some(status)) => (false, status),
+    let status = match wait_stop(hub, &poll, session_id).await? {
+        StopWait::Stopped(status) | StopWait::TimedOut(status) | StopWait::Cut(Some(status)) => {
+            status
+        }
         StopWait::Cut(None) => return Err(timed_out(poll.timeout_ms)),
         StopWait::Cancelled => return Ok(cancelled()),
     };
     Ok(json(Waited {
-        halted,
+        halted: state::halted(&status.run_state),
         status: answered(&status, detail),
     }))
 }
@@ -565,10 +567,10 @@ pub(super) async fn set(
     }))
 }
 
-/// Core still moving, running or the hub recovering it
+/// Core still moving: running, not read yet, or the hub recovering it
 pub(super) fn running(status: &SessionStatus) -> bool {
     match status.run_state {
-        RunState::Running | RunState::Recovering => true,
+        RunState::Running | RunState::NotRead | RunState::Recovering => true,
         RunState::Halted | RunState::Detached | RunState::LockedUp | RunState::Unknown(_) => false,
     }
 }
@@ -841,7 +843,9 @@ impl RunUntil<'_> {
                     self.coarse(Some(word), false).await
                 }
             }
-            RunState::Running | RunState::Recovering => self.coarse(None, true).await,
+            RunState::Running | RunState::NotRead | RunState::Recovering => {
+                self.coarse(None, true).await
+            }
             RunState::Detached | RunState::LockedUp | RunState::Unknown(_) => {
                 Ok(End::new(status, None))
             }
@@ -986,7 +990,7 @@ impl RunUntil<'_> {
             word: end.word.and_then(|word| word.hex),
             halted: status
                 .as_ref()
-                .map(|status| status.run_state == RunState::Halted),
+                .and_then(|status| state::halted(&status.run_state)),
             status: status.map(|status| answered(&status, self.detail)),
             summary: end.summary.or_else(|| self.poll.ran_on()),
         }))

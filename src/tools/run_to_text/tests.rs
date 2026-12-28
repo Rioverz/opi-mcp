@@ -1,6 +1,17 @@
-use opi_protocol::{RttFrom, RttStopped, RttText};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
-use super::{Found, MAX_TEXT_BYTES, Search, read_start};
+use opi_protocol::{
+    RPC_API_VERSION, RttFrom, RttFromWord, RttStopped, RttSubscribed, RttText, SessionStatus,
+};
+use serde_json::{Value, json};
+use tokio::time::Instant;
+use tokio_util::sync::CancellationToken;
+
+use super::{End, Floor, Found, MAX_TEXT_BYTES, Poll, RunToText, Search, read_start, reader};
+use crate::hub::Hub;
+use crate::tests::{negotiated, serve, stub_listener};
+use crate::tools::tests::{UNKNOWN_SESSION, session_status};
 use crate::tools::{rtt, spec};
 
 /// Most bytes of an answer in these tests
@@ -166,4 +177,174 @@ fn a_needle_split_across_the_floor_is_not_found() {
     assert_eq!(search.add(&reply("boot re", 7, 1, 0), None), None);
     assert_eq!(search.add(&reply("ady\n", 11, 2, 0), Some(7)), None);
     assert_eq!(search.kept(), ("ady\n".to_owned(), 7));
+}
+
+/// Read end far past the deadline, so only the deadline can end the wait
+const READ_END: Duration = Duration::from_secs(10);
+
+/// Deadline far enough ahead that the first status is asked before it
+const STATUS_DEADLINE: Duration = Duration::from_secs(2);
+
+/// Status answer this long past the deadline: the call's ends move on by
+/// the time of its connects, a few ms here
+const STATUS_LATE: Duration = Duration::from_secs(1);
+
+/// What the stub opi-hub was sent: method, hub wait of a read, arrival
+type Sent = Arc<Mutex<Vec<(String, Value, Instant)>>>;
+
+/// Status of a core halted at a breakpoint
+fn at_breakpoint() -> SessionStatus {
+    let mut status = serde_json::to_value(session_status(
+        UNKNOWN_SESSION,
+        "halted",
+        None,
+        &Value::Null,
+    ))
+    .unwrap();
+    status["stop_reason"] = "breakpoint".into();
+    serde_json::from_value(status).unwrap()
+}
+
+/// Stub opi-hub whose reads never say that all text is read
+///
+/// A status asked after a read is answered as a breakpoint halt, not
+/// before `held_to` when given
+async fn reads_never_whole(held_to: Option<Instant>) -> (Hub, Sent) {
+    let sent: Sent = Arc::default();
+    let (listener, endpoint) = stub_listener().await;
+    let seen = Arc::clone(&sent);
+    tokio::spawn(async move {
+        while let Ok(socket) = listener.accept().await {
+            let seen = Arc::clone(&seen);
+            tokio::spawn(serve(socket, move |request| {
+                let method = request["method"].as_str().unwrap_or_default();
+                let wait = request["params"]["wait_ms"].clone();
+                let read_before = {
+                    let mut seen = seen.lock().unwrap();
+                    let read_before = seen.iter().any(|(sent, ..)| sent == "rtt.read");
+                    seen.push((method.to_owned(), wait, Instant::now()));
+                    read_before
+                };
+                match method {
+                    "hub.negotiate" => Some(negotiated()),
+                    "hub.status" => Some(json!({"api_version": RPC_API_VERSION,
+                        "hub_version": "0.9.0", "pid": 1, "uptime_ms": 1,
+                        "endpoint": "wss://127.0.0.1:1", "discovery_path": "endpoint.json",
+                        "log_dir": "logs"})),
+                    "session.subscribe" => Some(json!({"event_seq": 0,
+                        "generated_at_ms": 0, "sessions": []})),
+                    "rtt.subscribe" => {
+                        let subscribed = RttSubscribed {
+                            channel: 0,
+                            channels: Vec::new(),
+                            epoch: 1,
+                            down_channels: None,
+                        };
+                        Some(serde_json::to_value(subscribed).unwrap())
+                    }
+                    "rtt.read" => {
+                        let text = rtt::reply("tick\n", 5, 0, 1, RttStopped::Timeout);
+                        Some(serde_json::to_value(text).unwrap())
+                    }
+                    // The client asks one status before its first subscribe
+                    "session.status" if !read_before => {
+                        let status = session_status(UNKNOWN_SESSION, "halted", None, &Value::Null);
+                        Some(serde_json::to_value(status).unwrap())
+                    }
+                    "session.status" => {
+                        if let Some(held_to) = held_to {
+                            std::thread::sleep(held_to.saturating_duration_since(Instant::now()));
+                        }
+                        Some(serde_json::to_value(at_breakpoint()).unwrap())
+                    }
+                    _ => panic!("the stub opi-hub has no answer for {request}"),
+                }
+            }));
+        }
+    });
+    (Hub::new(endpoint), sent)
+}
+
+/// Hub waits of the reads sent after the first request of method that
+/// follows a read
+fn waits_after(sent: &Sent, method: &str) -> (Instant, Vec<Value>) {
+    let sent = sent.lock().unwrap();
+    let read = sent
+        .iter()
+        .position(|(sent, ..)| sent == "rtt.read")
+        .unwrap();
+    let at = read
+        + sent[read..]
+            .iter()
+            .position(|(sent, ..)| sent == method)
+            .unwrap();
+    let waits = sent[at..]
+        .iter()
+        .filter(|(sent, ..)| sent == "rtt.read")
+        .map(|(_, wait, _)| wait.clone())
+        .collect();
+    (sent[at].2, waits)
+}
+
+/// A halt told after the deadline gets one read and no wait
+#[tokio::test]
+async fn a_halt_told_past_the_deadline_is_not_waited_on() {
+    let (hub, sent) = reads_never_whole(None).await;
+    let cancel = CancellationToken::new();
+    let deadline = Instant::now();
+    let poll = Poll::ending(deadline, deadline + READ_END, READ_END, &cancel);
+    let session = UNKNOWN_SESSION.parse().unwrap();
+    let call = RunToText::new(&hub, poll, session, 0, None, 0, &cancel);
+    let reader = hub.rtt_reader(session, 0);
+    let reader::Opened::Held(mut reading) =
+        reader::open(&reader, deadline, deadline + READ_END, None, &cancel).await
+    else {
+        panic!("a free reader with no block did not open");
+    };
+    let mut search = Search::new("never printed".to_owned(), MAX_TEXT_BYTES);
+    let latest = RttFrom::Word(RttFromWord::Latest);
+    let seen = Instant::now();
+    assert!(seen >= deadline);
+    let end = call
+        .read_stopped(&mut reading, &mut search, latest, at_breakpoint(), seen)
+        .await;
+    assert!(matches!(&end, Ok(End::Stopped(stopped)) if *stopped == at_breakpoint()));
+    let waits: Vec<Value> = sent
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(sent, ..)| sent == "rtt.read")
+        .map(|(_, wait, _)| wait.clone())
+        .collect();
+    assert_eq!(waits, [Value::from(0)]);
+    assert!(search.halt_text_unread);
+}
+
+/// A status asked before the deadline and answered after it gives the
+/// stop, then one read and no wait
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_halt_answered_past_the_deadline_gives_the_stop_after_one_read() {
+    let deadline = Instant::now() + STATUS_DEADLINE;
+    let (hub, sent) = reads_never_whole(Some(deadline + STATUS_LATE)).await;
+    let cancel = CancellationToken::new();
+    let poll = Poll::ending(deadline, deadline + READ_END, STATUS_DEADLINE, &cancel);
+    let session = UNKNOWN_SESSION.parse().unwrap();
+    let call = RunToText::new(&hub, poll, session, 0, None, 0, &cancel);
+    let reader = hub.rtt_reader(session, 0);
+    let reader::Opened::Held(mut reading) =
+        reader::open(&reader, deadline, deadline + READ_END, None, &cancel).await
+    else {
+        panic!("a free reader with no block did not open");
+    };
+    let mut search = Search::new("never printed".to_owned(), MAX_TEXT_BYTES);
+    let latest = RttFrom::Word(RttFromWord::Latest);
+    let end = call
+        .wait_running(&mut reading, &mut search, latest, Floor::None)
+        .await;
+    assert!(Instant::now() >= deadline + STATUS_LATE);
+    assert!(matches!(&end, Ok(End::Stopped(stopped)) if *stopped == at_breakpoint()));
+    let (asked, waits) = waits_after(&sent, "session.status");
+    assert!(asked < deadline);
+    assert_eq!(waits, [Value::from(0)]);
+    assert!(search.halt_text_unread);
 }

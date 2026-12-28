@@ -18,21 +18,21 @@ server then picks the session, in this order:
 1. the session this server holds, if it holds one (no hub call);
 2. else the one session the hub lists that is not detached; a changing tool counts only one that no
    one controls, and takes control of it first, as `opi_session_acquire` does;
-3. else the one probe whose `connection_state` is `available`: the server attaches to it with no
-   target, so the hub identifies the target. A changing tool attaches with control, as
+3. else the one free probe (no `session_id`, `attaching` false, `access` `allowed` or `not_checked`): the
+   server attaches to it with no target, so the hub identifies the target. A changing tool attaches with control, as
    `opi_session_attach` does; a read-only tool attaches only to watch and takes no control.
    `opi_semihosting_read` stops before this step: it is refused with a pointer to `opi_session_attach`
    with `semihosting` true, since a session made here could never serve it.
 
 A changing tool stops before step 2 while another client controls a session the hub lists that is not
 detached. It is refused with the choice, which lists the controlled sessions, the open ones no one controls and
-every listed probe, and it takes, acquires or attaches to nothing, even when one session is free or one probe
-is available, since the person may mean the other board. A read-only tool does not stop.
+every listed probe, and it takes, acquires or attaches to nothing, even when one session or one probe is
+free, since the person may mean the other board. A read-only tool does not stop.
 
 Several at a step, or none at the last, is a choice: the call is refused with nothing changed, a
 `message` saying what was found and the argument to give, `argument` and `candidates` (a session's
 `session_id`, `probe`, `target` and `controller`, the controller's client name; a probe's `selector`,
-`serial` and `connection_state`). `opi_session_attach` with no `probe` takes the one available probe the
+`serial`, `session_id`, `attaching` and `access`). `opi_session_attach` with no `probe` takes the one free probe the
 same way and names `probe` when there is a choice. A call that names `session_id` or `probe` makes no
 pick and sends no list. The pick never takes a session another client controls, nor one this server
 held before a drop.

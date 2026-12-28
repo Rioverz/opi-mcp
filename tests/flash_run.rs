@@ -7,12 +7,12 @@ use std::time::{Duration, Instant};
 
 use common::{
     GATHER_END, HOLD_CHANGE, HOLD_LONG, IDLE_MS, LONG_WAIT_MS, MAX_TEXT_BYTES, Mcp, NEVER,
-    NOTHING_SENT, QUIET, READ_END_BOUND, READ_FLOOR_MS, Rig, SHORT_WAIT_MS, TICKS,
+    NEVER_TICK, NOTHING_SENT, QUIET, READ_END_BOUND, READ_FLOOR_MS, Rig, SHORT_WAIT_MS, TICKS,
     assert_receipt_refused, attached, cancel_already_held, cancel_in_the_hold, commands, count,
     dead_url, drained, flash_on, held_bench_with, hub, log_lines, merged,
-    next_read_on_time_and_no_answer, pick_held_by_a_write, raw_image, refused, rtt_rig_reading,
-    scenario_chip, send_into_the_hold, tool_named, unanswered, unpicked, until_logged, url,
-    without,
+    next_read_on_time_and_no_answer, pick_gated_by_a_write, raw_image, refused, rtt_rig_reading,
+    rtt_rig_ticking, scenario_chip, send_into_the_hold, tool_named, unanswered, unpicked,
+    until_logged, url, without,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -202,6 +202,99 @@ async fn an_old_epochs_text_never_matches() {
     assert!(rig.mcp.close().await.success());
 }
 
+/// The text came before the core stopped by itself, in one read
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_text_seen_on_a_core_that_then_stopped_is_not_called_running() {
+    let (dir, path) = image();
+    // The core halts only once its text was read
+    let args = ["rtt", "--self-halt", "breakpoint", "--self-halt-after-text"];
+    let mut rig = rig(&args, dir.path()).await;
+    drained(&mut rig.mcp, &rig.session).await;
+    let mut other = Mcp::at(&rig.frames.url());
+    other.initialize().await;
+    drained(&mut other, &rig.session).await;
+    // The flash is answered once opi-hub has the text of the new image, so
+    // the first read has it before the server asks status
+    rig.frames.gate_once("flash.program", &rig.session);
+    let waiting = rig
+        .mcp
+        .send_call(
+            "opi_flash_and_run",
+            arguments(&rig.session, &path, &json!({"text": "tick 1"})),
+        )
+        .await;
+    until_logged(&rig.log, "rtt_attach", 2).await;
+    let seen = other
+        .ok(
+            "opi_rtt_read",
+            json!({"session_id": rig.session, "timeout_ms": LONG_WAIT_MS, "idle_ms": IDLE_MS}),
+        )
+        .await;
+    assert_eq!(seen["text"], TICKS, "{seen}");
+    rig.frames.open_gate();
+    let reply = rig.mcp.call_answer(waiting, "opi_flash_and_run").await;
+    assert!(!reply.is_error(), "{}", reply.0);
+    let reply = reply.json();
+    assert_eq!(reply["found"], true, "{reply}");
+    assert_eq!(
+        reply["summary"],
+        "flashed 64 bytes, verified; \"tick 1\" seen; target halted: opi_debug_stop_reason says \
+         why"
+    );
+    assert!(other.close().await.success());
+    assert!(rig.mcp.close().await.success());
+}
+
+/// The core stopped before its text reached opi-hub: the server sees the
+/// halt first, and the text read after it is still the answer
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_text_read_after_the_halt_was_seen_is_still_found() {
+    let (dir, path) = image();
+    // opi-hub reads no text itself: only the read after the stop brings it
+    let args = ["rtt", "--self-halt", "breakpoint"];
+    let mut rig = rtt_rig_ticking(&args, &[dir.path()], NEVER_TICK).await;
+    rig.frames
+        .answer_after_stop(&rig.session, &[json!({"text": TICKS, "next": TICKS.len()})]);
+    let reply = rig
+        .mcp
+        .ok(
+            "opi_flash_and_run",
+            arguments(&rig.session, &path, &json!({"text": "tick 1"})),
+        )
+        .await;
+    assert_eq!(reply["found"], true, "{reply}");
+    assert_eq!(reply["text"], "tick 0\ntick 1\n", "{reply}");
+    assert_eq!(
+        reply["summary"],
+        "flashed 64 bytes, verified; \"tick 1\" seen; halted (breakpoint) at 0x00000000"
+    );
+    assert!(rig.mcp.close().await.success());
+}
+
+/// opi-hub never says it read the text printed before the halt: the
+/// halt is answered and says so
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_halt_whose_text_opi_hub_never_read_says_so() {
+    let (dir, path) = image();
+    let args = ["rtt", "--self-halt", "breakpoint"];
+    let mut rig = rtt_rig_ticking(&args, &[dir.path()], NEVER_TICK).await;
+    let reply = rig
+        .mcp
+        .ok(
+            "opi_flash_and_run",
+            arguments(&rig.session, &path, &json!({"text": "tick 1"})),
+        )
+        .await;
+    assert_eq!(reply["found"], false, "{reply}");
+    assert_eq!(
+        reply["summary"],
+        "flashed 64 bytes, verified; halted (breakpoint) at 0x00000000; opi-hub has not said that \
+         it read all text printed before the halt: opi_rtt_read on the same channel gives any \
+         later lines"
+    );
+    assert!(rig.mcp.close().await.success());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_found_with_halt_halts_right_after_the_matching_read() {
     let (dir, path) = image();
@@ -290,6 +383,54 @@ async fn a_breakpoint_stop_before_the_text_answers_with_the_stop() {
     assert!(rig.mcp.close().await.success());
 }
 
+/// The last lines come in a later read after the halt
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_text_among_the_last_lines_before_a_halt_is_found() {
+    let (dir, path) = image();
+    let mut rig = rig(&["rtt-flood", "--self-halt", "breakpoint"], dir.path()).await;
+    let last = json!({"read_halt_seq": 7, "text": format!("{NEVER}\n")});
+    rig.frames
+        .answer_after_stop(&rig.session, &[json!({}), last]);
+    let reply = rig
+        .mcp
+        .ok(
+            "opi_flash_and_run",
+            arguments(&rig.session, &path, &json!({"text": NEVER})),
+        )
+        .await;
+    assert_eq!(reply["found"], true, "{reply}");
+    assert_eq!(reply["stop_reason"], "breakpoint", "{reply}");
+    assert!(rig.mcp.close().await.success());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_pc_read_after_the_stop_keeps_the_text_and_the_flash() {
+    let (dir, path) = image();
+    // The core halts only once a read took text, so the pc is read after text
+    let args = [
+        "rtt-flood",
+        "--self-halt",
+        "breakpoint",
+        "--self-halt-after-text",
+    ];
+    let mut rig = rig(&args, dir.path()).await;
+    rig.frames.refuse_a_pc_read(&rig.session);
+    let reply = rig
+        .mcp
+        .ok(
+            "opi_flash_and_run",
+            arguments(&rig.session, &path, &json!({"text": NEVER})),
+        )
+        .await;
+    assert_eq!(reply["found"], false, "{reply}");
+    assert_eq!(reply["halted"], true, "{reply}");
+    assert_eq!(reply["stop_reason"], "breakpoint", "{reply}");
+    assert_ne!(reply["text"], "", "{reply}");
+    assert!(reply["ended_by"].is_string(), "{reply}");
+    assert_eq!(reply["flash"]["outcome"], "verified", "{reply}");
+    assert!(rig.mcp.close().await.success());
+}
+
 /// Text read before the read that is lost is answered, with what ended it
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_read_lost_after_the_flash_answers_the_text_it_read() {
@@ -305,6 +446,10 @@ async fn a_read_lost_after_the_flash_answers_the_text_it_read() {
             rig.frames
                 .rewrite_on("rtt.read", &rig.session, "wait_ms", json!(READ_WAIT_MS));
         }
+        // Each read brings a line, whatever opi-hub has read by then
+        let line = json!("a line\n");
+        rig.frames
+            .answer_with("rtt.read", &rig.session, Value::Null, "text", line);
         let mark = rig.frames.mark();
         let call = rig
             .mcp
@@ -553,6 +698,7 @@ async fn a_cancel_in_the_rtt_wait_frees_the_reader_and_the_next_read_is_on_time(
     let (dir, path) = image();
     let mut rig = rig(&["rtt"], dir.path()).await;
     drained(&mut rig.mcp, &rig.session).await;
+    let mark = rig.frames.mark();
     let waiting = rig
         .mcp
         .send_call(
@@ -560,8 +706,7 @@ async fn a_cancel_in_the_rtt_wait_frees_the_reader_and_the_next_read_is_on_time(
             arguments(&rig.session, &path, &json!({"text": NEVER})),
         )
         .await;
-    until_logged(&rig.log, "flash_program", 1).await;
-    tokio::time::sleep(QUIET).await;
+    rig.frames.until_sent(mark, "rtt.read").await;
     let started = Instant::now();
     rig.mcp.cancel(waiting).await;
     let next =
@@ -579,8 +724,7 @@ async fn a_second_client_reading_first_takes_none_of_the_new_lines_away() {
     other.initialize().await;
     drained(&mut other, &rig.session).await;
     // The flash answer waits while the second client reads the new image
-    rig.frames.hold("flash.program", &rig.session, HOLD_CHANGE);
-    let started = Instant::now();
+    rig.frames.gate_once("flash.program", &rig.session);
     let waiting = rig
         .mcp
         .send_call(
@@ -597,14 +741,13 @@ async fn a_second_client_reading_first_takes_none_of_the_new_lines_away() {
         .await;
     assert_eq!(seen["epoch"], 2, "{seen}");
     assert_eq!(seen["text"], TICKS, "{seen}");
-    // Read while the flash answer, and so the first read of the tool, waits
-    assert!(started.elapsed() < HOLD_CHANGE, "{seen}");
+    // Read before the flash answer, and so before the first read of the tool
+    rig.frames.open_gate();
     let reply = rig.mcp.call_answer(waiting, "opi_flash_and_run").await;
     assert!(!reply.is_error(), "{}", reply.0);
     let reply = reply.json();
     assert_eq!(reply["text"], TICKS, "{reply}");
     assert_eq!(reply["epoch"], 2, "{reply}");
-    rig.frames.release();
     assert!(other.close().await.success());
     assert!(rig.mcp.close().await.success());
 }
@@ -742,15 +885,19 @@ async fn held_ends_on_time(method: &str) {
         "flashed 64 bytes, verified; \"{NEVER}\" not seen after {SHORT_WAIT_MS} ms; {state}"
     );
     // How many statuses go out before the first read depends on the reader's connection,
-    // so a status hold starts at that read and takes every poll and the end read after it
+    // so a status hold starts while that read is at the gate and takes every poll and the
+    // end read after it
     let read_held = method == "rtt.read";
     if read_held {
         rig.frames.hold(method, &rig.session, HOLD_LONG);
+    } else {
+        rig.frames.gate_once("rtt.read", &rig.session);
     }
     let (_, waiting) =
         send_into_the_hold(&mut rig, "opi_flash_and_run", arguments, "rtt.read").await;
     if !read_held {
         rig.frames.hold(method, &rig.session, HOLD_LONG);
+        rig.frames.open_gate();
     }
     let held_from = rig.frames.mark();
     // The wait counts from the flash's answer, its first read follows at once
@@ -893,10 +1040,17 @@ async fn a_cancel_in_the_connect_before_the_flash_flashes_nothing_and_keeps_the_
     let (dir, path) = image();
     let mut rig = rig(&["rtt"], dir.path()).await;
     // Flash connects into held subscribe after the connection drops
-    let (mark, _, flashing) = flash_with_the_epoch_query_held(&mut rig, &path, QUIET).await;
+    drained(&mut rig.mcp, &rig.session).await;
+    rig.frames.gate_once("rtt.subscribe", &rig.session);
+    let call = arguments(&rig.session, &path, &json!({"idle_ms": IDLE_MS}));
+    let (mark, flashing) =
+        send_into_the_hold(&mut rig, "opi_flash_and_run", call, "rtt.subscribe").await;
     // Drop server connection only, reader connection stays
-    rig.frames.hold_once("session.subscribe", "", HOLD_CHANGE);
+    rig.frames.gate_once("session.subscribe", "");
     rig.frames.cut_where_sent("session.attach");
+    // Time for the server to see the closed connection
+    tokio::time::sleep(QUIET).await;
+    rig.frames.open_gate();
     rig.frames.until_sent(mark, "session.subscribe").await;
     cancel_already_held(&mut rig, flashing).await;
     // Reader kept, so next read sends no subscribe before its read
@@ -1100,11 +1254,12 @@ async fn a_held_probe_list_is_cut_at_the_read_end_and_attaches_nothing() {
 async fn a_pick_held_by_another_call_is_cut_at_the_read_end_with_a_note() {
     let (dir, path) = image();
     let (mut rig, _) = unpicked(&[dir.path()]).await;
-    let writing = pick_held_by_a_write(&mut rig, HOLD_CHANGE).await;
+    let writing = pick_gated_by_a_write(&mut rig).await;
     let error = cut_before_the_flash(&mut rig, picked(&path, SHORT_WAIT_MS)).await;
     let note = error["note"].as_str().unwrap_or_default();
     assert!(note.contains("another call's session pick"), "{error}");
     assert!(note.contains("session_id"), "{error}");
+    rig.frames.open_gate();
     let written = rig.mcp.call_answer(writing, "opi_memory_write").await;
     assert!(!written.is_error(), "{}", written.0);
     assert!(rig.mcp.close().await.success());
@@ -1114,8 +1269,7 @@ async fn a_pick_held_by_another_call_is_cut_at_the_read_end_with_a_note() {
 async fn a_cancel_in_the_guard_status_flashes_nothing() {
     let (dir, path) = image();
     let mut rig = rig(&["rtt"], dir.path()).await;
-    rig.frames
-        .hold_once("session.status", &rig.session, HOLD_CHANGE);
+    rig.frames.gate_once("session.status", &rig.session);
     // Receipt makes the guard read probe list after the status
     let receipt = wrong_receipt();
     let call = arguments(
@@ -1134,7 +1288,7 @@ async fn a_cancel_in_the_session_list_acquires_nothing() {
     let (mut rig, hub_url) = unpicked(&[dir.path()]).await;
     let session = common::unowned_session(&hub_url).await;
     rig.session = common::id(session);
-    rig.frames.hold_once("session.list", "", HOLD_CHANGE);
+    rig.frames.gate_once("session.list", "");
     let waiting = cancel_in_the_hold(
         &mut rig,
         "opi_flash_and_run",
@@ -1159,7 +1313,7 @@ async fn a_cancel_in_the_probe_list_attaches_nothing() {
 async fn a_cancel_while_another_call_holds_the_pick_flashes_nothing() {
     let (dir, path) = image();
     let (mut rig, _) = unpicked(&[dir.path()]).await;
-    let writing = pick_held_by_a_write(&mut rig, HOLD_CHANGE).await;
+    let writing = pick_gated_by_a_write(&mut rig).await;
     let mark = rig.frames.mark();
     let flashing = rig
         .mcp
@@ -1167,6 +1321,8 @@ async fn a_cancel_while_another_call_holds_the_pick_flashes_nothing() {
         .await;
     tokio::time::sleep(QUIET).await;
     rig.mcp.cancel(flashing).await;
+    tokio::time::sleep(QUIET).await;
+    rig.frames.open_gate();
     let written = rig.mcp.call_answer(writing, "opi_memory_write").await;
     assert!(!written.is_error(), "{}", written.0);
     tokio::time::sleep(QUIET).await;
@@ -1188,7 +1344,7 @@ async fn a_cancel_while_another_call_holds_the_pick_flashes_nothing() {
 async fn a_cancel_in_the_attach_lets_it_complete_and_the_next_call_keeps_the_session() {
     let (dir, path) = image();
     let (mut rig, _) = unpicked(&[dir.path()]).await;
-    rig.frames.hold("session.attach", "", HOLD_CHANGE);
+    rig.frames.gate_once("session.attach", "");
     // Attach answered, guard heard cancel before its read
     let waiting = cancel_in_the_hold(
         &mut rig,
@@ -1197,7 +1353,6 @@ async fn a_cancel_in_the_attach_lets_it_complete_and_the_next_call_keeps_the_ses
         "session.attach",
     )
     .await;
-    rig.frames.release();
 
     let mark = rig.frames.mark();
     let reply = rig
@@ -1233,7 +1388,7 @@ async fn a_held_receipt_probe_list_is_cut_at_the_read_end_and_flashes_nothing() 
 async fn a_cancel_in_the_receipt_probe_list_flashes_nothing() {
     let (dir, path) = image();
     let mut rig = common::rtt_rig_accepting(&["rtt"], &[dir.path()], &[&common::pair()]).await;
-    rig.frames.hold_once("probe.list", "", HOLD_CHANGE);
+    rig.frames.gate_once("probe.list", "");
     let call = with_receipt(&rig, &path, LONG_WAIT_MS);
     let waiting = cancel_in_the_hold(&mut rig, "opi_flash_and_run", call, "probe.list").await;
     next_read_on_time_and_no_answer(&mut rig, "opi_flash_and_run", waiting, Instant::now()).await;

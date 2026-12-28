@@ -6,9 +6,9 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use common::{
-    AT_LEAST, AT_LEAST_DATA, BP, BREAKPOINTS, CHANGE_BOUND, FAULTS, Frames, HALT_BOUND, HALT_POLL,
-    HITS, HOLD_CHANGE, HOLD_LONG, LONG_WAIT_MS, Mcp, PROBE, QUIET, READ_END_BOUND, READ_WAIT_MS,
-    Relay, SHORT_WAIT_MS, TARGET, ToolResult, UNKNOWN, WORD, assert_refusal_with_core, attached,
+    AT_LEAST, AT_LEAST_DATA, BP, BREAKPOINTS, CHANGE_BOUND, FAULTS, Frames, HALT_BOUND, HITS,
+    HOLD_CHANGE, HOLD_LONG, LONG_WAIT_MS, Mcp, PROBE, QUIET, READ_END_BOUND, READ_WAIT_MS,
+    SHORT_WAIT_MS, TARGET, ToolResult, UNKNOWN, WORD, assert_refusal_with_core, attached,
     cancel_in_the_status_after_the_halt, client, commands, count, id, log_lines, logged_hub,
     once_free, relay_bench, session_status_of, short_session, take_every_breakpoint, tool_named,
     until_logged, until_recovering, until_statuses, url, word_moves_in_the_fine_phase,
@@ -37,9 +37,8 @@ const FIFTEEN: &str = "DwAAAA==";
 
 /// opi-hub with a worker command log, MCP and one session
 struct Bench {
-    relay: Option<Relay>,
     _hub: HubServerTask,
-    /// opi-hub url, never through the relay
+    /// opi-hub url, never through the frame relay
     url: String,
     _dir: TempDir,
     log: PathBuf,
@@ -49,27 +48,12 @@ struct Bench {
 
 /// Bench on a scripted worker with args, attached with options
 async fn bench(args: &[&str], options: Value) -> Bench {
-    bench_with(args, options, false).await
-}
-
-/// Bench as above with the MCP through a relay
-async fn relayed_bench(args: &[&str], options: Value) -> Bench {
-    bench_with(args, options, true).await
-}
-
-async fn bench_with(args: &[&str], options: Value, relayed: bool) -> Bench {
     let (dir, log, hub) = logged_hub(args, 0).await;
-    let relay = if relayed {
-        Some(Relay::to(&hub).await)
-    } else {
-        None
-    };
     let hub_url = url(&hub);
-    let mut mcp = Mcp::at(&relay.as_ref().map_or_else(|| hub_url.clone(), Relay::url));
+    let mut mcp = Mcp::at(&hub_url);
     mcp.initialize().await;
     let session = attached(&mut mcp, options).await;
     Bench {
-        relay,
         _hub: hub,
         url: hub_url,
         _dir: dir,
@@ -100,6 +84,13 @@ impl Bench {
             "until": {"address": WORD, "at_least": at_least},
             "timeout_ms": timeout_ms,
         })
+    }
+
+    /// Wait until the worker has done all that opi-hub was sent for the
+    /// session: this read comes after it
+    async fn until_all_done(&mut self) {
+        let word = json!({"session_id": self.session, "address": WORD, "length": 4});
+        self.mcp.ok("opi_memory_read", word).await;
     }
 
     /// Run until, returns result JSON and how long it took
@@ -326,7 +317,7 @@ async fn a_cancelled_coarse_phase_sends_nothing_more() {
         .await;
     until_logged(&bench.log, "read_memory", 2).await;
     bench.mcp.cancel(id).await;
-    tokio::time::sleep(HALT_POLL).await;
+    bench.until_all_done().await;
     let sent = own_commands(&bench.log);
     tokio::time::sleep(QUIET).await;
     assert_eq!(own_commands(&bench.log), sent);
@@ -344,7 +335,7 @@ async fn a_cancelled_fine_phase_leaves_its_breakpoint() {
     until_logged(&bench.log, "breakpoint_set", 1).await;
     until_logged(&bench.log, "run", 2).await;
     bench.mcp.cancel(id).await;
-    tokio::time::sleep(HALT_POLL).await;
+    bench.until_all_done().await;
     let runs = commands(&bench.log, "run");
     tokio::time::sleep(QUIET).await;
     assert_eq!(commands(&bench.log, "run"), runs);
@@ -433,18 +424,17 @@ async fn a_coarse_failure_leaves_the_agents_own_breakpoint() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_drop_after_the_fine_phase_set_sends_no_clear_and_opens_no_connection() {
-    let mut bench = relayed_bench(&HITS, json!({})).await;
-    bench.write("09000000").await;
-    let relay = bench.relay.as_ref().expect("relayed bench");
-    assert_eq!(relay.accepted(), 1);
-    relay.slow_replies();
+    let (mut bench, frames) = fine_bench().await;
+    // The run is not answered before the drop
+    frames.gate_once("debug.run", &bench.session);
+    let mark = frames.mark();
     let call = bench
         .mcp
         .send_call("opi_debug_run_until", bench.until(AT_LEAST, LONG_WAIT_MS))
         .await;
     until_logged(&bench.log, "breakpoint_set", 1).await;
     until_logged(&bench.log, "run", 1).await;
-    relay.cut();
+    frames.cut();
     let ran = bench.mcp.call_answer(call, "opi_debug_run_until").await;
     assert!(ran.is_error(), "{}", ran.0);
     let failure = ran.json();
@@ -458,7 +448,8 @@ async fn a_drop_after_the_fine_phase_set_sends_no_clear_and_opens_no_connection(
     assert_eq!(commands(&bench.log, "breakpoint_set"), 1);
     assert_eq!(commands(&bench.log, "run"), 1);
     assert_eq!(commands(&bench.log, "breakpoint_clear"), 0);
-    assert_eq!(relay.accepted(), 1);
+    // A new connection would subscribe
+    assert_eq!(count(&frames.since(mark), "session.subscribe"), 0);
     bench.close().await;
 }
 
@@ -825,7 +816,6 @@ async fn held_bench(args: &[&str], options: Value) -> (Bench, Frames) {
     let (hub, frames, mut mcp) = relay_bench(hub, Mcp::at).await;
     let session = attached(&mut mcp, options).await;
     let bench = Bench {
-        relay: None,
         url: url(&hub),
         _hub: hub,
         _dir: dir,
@@ -968,8 +958,8 @@ async fn a_stop_found_at_the_halt_of_the_call_ends_it() {
             .mcp
             .ok("opi_debug_run", json!({"session_id": session}))
             .await;
-        // The late answer to the halt leaves time to arm the reason
-        frames.hold_once("debug.halt", &session, HOLD_CHANGE);
+        // The halt is answered once the reason is armed
+        frames.gate_once("debug.halt", &session);
         let mark = frames.mark();
         let call = bench
             .mcp
@@ -983,6 +973,7 @@ async fn a_stop_found_at_the_halt_of_the_call_ends_it() {
             member,
             json!(value),
         );
+        frames.open_gate();
         let ran = bench.mcp.call_answer(call, "opi_debug_run_until").await;
         assert!(!ran.is_error(), "{value}: {}", ran.0);
         let ran = ran.json();
@@ -1036,7 +1027,7 @@ async fn stop_at_the_halt_after_a_run(
         }
     };
     bench.write("00000000").await;
-    frames.hold_once("debug.halt", &session, HOLD_CHANGE);
+    frames.gate_once("debug.halt", &session);
     let mark = frames.mark();
     let call = bench
         .mcp
@@ -1054,6 +1045,7 @@ async fn stop_at_the_halt_after_a_run(
         "stop_reason",
         json!(reason),
     );
+    frames.open_gate();
     let ran = bench.mcp.call_answer(call, "opi_debug_run_until").await;
     let requests = frames.since(mark);
     bench.close().await;
@@ -1114,8 +1106,8 @@ async fn what_the_halt_of_the_call_found_is_told_once_a_later_step_ends_it() {
     ] {
         let (mut bench, frames) = running_bench().await;
         let session = bench.session.clone();
-        // The late answer to the halt leaves time to arm what follows
-        frames.hold_once("debug.halt", &session, HOLD_CHANGE);
+        // The halt is answered once what follows is armed
+        frames.gate_once("debug.halt", &session);
         let mark = frames.mark();
         let call = bench
             .mcp
@@ -1142,10 +1134,13 @@ async fn what_the_halt_of_the_call_found_is_told_once_a_later_step_ends_it() {
             }
             AfterStop::SetLost => frames.drop_on("debug.set_breakpoint", &session),
             AfterStop::StatusRefusedAfterRun => {
+                frames.gate_once("debug.run", &session);
+                frames.open_gate();
                 frames.until_sent(mark, "debug.run").await;
                 refuse("session.status");
             }
         }
+        frames.open_gate();
         let ran = bench.mcp.call_answer(call, "opi_debug_run_until").await;
         // The end of the error, None for an answer
         let core = match after {
@@ -1189,7 +1184,7 @@ async fn a_breakpoint_found_at_the_halt_of_the_call_goes_on() {
         }
         bench.write(ONE_BELOW).await;
         bench.mcp.ok("opi_debug_run", named).await;
-        frames.hold_once("debug.halt", &session, HOLD_CHANGE);
+        frames.gate_once("debug.halt", &session);
         let mark = frames.mark();
         let call = bench
             .mcp
@@ -1204,6 +1199,7 @@ async fn a_breakpoint_found_at_the_halt_of_the_call_goes_on() {
             "stop_reason",
             breakpoint,
         );
+        frames.open_gate();
         let ran = bench.mcp.call_answer(call, "opi_debug_run_until").await;
         let sent = frames.since(mark);
         // A refused breakpoint leaves the core at that breakpoint
@@ -1369,8 +1365,8 @@ async fn a_failure_after_a_hit_says_the_state_read_then() {
     ] {
         let (mut bench, frames) = fine_bench().await;
         let session = bench.session.clone();
-        // The late answer to the run leaves time to arm the next request
-        frames.hold_once("debug.run", &session, HOLD_CHANGE);
+        // The run is answered once the next request is armed
+        frames.gate_once("debug.run", &session);
         let mark = frames.mark();
         let call = bench
             .mcp
@@ -1400,6 +1396,7 @@ async fn a_failure_after_a_hit_says_the_state_read_then() {
                 frames.drop_on("debug.clear_breakpoint", &session);
             }
         }
+        frames.open_gate();
         let ran = bench.mcp.call_answer(call, "opi_debug_run_until").await;
         assert!(ran.is_error(), "{fails:?}: {}", ran.0);
         let error = ran.json();

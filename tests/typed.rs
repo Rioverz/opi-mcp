@@ -7,10 +7,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use common::{
-    BP, BREAKPOINTS, HELD_READ_MS, HOLD_CHANGE, Mcp, OutputSchema, RAM, SHORT_WAIT_MS, TARGET,
-    TOOLS, TYPED_TOOLS, UNKNOWN, WAITING, assert_error_form_of, assert_form_of, attached,
-    cancel_in_the_hold, dead_url, firmware, flash_on, hub, merged, output_schemas, raw_image,
-    rtt_rig_reading, rtt_rig_unattached, unanswered, url, write_on,
+    BP, BREAKPOINTS, HELD_READ_MS, Mcp, OutputSchema, RAM, SHORT_WAIT_MS, TARGET, TOOLS,
+    TYPED_TOOLS, UNKNOWN, assert_error_form_of, assert_form_of, attached, cancel_in_the_hold,
+    dead_url, firmware, flash_on, hub, merged, output_schemas, raw_image, rtt_rig_reading,
+    rtt_rig_unattached, unanswered, url, write_on,
 };
 use serde_json::{Value, json};
 
@@ -304,8 +304,9 @@ async fn each_fixed_shape_success_is_structured_and_its_text_is_the_same_json() 
 
     // First read of the session holds the reader, the second finds it busy
     let held = with(json!({"timeout_ms": HELD_READ_MS}));
+    let mark = rig.frames.mark();
     let held = checked.mcp.send_call("opi_rtt_read", held).await;
-    tokio::time::sleep(WAITING).await;
+    rig.frames.until_sent(mark, "rtt.read").await;
     let queued = with(json!({"timeout_ms": SHORT_WAIT_MS}));
     let queued = checked.ok("opi_rtt_read", queued).await;
     assert_eq!(queued["busy"], true, "{queued}");
@@ -436,7 +437,7 @@ async fn each_fixed_shape_failure_fits_the_schema_a_client_checks_it_against() {
 
     // No opi-hub listens, so every call fails to connect
     let on = |extra: Value| merged(json!({"session_id": UNKNOWN}), &extra);
-    for tool in TYPED_TOOLS {
+    let calls = TYPED_TOOLS.map(|tool| {
         let arguments = match tool {
             "opi_target_list" | "opi_events_read" => json!({}),
             "opi_register_read" => on(json!({"name": "pc"})),
@@ -447,6 +448,11 @@ async fn each_fixed_shape_failure_fits_the_schema_a_client_checks_it_against() {
             "opi_rtt_read" | "opi_semihosting_read" => on(json!({"timeout_ms": SHORT_WAIT_MS})),
             _ => on(json!({})),
         };
+        (tool, arguments)
+    });
+    let no_session = ["opi_rtt_read", "opi_semihosting_read"]
+        .map(|tool| (tool, json!({"timeout_ms": SHORT_WAIT_MS})));
+    for (tool, arguments) in calls.into_iter().chain(no_session) {
         let result = mcp.call(tool, arguments).await;
         assert!(schemas[tool].is_some(), "{tool} has no outputSchema");
         assert_error_form_of(tool, schemas[tool].as_ref(), &result);
@@ -463,7 +469,7 @@ async fn each_fixed_shape_failure_fits_the_schema_a_client_checks_it_against() {
 async fn a_cancelled_events_read_gets_no_answer_and_the_next_call_is_typed() {
     let mut rig = rtt_rig_unattached(&["rtt"], &[]).await;
     // The first call waits for the connection's subscribe
-    rig.frames.hold_once("session.subscribe", "", HOLD_CHANGE);
+    rig.frames.gate_once("session.subscribe", "");
     let waiting =
         cancel_in_the_hold(&mut rig, "opi_events_read", json!({}), "session.subscribe").await;
     let next = json!({"query": TARGET});

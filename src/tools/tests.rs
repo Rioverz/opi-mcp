@@ -64,7 +64,6 @@ fn session_json(
             "selector": format!("probe-{session}"),
             "serial": null,
             "kind": "other",
-            "connection_state": "in_use",
         },
         "target_epoch": 1,
         "stop_reason": null,

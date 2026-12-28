@@ -523,7 +523,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Resets the target; it runs, or stays halted at the reset vector with halt true.",
+    "description": "Resets the target; it runs, or stays halted at the reset vector with halt true. On some chips the reset itself leaves it halted, and a breakpoint or a reset catch can halt it; opi_debug_stop_reason says which.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -881,7 +881,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Programs the target's flash from a local image file. The file must be inside the folders the server was started with (--allow-read) and fit its format: an elf image starts with the ELF magic, a hex image with ':' after any white space, and a raw image must be a file named .bin. Format raw needs base_address, a number or a 0x hex string; affected_address comes back as 0x hex. The result's outcome is verified (read back and equal) or programmed (written, not checked; only with verify false); a readback that differs is an error result holding the opi-hub's result. warnings lists image bytes written outside boot flash, one line per region. A program erases every sector the image touches, whole; restore_unwritten true keeps the bytes the image does not write.",
+    "description": "Programs the target's flash from a local image file. The file must be inside the folders the server was started with (--allow-read) and fit its format: an elf image starts with the ELF magic, a hex image with ':' after any white space, and a raw image must be a file named .bin. Format raw needs base_address, a number or a 0x hex string; affected_address comes back as 0x hex. The result's outcome is verified (read back and equal) or programmed (written, not checked; only with verify false); a readback that differs is an error result holding the opi-hub's result. warnings lists image bytes written outside boot flash, one line per region. A program erases every sector the image touches, whole; restore_unwritten true keeps the bytes the image does not write, but not after erase true. warnings also names each skipped section.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -936,9 +936,14 @@
           ],
           "description": "Raw image start, a number or 0x hex string, for example 0x08000000"
         },
+        "disable_double_buffering": {
+          "default": false,
+          "description": "Try true when programming fails with timeouts; false when left out.",
+          "type": "boolean"
+        },
         "erase": {
           "default": false,
-          "description": "Erase the whole main flash first; false when left out.",
+          "description": "Erase the whole main flash first; false when left out. opi-hub checks the\nimage only after this erase, so an image it refuses, such as an ELF for another\ncore type, leaves the flash erased.",
           "type": "boolean"
         },
         "format": {
@@ -954,9 +959,23 @@
           "description": "Image file path on this machine, inside the --allow-read folders",
           "type": "string"
         },
+        "preverify": {
+          "default": false,
+          "description": "Compare each sector with the image first and skip those that match; false when\nleft out.",
+          "type": "boolean"
+        },
+        "reset": {
+          "default": null,
+          "description": "After the write: run starts the image, halt leaves the core halted at the\nreset vector; if that halt fails, warnings says so and the core may be running:\nopi_debug_reset with halt true. run when left out.",
+          "enum": [
+            "run",
+            "halt"
+          ],
+          "type": "string"
+        },
         "restore_unwritten": {
           "default": null,
-          "description": "Keep the bytes the image does not write: a program erases every sector the\nimage touches, whole, and this reads the rest of those sectors first and\nwrites it back. Halt the core first if the firmware writes flash. After\nerase true there is nothing to keep in main flash. A sector whose old bytes\ncannot be read fails the program, and the kept bytes are lost if the program\nfails after its erase. A target whose flash erases only the whole chip\nrefuses it before anything is erased. opi-hub's default when left out.",
+          "description": "Keep the bytes the image does not write: a program erases every sector the\nimage touches, whole, and this reads the rest of those sectors first and\nwrites it back. Halt the core first if the firmware writes flash. After\nerase true there is nothing to keep in main flash. A sector whose old bytes\ncannot be read fails the program, and the kept bytes are lost if the program\nfails after its erase. A target whose flash erases only the whole chip\nrefuses it before the program erases anything. opi-hub's default when left out.",
           "type": [
             "boolean",
             "null"
@@ -966,6 +985,14 @@
           "default": null,
           "description": "The session's id; left out, the server picks the session (one held, one open, or one available probe; else it refuses with the choices)",
           "type": "string"
+        },
+        "skip_sections": {
+          "default": [],
+          "description": "Names of ELF sections not to write; the result's warnings say what became of\neach. One that shares a load segment with a section that is written is written\ntoo. The old bytes of a section left out are still erased where it shares a sector\nwith the image; restore_unwritten true keeps them, but not after\nerase true. Only for format elf.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "verify": {
           "default": null,
@@ -1296,7 +1323,7 @@
       "openWorldHint": false,
       "readOnlyHint": true
     },
-    "description": "Waits until the target halts, for at most timeout_ms. Call it after opi_debug_run with a breakpoint set. Returns halted and the session status with run_state and stop_reason. A timeout, a locked-up core or a detached session returns halted false. opi-hub reads get at least 1 s; one still unanswered then is dropped: halted false with the last status, or a timeout error before any status. The status is short by default; detail true gives the hub's whole status.",
+    "description": "Waits until the target halts, for at most timeout_ms. Call it after opi_debug_run with a breakpoint set. Returns halted and the session status with run_state and stop_reason. A timeout, a locked-up core or a detached session returns halted false; halted is null when the core's state is not known. opi-hub reads get at least 1 s; one still unanswered then is dropped: the answer has the last status, or a timeout error before any status. The status is short by default; detail true gives the hub's whole status.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -1333,7 +1360,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Runs the target until the word at until.address is at least until.at_least, for at most timeout_ms. The word is unsigned and little-endian, width 8, 16 or 32 bits; a counter that wraps is not handled. It polls the word while the target runs, halts just short of the value, then sets a hardware breakpoint at address and runs hit by hit. A halt at any breakpoint counts as a hit. The breakpoint is cleared at the end, also one set there before the call; after an opi-hub failure while the connection is up, one clear is tried; it is left when the call is cancelled or the hub connection is lost. opi_breakpoint_clear removes it. Returns met, overshot, hits, the last word, halted and the session status; overshot means the word was already past the value when first read at a halt; halted and the status are null when the last status read failed. A fault or another stop that is not a breakpoint, found by the call's own halt, ends the call; summary says so, also when a breakpoint was found there and run past. summary tells what that halt found and what the call did; halted and the status are the last read. met true says nothing about the state of the core; met is false when overshot. An error may add a status read of up to 1 s. When the breakpoint is refused, a target that was running is run again, unless that halt found it at a breakpoint. opi-hub reads end by timeout_ms (at least 1 s); after a cut read the status is read once more, for at most 1 s; a run, halt or breakpoint change is never cut, so the call can take up to two opi-hub call bounds longer. The status is short by default; detail true gives the hub's whole status.",
+    "description": "Runs the target until the word at until.address is at least until.at_least, for at most timeout_ms. The word is unsigned and little-endian, width 8, 16 or 32 bits; a counter that wraps is not handled. It polls the word while the target runs, halts just short of the value, then sets a hardware breakpoint at address and runs hit by hit. A halt at any breakpoint counts as a hit. The breakpoint is cleared at the end, also one set there before the call; after an opi-hub failure while the connection is up, one clear is tried; it is left when the call is cancelled or the hub connection is lost. opi_breakpoint_clear removes it. Returns met, overshot, hits, the last word, halted and the session status; overshot means the word was already past the value when first read at a halt; halted is null when the core's state is not known; the status is null when the last status read failed. A fault or another stop that is not a breakpoint, found by the call's own halt, ends the call; summary says so, also when a breakpoint was found there and run past. summary tells what that halt found and what the call did; halted and the status are the last read. met true says nothing about the state of the core; met is false when overshot. An error may add a status read of up to 1 s. When the breakpoint is refused, a target that was running is run again, unless that halt found it at a breakpoint. opi-hub reads end by timeout_ms (at least 1 s); after a cut read the status is read once more, for at most 1 s; a run, halt or breakpoint change is never cut, so the call can take up to two opi-hub call bounds longer. The status is short by default; detail true gives the hub's whole status.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2035,7 +2062,7 @@
       "openWorldHint": false,
       "readOnlyHint": false
     },
-    "description": "Runs a halted target (a running one is not halted first) until RTT output holds text (plain, 1 to 256 bytes), at most timeout_ms; counts output the opi-hub gets after the start, on a halted one also earlier text. Returns found, text (newest max_bytes to the matching line end; skipped: bytes left out), next, lost, epoch, attached, summary, and ended_by when a read failed after some text. Found: halts the core, adds opi_debug_stop_reason's fields and halt_ms (halt false: runs on). Stops first: found false plus opi_debug_stop_reason's fields; a breakpoint stop may miss the last lines: opi_rtt_read gets them. With halt false, on a timeout or a busy channel the state is read once more, which can take up to 1 s more; on the last two halted is null when that read fails. Text found by the first read of a halted start sends no halt and has that state read too.",
+    "description": "Runs a halted target (a running one is not halted first) until RTT output holds text (plain, 1 to 256 bytes), at most timeout_ms; counts output the opi-hub gets after the start, on a halted one also earlier text. Returns found, text (newest max_bytes to the matching line end; skipped: bytes left out), next, lost, epoch, attached, summary, and ended_by when a read failed after some text. Found: halts the core, adds opi_debug_stop_reason's fields and halt_ms (halt false: runs on). Stops first: found false plus opi_debug_stop_reason's fields; a halt waits up to 1.5 s for the last lines, and the answer says when some may be missing; opi_rtt_read gets them once opi-hub has read them. With halt false, on a timeout or a busy channel the state is read once more, which can take up to 1 s more; on the last two halted is null when that read fails or the state is not known. Text found by the first read of a halted start sends no halt and has that state read too.",
     "inputSchema": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "additionalProperties": false,
@@ -2193,9 +2220,14 @@
           ],
           "description": "`_SEGGER_RTT` address from `opi_elf_symbols`, a number or 0x hex"
         },
+        "disable_double_buffering": {
+          "default": false,
+          "description": "Try true when programming fails with timeouts; false when left out.",
+          "type": "boolean"
+        },
         "erase": {
           "default": false,
-          "description": "Erase the whole main flash first; false when left out.",
+          "description": "Erase the whole main flash first; false when left out. opi-hub checks the\nimage only after this erase, so an image it refuses, such as an ELF for another\ncore type, leaves the flash erased.",
           "type": "boolean"
         },
         "format": {
@@ -2232,9 +2264,14 @@
           "description": "Image file path on this machine, inside the --allow-read folders",
           "type": "string"
         },
+        "preverify": {
+          "default": false,
+          "description": "Compare each sector with the image first and skip those that match; false when\nleft out.",
+          "type": "boolean"
+        },
         "restore_unwritten": {
           "default": null,
-          "description": "Keep the bytes the image does not write: a program erases every sector the\nimage touches, whole, and this reads the rest of those sectors first and\nwrites it back. Halt the core first if the firmware writes flash. After\nerase true there is nothing to keep in main flash. A sector whose old bytes\ncannot be read fails the program, and the kept bytes are lost if the program\nfails after its erase. A target whose flash erases only the whole chip\nrefuses it before anything is erased. opi-hub's default when left out.",
+          "description": "Keep the bytes the image does not write: a program erases every sector the\nimage touches, whole, and this reads the rest of those sectors first and\nwrites it back. Halt the core first if the firmware writes flash. After\nerase true there is nothing to keep in main flash. A sector whose old bytes\ncannot be read fails the program, and the kept bytes are lost if the program\nfails after its erase. A target whose flash erases only the whole chip\nrefuses it before the program erases anything. opi-hub's default when left out.",
           "type": [
             "boolean",
             "null"
@@ -2244,6 +2281,14 @@
           "default": null,
           "description": "The session's id; left out, the server picks the session (one held, one open, or one available probe; else it refuses with the choices)",
           "type": "string"
+        },
+        "skip_sections": {
+          "default": [],
+          "description": "Names of ELF sections not to write; the result's warnings say what became of\neach. One that shares a load segment with a section that is written is written\ntoo. The old bytes of a section left out are still erased where it shares a sector\nwith the image; restore_unwritten true keeps them, but not after\nerase true. Only for format elf.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         },
         "text": {
           "default": null,

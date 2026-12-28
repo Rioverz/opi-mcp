@@ -14,7 +14,7 @@ use super::{arguments, json, poll, raced, status, symbols};
 use crate::failure::Failure;
 use crate::hub::Hub;
 use crate::reads::ReadFolders;
-use crate::state::state_step;
+use crate::state::{self, state_step};
 
 /// Role name of the program counter, every core answers to it
 const PC: &str = "pc";
@@ -108,7 +108,7 @@ pub(super) async fn status_info(
     let mut reply = Map::new();
     reply.insert("stop_reason".into(), json(&status.stop_reason));
     if let Some(summary) = not_halted(status) {
-        reply.insert("halted".into(), Value::Bool(false));
+        reply.insert("halted".into(), state::halted(&status.run_state).into());
         reply.insert("summary".into(), Value::from(summary));
         return Ok(Some((reply, None)));
     }
@@ -175,7 +175,11 @@ fn not_halted(status: &SessionStatus) -> Option<String> {
     match &status.run_state {
         RunState::Halted => return None,
         RunState::Unknown(name) => return Some(format!("state {name}: no stop info")),
-        RunState::Running | RunState::Recovering | RunState::Detached | RunState::LockedUp => {}
+        RunState::Running
+        | RunState::NotRead
+        | RunState::Recovering
+        | RunState::Detached
+        | RunState::LockedUp => {}
     }
     let state = state_step(Some(&status.run_state), false);
     // Only a detached session has a reason

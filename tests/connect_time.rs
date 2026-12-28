@@ -9,9 +9,12 @@ use std::time::Duration;
 
 use common::{
     ANSWER_BOUND, Frames, HOLD_LONG, Mcp, NEVER, READ_FLOOR_MS, Relay, SCHEDULING, TICKS, attached,
-    count, flash_on, raw_image, record, rtt_hub, run_dir_of, unanswered,
+    count, flash_on, leave_rtt, raw_image, record, rtt_hub, rtt_observer, run_dir_of, unanswered,
+    url,
 };
+use opi_client::Client;
 use opi_hub::HubServerTask;
+use opi_protocol::{RttFromWord, RttText};
 use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinHandle;
@@ -145,6 +148,7 @@ fn assert_connect_failed(failure: &Value) {
 /// Server with an attached session, behind a door and a frame relay
 struct Bench {
     _hub: HubServerTask,
+    hub_url: String,
     frames: Frames,
     door: HeldDoor,
     mcp: Mcp,
@@ -165,6 +169,7 @@ impl Bench {
         mcp.initialize().await;
         let session = json!(attached(&mut mcp, json!({})).await);
         Self {
+            hub_url: url(&hub),
             _hub: hub,
             frames,
             door,
@@ -186,9 +191,12 @@ impl Bench {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_held_reader_whose_hub_is_gone_answers_the_connect_failure() {
     let mut bench = Bench::new().await;
+    let session = bench.session.as_str().unwrap().to_owned();
+    let observer = text_kept(&bench.hub_url, &session).await;
     let arguments = bench.read();
     let first = bench.mcp.ok("opi_rtt_read", arguments.clone()).await;
     assert_eq!(first["text"], TICKS, "{first}");
+    leave_rtt(observer, &session).await;
     bench.door.gone.store(true, Ordering::SeqCst);
     bench.door.hold(SLOW_CONNECT);
     bench.frames.cut();
@@ -201,10 +209,18 @@ async fn a_held_reader_whose_hub_is_gone_answers_the_connect_failure() {
     assert!(bench.mcp.close().await.success());
 }
 
+/// Second reader of the session, once opi-hub has the printed text: the
+/// next call finds it there, however short its window
+async fn text_kept(hub_url: &str, session: &str) -> Client {
+    let has_text = |read: &RttText| read.text == TICKS;
+    rtt_observer(hub_url, session, RttFromWord::Oldest, has_text).await
+}
+
 /// Send an RTT read that took the text and now waits in its second read
 //   its first reply is told as ended by its wait, so the call reads on
 async fn waiting_with_text(bench: &mut Bench, timeout_ms: u64) -> i64 {
     let session = bench.session.as_str().unwrap().to_owned();
+    let observer = text_kept(&bench.hub_url, &session).await;
     let timed_out = json!("timeout");
     bench
         .frames
@@ -213,6 +229,7 @@ async fn waiting_with_text(bench: &mut Bench, timeout_ms: u64) -> i64 {
     let arguments = json!({"session_id": session, "timeout_ms": timeout_ms, "idle_ms": 100});
     let call = bench.mcp.send_call("opi_rtt_read", arguments).await;
     bench.frames.until_sent_times(mark, "rtt.read", 2).await;
+    leave_rtt(observer, &session).await;
     call
 }
 
@@ -232,13 +249,18 @@ async fn answers_the_text(bench: &mut Bench, call: i64, ended_by: Option<&str>) 
     }
     bench.door.gone.store(false, Ordering::SeqCst);
     bench.frames.release();
-    let arguments = bench.read();
-    let next = bench.mcp.ok("opi_rtt_read", arguments).await;
     // The scripted target prints its text again to a new subscription
     let printed = if ended_by.is_some() { TICKS } else { "" };
+    let read_on = answer["next"].as_u64().unwrap() + u64::try_from(printed.len()).unwrap();
+    let session = bench.session.as_str().unwrap().to_owned();
+    // opi-hub has that text before the next call, whose window is short
+    let has_text = |read: &RttText| read.next >= read_on;
+    let observer = rtt_observer(&bench.hub_url, &session, RttFromWord::Latest, has_text).await;
+    let arguments = bench.read();
+    let next = bench.mcp.ok("opi_rtt_read", arguments).await;
+    leave_rtt(observer, &session).await;
     assert_eq!(next["text"], printed, "{next}");
     assert_eq!(next["lost"], 0, "{next}");
-    let read_on = answer["next"].as_u64().unwrap() + u64::try_from(printed.len()).unwrap();
     assert_eq!(next["next"], read_on, "{next}");
 }
 
@@ -325,6 +347,12 @@ async fn a_run_to_text_that_loses_the_hub_answers_the_text_it_read() {
     // Start read, then reads that took flood lines
     const READS: usize = 4;
     let mut bench = Bench::served(&["rtt-flood"], Mcp::at).await;
+    // Each read after the start brings a line, whatever opi-hub has by then
+    let session = bench.session.as_str().unwrap().to_owned();
+    let line = json!("a line\n");
+    bench
+        .frames
+        .answer_with_after("rtt.read", &session, 1, Value::Null, "text", line);
     let mark = bench.frames.mark();
     let arguments = bench.until_never(LONG_READ_MS);
     let call = bench
@@ -351,6 +379,41 @@ async fn a_run_to_text_that_loses_the_hub_answers_the_text_it_read() {
         summary.ends_with(" ms; target state not known: opi_debug_stop_reason"),
         "{answer}"
     );
+    assert!(bench.mcp.close().await.success());
+}
+
+// The hub goes between two reads for the last lines of a halted target
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_hub_lost_after_the_halt_answers_the_text_and_the_halt() {
+    let script = ["rtt-flood", "--self-halt", "breakpoint"];
+    let mut bench = Bench::served(&script, Mcp::at).await;
+    let session = bench.session.as_str().unwrap().to_owned();
+    bench
+        .frames
+        .answer_after_stop(&session, &[json!({"text": "last line\n"}), Value::Null]);
+    // The target runs once the door is closed
+    bench.frames.gate_once("debug.run", &session);
+    let mark = bench.frames.mark();
+    let arguments = bench.until_never(LONG_READ_MS);
+    let call = bench
+        .mcp
+        .send_call("opi_debug_run_to_text", arguments)
+        .await;
+    bench.frames.until_sent_times(mark, "debug.run", 1).await;
+    bench.door.gone.store(true, Ordering::SeqCst);
+    bench.frames.open_gate();
+    let result = bench.mcp.call_answer(call, "opi_debug_run_to_text").await;
+    let answer = result.json();
+    assert!(!result.is_error(), "{answer}");
+    // The text of the read after the halt
+    let text = answer["text"].as_str().unwrap();
+    assert!(text.ends_with("last line\n"), "{answer}");
+    assert_eq!(answer["halted"], true, "{answer}");
+    let ended_by = answer["ended_by"].as_str().unwrap_or_default();
+    assert!(ended_by.contains("cannot connect to opi-hub"), "{answer}");
+    let summary = answer["summary"].as_str().unwrap();
+    let halted = "; target halted: opi_debug_stop_reason says why";
+    assert!(summary.ends_with(halted), "{answer}");
     assert!(bench.mcp.close().await.success());
 }
 
@@ -436,15 +499,18 @@ async fn a_running_start_after_a_slow_connect_is_read() {
 async fn a_slow_reconnect_before_any_answer_is_outside_the_cut() {
     let mut bench = Bench::new().await;
     let mut arguments = bench.read();
+    let session = bench.session.as_str().unwrap().to_owned();
+    // It also keeps the text while the server's reader is away
+    let observer = text_kept(&bench.hub_url, &session).await;
     let first = bench.mcp.ok("opi_rtt_read", arguments.clone()).await;
     assert_eq!(first["text"], TICKS, "{first}");
-    let session = bench.session.as_str().unwrap().to_owned();
     bench.frames.drop_on("rtt.read", &session);
     bench.door.hold(SLOW_CONNECT);
     arguments["from"] = json!("oldest");
     let (answer, took) = timed_ok(&mut bench.mcp, "opi_rtt_read", arguments).await;
     assert_eq!(answer["text"], TICKS, "{answer}");
     after_the_hold(took, 1, &answer);
+    leave_rtt(observer, &session).await;
     assert!(bench.mcp.close().await.success());
 }
 
@@ -494,6 +560,8 @@ async fn a_flash_and_run_whose_reader_finds_no_hub_flashes_nothing() {
 async fn a_cancel_ends_a_held_connect_at_once() {
     const TOOL: &str = "opi_rtt_read";
     let mut bench = Bench::new().await;
+    let session = bench.session.as_str().unwrap().to_owned();
+    let observer = text_kept(&bench.hub_url, &session).await;
     bench.door.hold(HOLD_LONG);
     let arguments = bench.read();
     let before = bench.door.accepted();
@@ -505,6 +573,7 @@ async fn a_cancel_ends_a_held_connect_at_once() {
     assert_eq!(answer["text"], TICKS, "{answer}");
     assert!(took < MARGIN, "{took:?}");
     unanswered(&mut bench.mcp, waiting, TOOL).await;
+    leave_rtt(observer, &session).await;
     assert!(bench.mcp.close().await.success());
 }
 
@@ -517,11 +586,13 @@ async fn an_rtt_read_gets_its_text_after_a_connect_slower_than_its_cut() {
     let door = HeldDoor::to(&relay.url()).await;
     let mut mcp = server(&door.url).await;
     let session = attached(&mut mcp, json!({})).await;
+    let observer = text_kept(&url(&hub), &session).await;
     door.hold(SLOW_CONNECT);
     let arguments = json!({"session_id": session, "timeout_ms": CUT_MS});
     let (answer, took) = timed_ok(&mut mcp, "opi_rtt_read", arguments).await;
     assert_eq!(answer["text"], TICKS, "{answer}");
     after_the_hold(took, 1, &answer);
+    leave_rtt(observer, &session).await;
     assert!(mcp.close().await.success());
 }
 

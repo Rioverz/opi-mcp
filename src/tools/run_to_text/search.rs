@@ -25,6 +25,8 @@ pub(in crate::tools) struct Search {
     pub(super) last: Option<RttLast>,
     // Lowest epoch searched, lower text counted as dropped
     floor: Option<u64>,
+    /// A halt was answered before opi-hub said it read all text
+    pub(super) halt_text_unread: bool,
 }
 
 impl Search {
@@ -37,6 +39,7 @@ impl Search {
             lost: 0,
             last: None,
             floor: None,
+            halt_text_unread: false,
         }
     }
 

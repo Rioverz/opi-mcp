@@ -564,6 +564,7 @@ async fn no_way_out_of_a_read_leaves_its_connection_open() {
     assert_eq!(rig.frames.open(), 1, "after a refusal");
 
     let mark = rig.frames.mark();
+    rig.frames.gate_once(READ, &session);
     let waiting = json!({"from": STDOUT_END, "timeout_ms": LONG_TIMEOUT_MS});
     let waiting = rig.mcp.send_call(TOOL, args(&session, &waiting)).await;
     rig.frames.until_sent(mark, READ).await;
@@ -571,6 +572,7 @@ async fn no_way_out_of_a_read_leaves_its_connection_open() {
     rig.mcp.cancel(waiting).await;
     until_closed(|| rig.frames.open() == 1).await;
     assert_eq!(rig.frames.open(), 1, "after a cancel");
+    rig.frames.open_gate();
 
     // The cancelled read moved nothing and holds nothing
     let next = read(&mut rig.mcp, &session, &json!({"timeout_ms": 300})).await;

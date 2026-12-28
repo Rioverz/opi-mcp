@@ -7,10 +7,10 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use common::{
-    ANSWER_BOUND, FLASH, Frames, HALTED, HOLD_CHANGE, Mcp, NOTHING_SENT, POLL, QUIET, READ_WAIT_MS,
-    ToolResult, assert_argument_refused, attached, client, commands, count, dead_url, firmware,
-    flash_on, id, is_busy, logged_hub, output_schemas, raw_image, refused, relay_bench,
-    scripted_session, tool_named, unanswered, unowned_session, until_unheld, url,
+    ANSWER_BOUND, FLASH, Frames, HALTED, Mcp, NOTHING_SENT, POLL, QUIET, READ_WAIT_MS, ToolResult,
+    assert_argument_refused, attached, client, commands, count, dead_url, firmware, flash_on, id,
+    is_busy, logged_hub, output_schemas, raw_image, refused, relay_bench, scripted_session,
+    tool_named, unanswered, unowned_session, until_unheld, url,
 };
 use opi_client::Client;
 use opi_hub::HubServerTask;
@@ -719,7 +719,7 @@ async fn a_drop_while_the_elf_goes_up_changed_nothing_and_the_next_call_loads() 
     let elf = bench.elf.clone();
     let mark = bench.frames.mark();
     // An upload names no session
-    bench.frames.hold_once(APPEND, "", HOLD_CHANGE);
+    bench.frames.gate_once(APPEND, "");
     let arguments = json!({"session_id": session, "elf": elf});
     let loading = bench.mcp.send_call(TOOL, arguments).await;
     bench.frames.until_sent(mark, APPEND).await;
@@ -740,15 +740,15 @@ async fn a_cancel_while_the_elf_goes_up_discards_it_and_loads_nothing() {
     let (mut bench, session) = halted().await;
     let elf = bench.elf.clone();
     let mark = bench.frames.mark();
-    bench.frames.hold_once(APPEND, "", HOLD_CHANGE);
+    bench.frames.gate_once(APPEND, "");
     let arguments = json!({"session_id": session, "elf": elf});
     let loading = bench.mcp.send_call(TOOL, arguments).await;
     bench.frames.until_sent(mark, APPEND).await;
-    let held = Instant::now();
     bench.mcp.cancel(loading).await;
 
-    // Past the hold, so a call that missed the cancel has loaded by now
-    tokio::time::sleep((HOLD_CHANGE + QUIET).saturating_sub(held.elapsed())).await;
+    // Answered now, so a call that missed the cancel loads
+    bench.frames.open_gate();
+    tokio::time::sleep(QUIET).await;
     let sent = bench.frames.since(mark);
     assert_eq!(count(&sent, LOAD), 0, "{sent:?}");
     assert_eq!(count(&sent, WALK), 0, "{sent:?}");
@@ -763,20 +763,22 @@ async fn a_load_keeps_other_changes_off_its_session_and_a_walk_does_not() {
     let (mut bench, session) = halted().await;
     let named = json!({"session_id": session});
     let mark = bench.frames.mark();
-    bench.frames.hold_once(LOAD, &session, HOLD_CHANGE);
+    bench.frames.gate_once(LOAD, &session);
     let arguments = json!({"session_id": session, "elf": bench.elf});
     let loading = bench.mcp.send_call(TOOL, arguments).await;
     bench.frames.until_sent(mark, LOAD).await;
     let halt = bench.mcp.call("opi_debug_halt", named.clone()).await;
     assert!(is_busy(&halt), "{}", halt.0);
+    bench.frames.open_gate();
     let loaded = bench.mcp.call_answer(loading, TOOL).await;
     assert_eq!(loaded.json(), stack(true));
 
     let mark = bench.frames.mark();
-    bench.frames.hold_once(WALK, &session, HOLD_CHANGE);
+    bench.frames.gate_once(WALK, &session);
     let walking = bench.mcp.send_call(TOOL, named.clone()).await;
     bench.frames.until_sent(mark, WALK).await;
     bench.mcp.ok("opi_debug_halt", named).await;
+    bench.frames.open_gate();
     let walked = bench.mcp.call_answer(walking, TOOL).await;
     assert_eq!(walked.json(), stack(false));
     bench.close().await;
@@ -788,12 +790,13 @@ async fn a_cancelled_walk_gets_no_answer_and_the_next_one_does() {
     let elf = bench.elf.clone();
     bench.walk_with(&session, &elf).await;
     let mark = bench.frames.mark();
-    bench.frames.hold_once(WALK, &session, HOLD_CHANGE);
+    bench.frames.gate_once(WALK, &session);
     let arguments = json!({"session_id": session});
     let walking = bench.mcp.send_call(TOOL, arguments).await;
     bench.frames.until_sent(mark, WALK).await;
     bench.mcp.cancel(walking).await;
     assert_eq!(bench.walk(&session).await, stack(false));
+    bench.frames.open_gate();
     unanswered(&mut bench.mcp, walking, TOOL).await;
     bench.close().await;
 }

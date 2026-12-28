@@ -36,7 +36,7 @@ debugging, RTT and session tools have their own pages, linked below.
 | `opi_register_read` | `session_id` (optional), `name` | read-only |
 | `opi_memory_read` | `session_id` (optional), `address`, `length`, optional `width` (8, 16, 32) | read-only |
 | `opi_memory_write` | `session_id` (optional), `address`, `data` (hex, 1 to 16,384 bytes), optional `width` | destructive; the answer names the board |
-| `opi_flash_program` | `session_id` (optional), `path`, `format` (`elf`, `hex`, `raw`), optional `base_address`, `verify`, `erase` (false when left out), `restore_unwritten`, `accept_failed_checks` | destructive; the answer names the board |
+| `opi_flash_program` | `session_id` (optional), `path`, `format` (`elf`, `hex`, `raw`), optional `base_address`, `verify`, `erase` (false when left out), `restore_unwritten`, `preverify`, `skip_sections`, `disable_double_buffering`, `reset` (`run` or `halt`, `run` when left out), `accept_failed_checks` | destructive; the answer names the board |
 | `opi_events_read` | optional `limit` | read-only |
 | `opi_breakpoint_set` | `session_id` (optional), `address` | not destructive; idempotent |
 | `opi_breakpoint_clear` | `session_id` (optional), `address` | not destructive; idempotent |
@@ -49,7 +49,7 @@ debugging, RTT and session tools have their own pages, linked below.
 | `opi_debug_stack_trace` | `session_id` (optional), optional `elf`, `max_frames` (1 to 256, opi-hub walks 64 when left out) | read-only |
 | `opi_debug_run_to` | `session_id` (optional), `symbol` (with `elf`) or `address`, optional `elf`, `timeout_ms` (1 to 60,000) | not destructive |
 | `opi_debug_run_to_text` | `session_id` (optional), `text` (1 to 256 bytes), optional `channel`, `control_block`, `max_bytes` (1 to 65,536, 4,096 when left out), `timeout_ms` (1 to 60,000), `halt` (true when left out) | not destructive |
-| `opi_flash_and_run` | `opi_flash_program`'s (optional `session_id` and `accept_failed_checks`), then `timeout_ms` (1 to 60,000), optional `channel`, `control_block`, `max_bytes` (1 to 65,536, 4,096 when left out), `idle_ms` or `text` (1 to 256 bytes), `halt` only with `text` (false when left out) | destructive; its `flash` names the board |
+| `opi_flash_and_run` | `opi_flash_program`'s except `reset` (optional `session_id` and `accept_failed_checks`), then `timeout_ms` (1 to 60,000), optional `channel`, `control_block`, `max_bytes` (1 to 65,536, 4,096 when left out), `idle_ms` or `text` (1 to 256 bytes), `halt` only with `text` (false when left out) | destructive; its `flash` names the board |
 
 ## Results
 
@@ -59,7 +59,7 @@ addresses and values are `0x` hex strings: `opi_register_read`'s `value` and `op
 `opi_debug_run_to_text` and `opi_flash_and_run` shape their own replies, below. `opi_hub_status`, `opi_probe_list`,
 `opi_session_list`, `opi_session_attach`, `opi_debug_wait_halt` and `opi_debug_run_until` answer short by default, only
 the members an agent needs with null members left out, and `detail` true gives the hub's whole result. A null `halted`
-in an `opi_debug_run_until` answer means that the core's state is not known. This short
+in an `opi_debug_wait_halt` or `opi_debug_run_until` answer means that the core's state is not known. This short
 session is not the session list a refusal gives.
 
 Sixteen tools have one fixed result shape and declare it as `outputSchema` in the tool list: `opi_target_list`,
@@ -77,13 +77,19 @@ admits it beside the success shape: an object with a string `message`.
 change: `probe`, the selector; `serial`, when the probe has one; `target`, the name the session is attached with;
 and `identity_warning`, when the hub gives one, so an unverified chip shows. `opi_flash_and_run`'s `flash` has it too.
 
-`opi_flash_program`'s result, and `opi_flash_and_run`'s `flash`, holds `warnings` only when the image wrote bytes
-outside boot flash: one line per such region. `opi_flash_and_run`'s summary counts them (`1 warning in flash.warnings`).
+`opi_flash_program`'s result, and `opi_flash_and_run`'s `flash`, holds `warnings` when the image wrote bytes
+outside boot flash, one line per such region, and when `skip_sections` named sections, one line per name. `opi_flash_and_run`'s summary counts them (`1 warning in flash.warnings`).
 A program erases every flash sector the image touches, whole. With `restore_unwritten: true` the bytes of those
 sectors that the image does not write are read first and written back. Halt the core first if the firmware writes
 flash. The bytes are held only in the hub's memory, so a program that fails after its erase starts loses them. A
 sector whose old bytes cannot be read fails the program. After `erase: true` there is nothing to keep in main flash.
-On a target whose flash erases only the whole chip, the hub refuses the option before anything is erased.
+On a target whose flash erases only the whole chip, the hub refuses the option before the program erases anything.
+
+`preverify: true` compares each sector with the image first and skips those that match; `bytes_written` still counts the
+whole image. `skip_sections` names ELF sections not to write, and is refused for a `hex` or `raw` image before anything
+is erased. `disable_double_buffering: true` can help when programming fails with timeouts. `reset: "halt"` leaves the core
+halted at the reset vector; if that halt fails, `warnings` says so and the core may be running: call `opi_debug_reset`
+with `halt` true.
 
 With `erase: true` the whole main flash is erased first, then the image is programmed: the result adds `erased: true`.
 An erase that fails is the error and nothing is programmed; a program failure after the erase carries `note` "the main
@@ -120,7 +126,7 @@ The server keeps the newest 1,000.
 
 ## opi_flash_and_run
 
-`opi_flash_and_run` flashes an image as `opi_flash_program` does (the same arguments, checks and answers; the reset
+`opi_flash_and_run` flashes an image as `opi_flash_program` does (the same arguments but `reset`, checks and answers; the reset
 after the write runs the new image) and then answers with the first RTT text of the new image, in one call.
 With no `text` it reads as `opi_rtt_read` (`max_bytes`, `idle_ms`); with `text` it waits for it as
 `opi_debug_run_to_text` does on a running target, with `halt` false when left out, so the target runs on after

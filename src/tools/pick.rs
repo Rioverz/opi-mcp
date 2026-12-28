@@ -4,9 +4,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use opi_client::ClientError;
-use opi_protocol::{
-    Lenient, ProbeConnectionState, ProbeIdentity, RunState, SessionId, SessionList, SessionStatus,
-};
+use opi_protocol::{ProbeIdentity, RunState, SessionId, SessionList, SessionStatus};
 use schemars::{Schema, SchemaGenerator, json_schema};
 use serde_json::{Value, json};
 use tokio::time::Instant;
@@ -400,7 +398,7 @@ fn controlled(sessions: &[SessionStatus]) -> Vec<SessionStatus> {
 
 /// Step c, the one available probe, else every listed probe as choice
 fn from_probes(probes: &[ProbeIdentity]) -> Result<String, Choice> {
-    let free: Vec<&ProbeIdentity> = probes.iter().filter(|probe| available(probe)).collect();
+    let free: Vec<&ProbeIdentity> = probes.iter().filter(|probe| probe.is_free()).collect();
     if let [probe] = free[..] {
         return Ok(probe.selector.clone());
     }
@@ -429,7 +427,7 @@ fn listed(
     open: &[SessionStatus],
     probes: &[ProbeIdentity],
 ) -> Choice {
-    let free = probes.iter().filter(|probe| available(probe)).count();
+    let free = probes.iter().filter(|probe| probe.is_free()).count();
     let mut found = Vec::new();
     if !controlled.is_empty() {
         found.push(format!(
@@ -470,10 +468,6 @@ fn free(status: &SessionStatus) -> bool {
     usable(status) && status.controller.is_none()
 }
 
-fn available(probe: &ProbeIdentity) -> bool {
-    probe.connection_state == Lenient::Known(ProbeConnectionState::Available)
-}
-
 fn session_candidate(status: &SessionStatus) -> Value {
     json!({
         "session_id": status.session_id,
@@ -487,7 +481,9 @@ fn probe_candidate(probe: &ProbeIdentity) -> Value {
     json!({
         "selector": probe.selector,
         "serial": probe.serial,
-        "connection_state": probe.connection_state,
+        "session_id": probe.session_id,
+        "attaching": probe.attaching,
+        "access": probe.access,
     })
 }
 

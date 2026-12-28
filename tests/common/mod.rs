@@ -32,11 +32,11 @@ pub use typed::{
 #[allow(unused_imports)]
 pub use wait::{CLOSE_BOUND, POLL, until_closed};
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
@@ -47,7 +47,11 @@ use opi_hub::{
     OriginPolicy, RpcState, STATUS_POLL_INTERVAL, SupervisorConfig, TestHubAt, TlsStandIn,
     WorkerProgram, dial_hub_key,
 };
-use opi_protocol::{Call, DiscoveryRecord, SessionId};
+use opi_protocol::{
+    Call, DiscoveryRecord, RttFrom, RttFromWord, RttRead, RttReadLimit, RttReadParams,
+    RttSubscribe, RttSubscribeParams, RttText, RttUnsubscribe, RttUnsubscribeParams, RttWaitMs,
+    SessionId,
+};
 use opi_symbols::test_elf::TestElf;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -105,6 +109,8 @@ pub const STT_FUNC: u8 = 2;
 pub const TEXT: u16 = 1;
 /// Server's status poll, `HALT_POLL` in src/tools.rs
 pub const HALT_POLL: Duration = Duration::from_millis(100);
+/// opi-hub poll no test reaches: opi-hub never reads the text on its own
+pub const NEVER_TICK: Duration = Duration::from_mins(1);
 /// Time a cancelled call must stay quiet
 pub const QUIET: Duration = Duration::from_millis(500);
 /// Hold longer than any bound below
@@ -270,6 +276,13 @@ pub async fn tuned_hub(
 
 /// opi-hub that polls status, so it drains RTT, scenario first
 pub async fn rtt_hub(args: &[&str]) -> HubServerTask {
+    rtt_hub_ticking(args, STATUS_POLL_INTERVAL).await
+}
+
+/// RTT opi-hub as above whose status poll runs every tick
+///
+/// The poll both drains RTT and takes a scripted self-halt
+pub async fn rtt_hub_ticking(args: &[&str], tick: Duration) -> HubServerTask {
     HubServer::for_test(
         EndpointConfig::exact("127.0.0.1:0".parse().unwrap()).unwrap(),
         OriginPolicy::default(),
@@ -281,7 +294,7 @@ pub async fn rtt_hub(args: &[&str]) -> HubServerTask {
         ),
     )
     .unwrap()
-    .poll_status(STATUS_POLL_INTERVAL)
+    .poll_status(tick)
     .spawn()
     .await
     .unwrap()
@@ -356,9 +369,17 @@ impl HeldFlashHub {
 
 /// RTT opi-hub, status poll on, args plus a command log in a new folder
 pub async fn logged_rtt_hub(args: &[&str]) -> (TempDir, PathBuf, HubServerTask) {
+    logged_rtt_hub_ticking(args, STATUS_POLL_INTERVAL).await
+}
+
+/// Logged RTT opi-hub as above whose status poll runs every tick
+async fn logged_rtt_hub_ticking(
+    args: &[&str],
+    tick: Duration,
+) -> (TempDir, PathBuf, HubServerTask) {
     let (dir, log, args) = with_command_log(args);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let hub = rtt_hub(&args).await;
+    let hub = rtt_hub_ticking(&args, tick).await;
     (dir, log, hub)
 }
 
@@ -600,8 +621,6 @@ pub fn publish(run_dir: &Path, url: &str) {
     private(&discovery);
 }
 
-/// opi-hub reply delay while the relay is slow
-const REPLY_DELAY: Duration = Duration::from_secs(1);
 /// Accept tasks per relay, so a stalled TLS handshake blocks no client
 const ACCEPT_TASKS: usize = 4;
 
@@ -650,7 +669,6 @@ pub struct Relay {
     url: String,
     pipes: Arc<Mutex<JoinSet<()>>>,
     accepted: Arc<AtomicUsize>,
-    slow: Arc<AtomicBool>,
     accept: JoinSet<()>,
 }
 
@@ -658,7 +676,6 @@ pub struct Relay {
 struct RelayPipe {
     hub: TestHubAt,
     accepted: Arc<AtomicUsize>,
-    slow: Arc<AtomicBool>,
 }
 
 impl OnSocket for RelayPipe {
@@ -667,7 +684,7 @@ impl OnSocket for RelayPipe {
         near: WebSocketStream<S>,
     ) -> impl Future<Output = ()> + Send + 'static {
         self.accepted.fetch_add(1, Ordering::SeqCst);
-        pipe(near, self.hub.clone(), Arc::clone(&self.slow))
+        pipe(near, self.hub.clone())
     }
 }
 
@@ -677,18 +694,15 @@ impl Relay {
         let stand_in = Arc::new(stand_in);
         let pipes = Arc::new(Mutex::new(JoinSet::new()));
         let accepted = Arc::new(AtomicUsize::new(0));
-        let slow = Arc::new(AtomicBool::new(false));
         let on_socket = RelayPipe {
             hub: TestHubAt::of(hub).unwrap(),
             accepted: Arc::clone(&accepted),
-            slow: Arc::clone(&slow),
         };
         let accept = accept_each(&stand_in, &pipes, on_socket);
         Self {
             url,
             pipes,
             accepted,
-            slow,
             accept,
         }
     }
@@ -711,41 +725,17 @@ impl Relay {
     pub fn open(&self) -> usize {
         still_open(&self.pipes)
     }
-
-    /// Hold every later hub message for the reply delay
-    pub fn slow_replies(&self) {
-        self.slow.store(true, Ordering::SeqCst);
-    }
 }
 
-/// Copy messages both ways, opi-hub messages held while slow
-async fn pipe<S: AsyncRead + AsyncWrite + Unpin>(
-    near: WebSocketStream<S>,
-    hub: TestHubAt,
-    slow: Arc<AtomicBool>,
-) {
+/// Copy messages both ways
+async fn pipe<S: AsyncRead + AsyncWrite + Unpin>(near: WebSocketStream<S>, hub: TestHubAt) {
     let Ok(far) = dial_hub_key(&hub.url, &hub.key_file).await else {
         return;
     };
     let (mut near_write, mut near_read) = near.split();
     let (mut far_write, mut far_read) = far.split();
-    let (messages, mut due) = mpsc::unbounded_channel();
-    // Each message waits from its own arrival, so delays never add up
-    let read = async move {
+    let down = async move {
         while let Some(Ok(message)) = far_read.next().await {
-            let delay = if slow.load(Ordering::SeqCst) {
-                REPLY_DELAY
-            } else {
-                Duration::ZERO
-            };
-            if messages.send((Instant::now() + delay, message)).is_err() {
-                break;
-            }
-        }
-    };
-    let write = async move {
-        while let Some((at, message)) = due.recv().await {
-            tokio::time::sleep_until(at).await;
             if near_write.send(message).await.is_err() {
                 break;
             }
@@ -760,7 +750,7 @@ async fn pipe<S: AsyncRead + AsyncWrite + Unpin>(
         }
         let _ = far_write.close().await;
     };
-    tokio::join!(read, write, up);
+    tokio::join!(down, up);
 }
 
 impl Drop for Relay {
@@ -776,8 +766,16 @@ struct Hold {
     method: String,
     session: String,
     skip: usize, // Matching requests passed before the hold starts
-    delay: Duration,
+    delay: Held,
     once: bool, // Spent by the first request it holds
+}
+
+/// How long a reply is held
+#[derive(Debug, Clone, Copy)]
+enum Held {
+    For(Duration),
+    /// Until the test opens the gate
+    AtGate,
 }
 
 /// Hold session that matches a request on any session
@@ -800,11 +798,23 @@ type Senders = Arc<Mutex<Vec<(String, Arc<tokio::sync::Notify>)>>>;
 /// One armed answer: a result member of every reply to matching requests
 #[derive(Debug, Clone)]
 struct Answer {
+    skip: usize, // Matching requests passed before the answer starts
     method: String,
     session: String,
     address: Value,
     member: String,
     value: Value,
+}
+
+/// Result members of the `rtt.read` replies after a stop, one set each
+///
+/// A wait for text reads with a hub wait, its first read after a stop with none
+#[derive(Debug)]
+struct AfterStop {
+    session: String,
+    waited: bool,
+    stopped: bool,
+    replies: VecDeque<Value>,
 }
 
 /// Message of a read whose connection was lost, nothing in it to do again
@@ -818,7 +828,10 @@ pub struct Frames {
     drops: Arc<Mutex<Vec<(String, String)>>>, // Method and session, each cuts once
     rewrites: Arc<Mutex<Vec<Rewrite>>>,
     answers: Arc<Mutex<Vec<Answer>>>,
+    after_stop: Arc<Mutex<Option<AfterStop>>>,
     notices: Arc<Mutex<Option<Duration>>>, // Hold of every hub notification
+    gate: Arc<tokio::sync::watch::Sender<usize>>, // Times it was opened
+    at_gate: Arc<AtomicUsize>,             // Replies that came to the gate
     senders: Senders,
     sent: Arc<Mutex<Vec<(String, Value)>>>, // Request methods and params in arrival order
     pipes: Arc<Mutex<JoinSet<()>>>,
@@ -833,7 +846,10 @@ struct FramePipe {
     drops: Arc<Mutex<Vec<(String, String)>>>,
     rewrites: Arc<Mutex<Vec<Rewrite>>>,
     answers: Arc<Mutex<Vec<Answer>>>,
+    after_stop: Arc<Mutex<Option<AfterStop>>>,
     notices: Arc<Mutex<Option<Duration>>>,
+    gate: Arc<tokio::sync::watch::Sender<usize>>,
+    at_gate: Arc<AtomicUsize>,
     senders: Senders,
     sent: Arc<Mutex<Vec<(String, Value)>>>,
 }
@@ -882,17 +898,80 @@ impl FramePipe {
 
     /// Result member and value an armed answer puts in the reply
     fn answer(&self, request: &Value) -> Option<(String, Value)> {
-        self.answers.lock().unwrap().iter().find_map(|answer| {
+        let mut answers = self.answers.lock().unwrap();
+        let answer = answers.iter_mut().find(|answer| {
             let params = &request["params"];
-            (request["method"] == answer.method.as_str()
+            request["method"] == answer.method.as_str()
                 && params["session_id"] == answer.session.as_str()
-                && params["address"] == answer.address)
-                .then(|| (answer.member.clone(), answer.value.clone()))
-        })
+                && params["address"] == answer.address
+        })?;
+        if answer.skip > 0 {
+            answer.skip -= 1;
+            return None;
+        }
+        Some((answer.member.clone(), answer.value.clone()))
+    }
+
+    /// Members for the reply, when the read comes after the stop
+    ///
+    ///   return: None to cut the connection
+    fn after_stop(&self, request: &Value) -> Option<Vec<(String, Value)>> {
+        let mut armed = self.after_stop.lock().unwrap();
+        let Some(armed) = armed.as_mut() else {
+            return Some(Vec::new());
+        };
+        let params = &request["params"];
+        if request["method"] != "rtt.read" || params["session_id"] != armed.session.as_str() {
+            return Some(Vec::new());
+        }
+        let waits = params["wait_ms"].as_u64().unwrap_or(0) > 0;
+        armed.stopped |= armed.waited && !waits;
+        armed.waited |= waits;
+        if !armed.stopped {
+            return Some(Vec::new());
+        }
+        let mut members = vec![("read_halt_seq".to_owned(), Value::Null)];
+        match armed.replies.pop_front() {
+            Some(Value::Object(set)) => members.extend(set),
+            Some(_) => return None,
+            None => {}
+        }
+        Some(members)
+    }
+
+    /// Take what is armed for the request: its rewrite, answer and hold
+    ///
+    ///   return: false to cut the connection
+    fn arm_reply(
+        &self,
+        request: &mut Value,
+        message: &mut Message,
+        answered: &Mutex<HashMap<String, Vec<(String, Value)>>>,
+        delays: &Mutex<HashMap<String, (Held, usize)>>,
+    ) -> bool {
+        if self.cut(request) {
+            return false;
+        }
+        if self.rewrite(request) {
+            *message = Message::Text(request.to_string().into());
+        }
+        let id = request["id"].to_string();
+        let Some(mut members) = self.after_stop(request) else {
+            return false;
+        };
+        members.extend(self.answer(request));
+        if !members.is_empty() {
+            answered.lock().unwrap().insert(id.clone(), members);
+        }
+        if let Some(delay) = self.delay(request) {
+            let opened = *self.gate.borrow();
+            delays.lock().unwrap().insert(id, (delay, opened));
+        }
+        true
     }
 
     /// Delay of the matching armed hold, if it holds this request
-    fn delay(&self, request: &Value) -> Option<Duration> {
+    fn delay(&self, request: &Value) -> Option<Held> {
         let mut holds = self.holds.lock().unwrap();
         let at = holds.iter().position(|hold| {
             let session = &request["params"]["session_id"];
@@ -922,7 +1001,10 @@ impl Frames {
         let drops = Arc::new(Mutex::new(Vec::new()));
         let rewrites = Arc::new(Mutex::new(Vec::new()));
         let answers = Arc::new(Mutex::new(Vec::new()));
+        let after_stop = Arc::new(Mutex::new(None));
         let notices = Arc::new(Mutex::new(None));
+        let gate = Arc::new(tokio::sync::watch::Sender::new(0));
+        let at_gate = Arc::new(AtomicUsize::new(0));
         let senders = Arc::new(Mutex::new(Vec::new()));
         let sent = Arc::new(Mutex::new(Vec::new()));
         let pipes = Arc::new(Mutex::new(JoinSet::new()));
@@ -932,7 +1014,10 @@ impl Frames {
             drops: Arc::clone(&drops),
             rewrites: Arc::clone(&rewrites),
             answers: Arc::clone(&answers),
+            after_stop: Arc::clone(&after_stop),
             notices: Arc::clone(&notices),
+            gate: Arc::clone(&gate),
+            at_gate: Arc::clone(&at_gate),
             senders: Arc::clone(&senders),
             sent: Arc::clone(&sent),
         };
@@ -943,7 +1028,10 @@ impl Frames {
             drops,
             rewrites,
             answers,
+            after_stop,
             notices,
+            gate,
+            at_gate,
             senders,
             sent,
             pipes,
@@ -1003,7 +1091,38 @@ impl Frames {
 
     /// Hold as above once skip matching requests have passed
     pub fn hold_after(&self, method: &str, session: &str, skip: usize, delay: Duration) {
-        self.arm(method, session, skip, delay, false);
+        self.arm(method, session, skip, Held::For(delay), false);
+    }
+
+    /// Hold one reply as above once skip matching requests have passed
+    pub fn hold_once_after(&self, method: &str, session: &str, skip: usize, delay: Duration) {
+        self.arm(method, session, skip, Held::For(delay), true);
+    }
+
+    /// Hold the reply to the next method call on session until `open_gate`,
+    /// so what the test arms meanwhile is there before the server goes on
+    pub fn gate_once(&self, method: &str, session: &str) {
+        self.gate_once_after(method, session, 0);
+    }
+
+    /// Gate as above once skip matching requests have passed
+    pub fn gate_once_after(&self, method: &str, session: &str, skip: usize) {
+        self.arm(method, session, skip, Held::AtGate, true);
+    }
+
+    /// Let the replies held at the gate go, of every method. A request sent
+    /// after this waits for the next opening
+    pub fn open_gate(&self) {
+        self.gate.send_modify(|opened| *opened += 1);
+    }
+
+    /// Wait until opi-hub has answered that many gated requests
+    pub async fn until_at_gate(&self, replies: usize) {
+        let start = std::time::Instant::now();
+        while self.at_gate.load(Ordering::SeqCst) < replies {
+            assert!(start.elapsed() < ANSWER_BOUND, "no reply at the gate");
+            tokio::time::sleep(POLL).await;
+        }
     }
 
     /// Hold every later hub notification, such as an event, for delay
@@ -1014,10 +1133,10 @@ impl Frames {
 
     /// Hold the reply to the next method call on session only
     pub fn hold_once(&self, method: &str, session: &str, delay: Duration) {
-        self.arm(method, session, 0, delay, true);
+        self.arm(method, session, 0, Held::For(delay), true);
     }
 
-    fn arm(&self, method: &str, session: &str, skip: usize, delay: Duration, once: bool) {
+    fn arm(&self, method: &str, session: &str, skip: usize, delay: Held, once: bool) {
         self.holds.lock().unwrap().push(Hold {
             method: method.to_owned(),
             session: session.to_owned(),
@@ -1106,12 +1225,39 @@ impl Frames {
         member: &str,
         value: Value,
     ) {
+        self.answer_with_after(method, session, 0, address, member, value);
+    }
+
+    /// Answer as above once skip matching requests have passed
+    pub fn answer_with_after(
+        &self,
+        method: &str,
+        session: &str,
+        skip: usize,
+        address: Value,
+        member: &str,
+        value: Value,
+    ) {
         self.answers.lock().unwrap().push(Answer {
+            skip,
             method: method.to_owned(),
             session: session.to_owned(),
             address,
             member: member.to_owned(),
             value,
+        });
+    }
+
+    /// Give the reads of session after the next stop these result members,
+    /// one set for each read in turn, null cuts the connection at that read
+    ///
+    /// opi-hub's own `read_halt_seq` is taken out of all of them
+    pub fn answer_after_stop(&self, session: &str, replies: &[Value]) {
+        *self.after_stop.lock().unwrap() = Some(AfterStop {
+            session: session.to_owned(),
+            waited: false,
+            stopped: false,
+            replies: replies.iter().cloned().collect(),
         });
     }
 
@@ -1130,6 +1276,7 @@ impl Frames {
             !(answer.method == method && answer.session == session && answer.address == address)
         });
         answers.push(Answer {
+            skip: 0,
             method: method.to_owned(),
             session: session.to_owned(),
             address,
@@ -1191,37 +1338,32 @@ async fn frame_pipe<S: AsyncRead + AsyncWrite + Unpin>(near: WebSocketStream<S>,
     let (mut near_write, mut near_read) = near.split();
     let (mut far_write, mut far_read) = far.split();
     // Held request id to its delay
-    let delays = Arc::new(Mutex::new(HashMap::<String, Duration>::new()));
+    let delays = Arc::new(Mutex::new(HashMap::<String, (Held, usize)>::new()));
     let marked = Arc::clone(&delays);
     // Answered request id to the result member and its value
-    let answered = Arc::new(Mutex::new(HashMap::<String, (String, Value)>::new()));
+    let answered = Arc::new(Mutex::new(HashMap::<String, Vec<(String, Value)>>::new()));
     let to_answer = Arc::clone(&answered);
     let notices = Arc::clone(&pipe.notices);
+    let gate = pipe.gate.subscribe();
+    let at_gate = Arc::clone(&pipe.at_gate);
     let up = async move {
         while let Some(Ok(mut message)) = near_read.next().await {
             if let Message::Text(text) = &message
                 && let Ok(mut request) = serde_json::from_str::<Value>(text.as_str())
             {
-                if let Some(method) = request["method"].as_str() {
-                    let params = request["params"].clone();
-                    pipe.sent.lock().unwrap().push((method.to_owned(), params));
+                let sent = request["method"].as_str().map(str::to_owned);
+                let params = request["params"].clone();
+                let passes = pipe.arm_reply(&mut request, &mut message, &to_answer, &marked);
+                // Told last: what a test arms on it is for later requests
+                if let Some(method) = sent {
+                    pipe.sent.lock().unwrap().push((method.clone(), params));
                     pipe.senders
                         .lock()
                         .unwrap()
-                        .push((method.to_owned(), Arc::clone(&close)));
+                        .push((method, Arc::clone(&close)));
                 }
-                if pipe.cut(&request) {
+                if !passes {
                     break;
-                }
-                if pipe.rewrite(&mut request) {
-                    message = Message::Text(request.to_string().into());
-                }
-                let id = request["id"].to_string();
-                if let Some(answer) = pipe.answer(&request) {
-                    to_answer.lock().unwrap().insert(id.clone(), answer);
-                }
-                if let Some(delay) = pipe.delay(&request) {
-                    marked.lock().unwrap().insert(id, delay);
                 }
             }
             if far_write.send(message).await.is_err() {
@@ -1235,11 +1377,12 @@ async fn frame_pipe<S: AsyncRead + AsyncWrite + Unpin>(near: WebSocketStream<S>,
         while let Some(Ok(mut message)) = far_read.next().await {
             if let Message::Text(text) = &message
                 && let Ok(mut reply) = serde_json::from_str::<Value>(text.as_str())
-                && let Some((member, value)) =
-                    answered.lock().unwrap().remove(&reply["id"].to_string())
+                && let Some(members) = answered.lock().unwrap().remove(&reply["id"].to_string())
                 && reply["result"].is_object()
             {
-                reply["result"][member.as_str()] = value;
+                for (member, value) in members {
+                    reply["result"][member.as_str()] = value;
+                }
                 message = Message::Text(reply.to_string().into());
             }
             let delay =
@@ -1248,14 +1391,23 @@ async fn frame_pipe<S: AsyncRead + AsyncWrite + Unpin>(near: WebSocketStream<S>,
                         .ok()
                         .and_then(|reply| match reply.get("id") {
                             Some(id) => delays.lock().unwrap().remove(&id.to_string()),
-                            None => *notices.lock().unwrap(),
+                            None => notices.lock().unwrap().map(|held| (Held::For(held), 0)),
                         }),
                     _ => None,
                 };
-            if let Some(delay) = delay {
+            if let Some((held, opened)) = delay {
+                if matches!(held, Held::AtGate) {
+                    at_gate.fetch_add(1, Ordering::SeqCst);
+                }
                 let frames = frames.clone();
+                let mut gate = gate.clone();
                 tokio::spawn(async move {
-                    tokio::time::sleep(delay).await;
+                    match held {
+                        Held::For(delay) => tokio::time::sleep(delay).await,
+                        Held::AtGate => {
+                            let _ = gate.wait_for(|now| *now > opened).await;
+                        }
+                    }
                     let _ = frames.send(message);
                 });
             } else if frames.send(message).is_err() {
@@ -1414,19 +1566,29 @@ pub async fn rtt_rig(args: &[&str]) -> Rig {
 
 /// RTT rig whose server reads files inside the folders
 pub async fn rtt_rig_reading(args: &[&str], folders: &[&Path]) -> Rig {
-    let mut rig = rtt_rig_unattached(args, folders).await;
+    rtt_rig_ticking(args, folders, STATUS_POLL_INTERVAL).await
+}
+
+/// RTT rig as above whose opi-hub polls status every tick
+pub async fn rtt_rig_ticking(args: &[&str], folders: &[&Path], tick: Duration) -> Rig {
+    let mut rig = rtt_rig_launched(args, tick, |url| launch_reading(url, folders)).await;
     rig.session = attached(&mut rig.mcp, json!({})).await;
     rig
 }
 
+/// Server on url that reads files inside the folders, if any
+fn launch_reading(url: &str, folders: &[&Path]) -> Mcp {
+    if folders.is_empty() {
+        Mcp::at(url)
+    } else {
+        Mcp::reading(url, folders)
+    }
+}
+
 /// RTT rig as above with no session attached, session left empty
 pub async fn rtt_rig_unattached(args: &[&str], folders: &[&Path]) -> Rig {
-    rtt_rig_launched(args, |url| {
-        if folders.is_empty() {
-            Mcp::at(url)
-        } else {
-            Mcp::reading(url, folders)
-        }
+    rtt_rig_launched(args, STATUS_POLL_INTERVAL, |url| {
+        launch_reading(url, folders)
     })
     .await
 }
@@ -1434,14 +1596,17 @@ pub async fn rtt_rig_unattached(args: &[&str], folders: &[&Path]) -> Rig {
 /// RTT rig, attached, whose server reads the folders and takes each
 /// pair after --accept-failed-checks
 pub async fn rtt_rig_accepting(args: &[&str], folders: &[&Path], pairs: &[&str]) -> Rig {
-    let mut rig = rtt_rig_launched(args, |url| Mcp::accepting(url, folders, pairs)).await;
+    let mut rig = rtt_rig_launched(args, STATUS_POLL_INTERVAL, |url| {
+        Mcp::accepting(url, folders, pairs)
+    })
+    .await;
     rig.session = attached(&mut rig.mcp, json!({})).await;
     rig
 }
 
 /// RTT rig with the server launch starts on the relay URL, no session
-async fn rtt_rig_launched(args: &[&str], launch: impl FnOnce(&str) -> Mcp) -> Rig {
-    let (dir, log, hub) = logged_rtt_hub(args).await;
+async fn rtt_rig_launched(args: &[&str], tick: Duration, launch: impl FnOnce(&str) -> Mcp) -> Rig {
+    let (dir, log, hub) = logged_rtt_hub_ticking(args, tick).await;
     let (hub, frames, mcp) = relay_bench(hub, launch).await;
     Rig {
         _dir: dir,
@@ -1451,6 +1616,59 @@ async fn rtt_rig_launched(args: &[&str], launch: impl FnOnce(&str) -> Mcp) -> Ri
         mcp,
         session: String::new(),
     }
+}
+
+/// Second client on the RTT text of session, subscribed, once one of its
+/// reads from `from` is done
+pub async fn rtt_observer(
+    url: &str,
+    session: &str,
+    from: RttFromWord,
+    done: impl Fn(&RttText) -> bool,
+) -> Client {
+    let session_id = session.parse().unwrap();
+    let observer = client(url, "observer").await;
+    let subscribe = RttSubscribeParams {
+        session_id,
+        channel: 0,
+        control_block: None,
+    };
+    observer.call::<RttSubscribe>(subscribe).await.unwrap();
+    let start = Instant::now();
+    loop {
+        let read = RttReadParams {
+            session_id,
+            channel: 0,
+            from: RttFrom::Word(from),
+            max_bytes: RttReadLimit::new(1024).unwrap(),
+            wait_ms: RttWaitMs::default(),
+            idle_ms: None,
+            raw: false,
+        };
+        let read = observer.call::<RttRead>(read).await.unwrap();
+        if done(&read) {
+            return observer;
+        }
+        assert!(start.elapsed() < ANSWER_BOUND, "{read:?}");
+        tokio::time::sleep(POLL).await;
+    }
+}
+
+/// Unsubscribe and close the observer, so it keeps no text coming
+pub async fn leave_rtt(observer: Client, session: &str) {
+    let params = RttUnsubscribeParams {
+        session_id: session.parse().unwrap(),
+        channel: 0,
+    };
+    observer.call::<RttUnsubscribe>(params).await.unwrap();
+    observer.close().await;
+}
+
+/// Wait until opi-hub says that it read all text before the halt
+pub async fn until_all_text_read(url: &str, session: &str) {
+    let all_read = |read: &RttText| read.read_halt_seq.is_some();
+    let observer = rtt_observer(url, session, RttFromWord::Latest, all_read).await;
+    leave_rtt(observer, session).await;
 }
 
 /// Wait until worker log holds count named commands
@@ -1489,9 +1707,9 @@ pub fn receipt() -> Value {
     json!({"target": TARGET, "checks": ["regions_overlap"], "probe": PROBE})
 }
 
-/// Call id of a memory write whose held attach holds the pick lock
-pub async fn pick_held_by_a_write(rig: &mut Rig, hold: Duration) -> i64 {
-    rig.frames.hold("session.attach", "", hold);
+/// Call id of a memory write that holds the pick lock until `open_gate`
+pub async fn pick_gated_by_a_write(rig: &mut Rig) -> i64 {
+    rig.frames.gate_once("session.attach", "");
     let (_, writing) = send_into_the_hold(rig, "opi_memory_write", write(), "session.attach").await;
     writing
 }
@@ -1759,7 +1977,7 @@ pub async fn cancel_in_a_held_pick(
     arguments: Value,
     method: &str,
 ) {
-    rig.frames.hold_once(method, "", HOLD_CHANGE);
+    rig.frames.gate_once(method, "");
     let waiting = cancel_in_the_hold(&mut rig, tool, arguments, method).await;
     // Probe still free for a read tool, attach it from another client
     let other = client(hub_url, "other").await;
@@ -1815,7 +2033,7 @@ pub async fn send_into_the_hold(
     (mark, id)
 }
 
-/// Cancel a call in a held wait, its call id
+/// Cancel a call whose method is held at the gate, its call id
 ///
 /// Nothing sent past the hold, nothing flashed
 pub async fn cancel_in_the_hold(rig: &mut Rig, tool: &str, arguments: Value, method: &str) -> i64 {
@@ -1826,13 +2044,13 @@ pub async fn cancel_in_the_hold(rig: &mut Rig, tool: &str, arguments: Value, met
     waiting
 }
 
-/// Cancel a call already in a hold, then nothing sent and nothing flashed
+/// Cancel a call held at the gate, then open it: nothing sent, nothing flashed
 pub async fn cancel_already_held(rig: &mut Rig, waiting: i64) {
-    let held = Instant::now();
     let after = rig.frames.mark();
     rig.mcp.cancel(waiting).await;
-    // Past the hold, so a call that missed the cancel has sent more
-    tokio::time::sleep((HOLD_CHANGE + QUIET).saturating_sub(held.elapsed())).await;
+    // Answered now, so a call that missed the cancel sends more
+    rig.frames.open_gate();
+    tokio::time::sleep(QUIET).await;
     let sent = rig.frames.since(after);
     assert!(sent.is_empty(), "sent after the cancel: {sent:?}");
     assert_eq!(commands(&rig.log, "flash_program"), 0);
@@ -1846,13 +2064,14 @@ pub async fn send_into_the_status_after_the_halt(
     (tool, arguments): (&str, Value),
     hold: Duration,
 ) -> (usize, i64) {
-    // The late answer to the halt leaves time to hold the status after it
-    frames.hold_once("debug.halt", session, HOLD_CHANGE);
+    // The halt is answered once the status after it is held
+    frames.gate_once("debug.halt", session);
     let mark = frames.mark();
     let id = mcp.send_call(tool, arguments).await;
     frames.until_sent(mark, "debug.halt").await;
     let polled = count(&frames.since(mark), "session.status");
     frames.hold_once("session.status", session, hold);
+    frames.open_gate();
     until_statuses(frames, mark, polled + 1).await;
     (mark, id)
 }
@@ -2095,7 +2314,8 @@ impl Mcp {
         stdin.flush().await.unwrap();
     }
 
-    /// Cancel request sent as id with notifications/cancelled
+    /// Cancel request sent as id with notifications/cancelled,
+    /// and wait until the server has taken it
     pub async fn cancel(&mut self, id: i64) {
         self.send(&json!({
             "jsonrpc": "2.0",
@@ -2103,6 +2323,8 @@ impl Mcp {
             "params": {"requestId": id},
         }))
         .await;
+        // Messages are taken in order, so the cancel before the answer
+        self.request("ping", json!({})).await;
     }
 
     /// Send request and return response, skip notifications
@@ -2424,8 +2646,9 @@ pub fn short_probes(whole: &Value) -> Value {
                     "selector",
                     "serial",
                     "kind",
-                    "connection_state",
-                    "target_voltage_mv",
+                    "session_id",
+                    "attaching",
+                    "access",
                 ],
             )
         })

@@ -62,8 +62,8 @@ A wrong address leaves `attached` false or is refused as a corrupted block.
 call. `text` is plain text (no pattern), 1 to 256 bytes, and only text the hub gets after the call starts
 counts. Text a halted target printed before the call may first reach the hub during the run, and then it
 counts. The call reads the status once: a halted core is run once the
-start offset is read (one read from `latest`); a running one is not halted first; any other run
-state returns that state's `opi_debug_stop_reason` fields with `found` false, and nothing is read or sent. It
+start offset is read (one read from `latest`); one that is running or in state `unknown` is not halted first; any
+other run state returns that state's `opi_debug_stop_reason` fields with `found` false, and nothing is read or sent. It
 then reads the channel from that offset as `opi_rtt_read` does, each read waiting at most 100 ms, with one
 status read per 100 ms while there is no match, so a match is seen up to one poll after the hub has the
 text. That 100 ms is the same value as the hub's poll; it is not measured in opi-mcp. Every reply has `found`, `text`, `skipped`, `next`, `lost`, `epoch`, `attached` and `summary`. `text`
@@ -85,15 +85,26 @@ A found with no halt, a timeout, and a channel another call holds read the statu
 and the summary gives the state and the step for it.
 A target that stops first (halted, locked up, detached) returns `found` false, the `opi_debug_stop_reason` fields
 of that status and the newest text read. A timeout returns `found` false and `halted` from that
-status, null when it was not read; the target is left as it is. A read or status read that fails after
+status, null when it was not read or the core's state is not known; the target is left as it is. A read or status read that fails after
 some text returns `found` false, that text, `ended_by` with the message of the failure, and `halted` null unless a stop
 was seen; the summary gives the ms to the failure. When only the read of the pc fails after a stop, the answer has that
 text and `ended_by` too, with `halted` true and `stop_reason`. Text read before a gap or an epoch change is left out
 and counts in `skipped`. With no text the failure is the answer, and its message says when this
 call ran the target. When `timeout_ms` ends before the run, another call holds the channel the whole
 `timeout_ms`, or the unsubscribe of a block change does not answer in time, nothing is run.
-Known limit: on a breakpoint stop the last lines printed before it may be
-missing; opi-hub reads them just after it sees the stop, and the next `opi_rtt_read` gets them. When the hub knows no block address to try after a reset or flash, RTT waits until
+When the target halts first, the call reads on for up to 1.5 s, starting no further read after `timeout_ms`, until
+opi-hub says it has read all text printed before the halt; then the last lines are in the answer and a match in them
+counts. A read already in flight when those 1.5 s end still runs to its own end, so the answer can come later, also
+past `timeout_ms`. The wait is that long because opi-hub reads a target halted soon after `opi_debug_reset` or
+`opi_flash_and_run`, before it has found the RTT block, at the first block address it knows right after the halt and at
+a second one about 1 s later. Known limit: when opi-hub has not said so by then, the answer says the last lines may not
+be read yet. The next `opi_rtt_read` gets them when opi-hub was only late, for example with a long backlog on a slow
+probe. On a halted core opi-hub tries each block address it knows once. When none has a block, for example at a halt
+before the firmware has set up RTT, or after a failed read, it reads no more until the core runs or `opi_rtt_read` names a new `control_block`.
+When a channel some client asked for is not in the image, the answer says this too, although the other channels may be
+read to the end. When a read fails in that wait, `ended_by` says so instead. When something else runs the core again in
+that wait, the answer still gives the halt seen first. In both cases, with no text the failure is the answer.
+When the hub knows no block address to try after a reset or flash, RTT waits until
 the core runs. Its status and RTT reads, and
 the unsubscribe of a block change, end as `opi_debug_wait_halt`'s do; the run is never dropped.
 

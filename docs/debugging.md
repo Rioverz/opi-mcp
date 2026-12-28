@@ -19,19 +19,19 @@ Read this page for their exact timing and what they leave behind. RTT text waits
 
 ## opi_debug_wait_halt
 
-`opi_debug_wait_halt` asks opi-hub for the session's status every 100 ms until the run state is not `running` or
-`recovering`, or `timeout_ms` has passed. The 100 ms is the same value as the hub's poll; it is not measured in
-opi-mcp. It returns `halted` (true when
-the run state is `halted`) and the last `status`, with its `stop_reason`. A timeout, a locked-up core, a
-detached session or a run state this build does not know returns `halted` false; none of them is an
-error. The longest wait, 60,000 ms, is a chosen bound. Every status read ends by `timeout_ms`, but gets at
+`opi_debug_wait_halt` asks opi-hub for the session's status every 100 ms until the run state is not `running`,
+`unknown` (opi-hub has not read it yet) or `recovering`, or `timeout_ms` has passed. The 100 ms is the same value as
+the hub's poll; it is not measured in opi-mcp. It returns `halted` (true when
+the run state is `halted`) and the last `status`, with its `stop_reason`. A timeout, a locked-up core or a
+detached session returns `halted` false. `halted` is null when the core's state is not known: `unknown`, or a run state
+this build does not know. None of them is an error. The longest wait, 60,000 ms, is a chosen bound. Every status read ends by `timeout_ms`, but gets at
 least 1 s from when the hub connection is up, so a short wait still hears a working hub. The reads and
 waits of the session pick of a call with no `session_id` are in that window, and one not ended by then
 answers the timeout error. A call with no connection connects first, outside that window: up to 5 s for
 TCP, 2 s for TLS and the upgrade on each of at most two tries, up to 22 s for the hub's first answer, then up to
 22 s each for the status and the subscribe.
-A read still unanswered then is dropped, not completed: with a status in hand the call returns `halted`
-false and that status; with none it returns an error that names `timeout_ms`. With a `timeout_ms` of 1000 or more, the last status is read at most one poll before the end, so
+A read still unanswered then is dropped, not completed: with a status in hand the call returns that status,
+with `halted` as above; with none it returns an error that names `timeout_ms`. With a `timeout_ms` of 1000 or more, the last status is read at most one poll before the end, so
 a halt in the last 100 ms can read as a timeout.
 
 ## opi_debug_stop_reason
@@ -43,7 +43,7 @@ main+0x14`. With `elf` (the ELF you flashed) it adds `function`, the function sy
 `offset` into it, or `function` null when none holds it; when several function names share the range,
 as startup handler aliases do, `function` is the first by name and `aliases` lists the others. With
 `registers` true it adds `registers`, every core register the hub lists, name to 0x hex, leaving out
-those the core cannot read. Any other run state reads no register: `halted` is false and `summary`
+those the core cannot read. Any other run state reads no register: `halted` is false, or null when the core's state is not known, and `summary`
 names the state and the next step (`opi_debug_halt` when running, `opi_session_attach` when detached, call again when
 recovering). When locked up the step is `opi_debug_halt`, then `opi_debug_stack_trace`; if that has no frames, call
 this tool with `registers` true. The ELF is read and checked before anything is sent to the hub.
@@ -102,8 +102,8 @@ counter that wraps past its width is not handled. It works in three phases:
 
 - start: one status read. A halted core whose word is already there ends the call with `overshot`
   true and nothing sent; one short of it goes straight to the fine phase; otherwise one run. A running
-  core is not sent a run. A recovering core is waited out like a running one, with no run sent; any
-  other run state ends the call;
+  core is not sent a run. A recovering core, or one in state `unknown`, is waited out with no run sent and no
+  word read until its state is there; any other run state ends the call;
 - coarse: with no breakpoint set, it reads the status and the word every 100 ms and estimates the
   rate from the last two reads. It halts the core when the word is close to the value (1 short, before a
   rate is known): within one poll plus its two reads at that rate, as measured in this call, and at least
@@ -114,7 +114,7 @@ counter that wraps past its width is not handled. It works in three phases:
   hit; a halt for another reason ends the call.
 
 It returns `met`, `overshot`, `hits`, `word` (the last value read, in hex at the width), `halted`
-and the last `status`. A timeout returns `met` false; the core can be running or halted then, `halted` says which it was at the last read. Its status and word
+and the last `status`. A timeout returns `met` false; the core can be running or halted then, `halted` says which it was at the last read, or null when the core's state is not known. Its status and word
 reads end as `opi_debug_wait_halt`'s do (by `timeout_ms`, at least 1 s). A start status still unanswered then
 is the same timeout error. A later dropped read returns `met` false with the last word read, and the call reads
 the status once more for its answer, after it cleared its breakpoint; that read gets 1 s of its own. When it
@@ -124,8 +124,8 @@ up to two hub call time limits after the end of its reads (`timeout_ms`, at leas
 the fine phase set is cleared when the call ends, also one the agent had set at that address before;
 after a hub failure while the connection is up, one clear is tried; it is left when the call is
 cancelled or the hub connection is lost (`opi_breakpoint_clear` removes it). When opi-hub refuses the
-breakpoint, a core that was running before the call halted it is run again, unless that halt found it at a breakpoint;
-any other is left halted. The error's
+breakpoint, a core that was running or in state `unknown` before the call halted it is run again, unless that halt
+found it at a breakpoint; any other is left halted. The error's
 `message` then says what one more status read shows (`target halted`, `target running`, or `target state not known`
 when that read fails), after `this call ran the target` when it had run a halted one; its `next_step` is the one of the refusal, unless a read of the target must come first.
 When the connection is lost or the effect of the refused change is not known, nothing more is sent. An error
@@ -153,15 +153,15 @@ no overshoot). The longer lead of a slow link has not been checked on a board.
 stopped. Give `symbol`, a function name looked up in `elf` (the ELF you flashed), or `address`, not both;
 a name with no function symbol, or one at two addresses (two static functions of the same name), is a
 bad argument; for a name at two addresses it names the addresses to pass instead. The ELF and the name are checked before anything
-is sent to the hub. The call reads the status once: a halted core goes on; a running one is halted
-first; any other run state returns that state's `opi_debug_stop_reason` reply with `reached` false and
-nothing sent. It then sets a hardware breakpoint at the address, runs, polls the status every 100 ms
+is sent to the hub. The call reads the status once: a halted core goes on; one that is running or
+in state `unknown` is halted first; any other run state returns that state's `opi_debug_stop_reason` reply with
+`reached` false and nothing sent. It then sets a hardware breakpoint at the address, runs, polls the status every 100 ms
 until the core stops or `timeout_ms` ends, and clears the breakpoint, also one the agent had set at that
 address before. A core already halted at the address goes round once. A halt returns `reached` (the pc
 is the address) and the `opi_debug_stop_reason` fields for it, with `function` and `offset` when `elf` is
 given. An odd address counts as reached at the even pc below it (an Arm Thumb address, as `nm`
-prints it). A timeout returns `halted` false, `reached` false and a `summary` naming the next step; the
-target was running at the last read. It can reach the breakpoint just before that is cleared, so read the state
+prints it). A timeout returns `halted` false, or null when the core's state is not known, `reached` false and
+a `summary` naming the next step; unless `halted` is null, the target was running at the last read. It can reach the breakpoint just before that is cleared, so read the state
 before you resume it. When a status read after the run is cut, the call reads the status once more after the
 clear, with 1 s of its own; if that fails too, `halted` is null: the state is not known. When `timeout_ms`
 ends before the run, nothing is run and the target is left halted; the call halts a running target first.

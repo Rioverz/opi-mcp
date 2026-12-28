@@ -12,7 +12,7 @@ use common::{
     assert_refusal_with_core, attached, call_until, cancel_in_the_status_after_the_halt, client,
     commands, count, dead_url, elf_bench, firmware, id, log_lines, once_free, outside_elf, refused,
     refused_breakpoint, send_into_the_status_after_the_halt, session_status_of,
-    take_every_breakpoint, until_logged, until_statuses, url,
+    take_every_breakpoint, until_logged, url,
 };
 use opi_protocol::ForceApproval;
 use opi_symbols::test_elf::TestElf;
@@ -502,8 +502,8 @@ async fn a_stop_found_at_the_halt_of_the_call_ends_it() {
             .mcp
             .ok("opi_debug_run", json!({"session_id": session}))
             .await;
-        // The late answer to the halt leaves time to arm the reason
-        frames.hold_once("debug.halt", &session, HOLD_CHANGE);
+        // The halt is answered once the reason is armed
+        frames.gate_once("debug.halt", &session);
         let mark = frames.mark();
         let call = bench
             .mcp
@@ -517,6 +517,7 @@ async fn a_stop_found_at_the_halt_of_the_call_ends_it() {
             member,
             json!(value),
         );
+        frames.open_gate();
         let ran = bench.mcp.call_answer(call, "opi_debug_run_to").await;
         assert!(!ran.is_error(), "{value}: {}", ran.0);
         let ran = ran.json();
@@ -540,7 +541,8 @@ const AT_BREAKPOINT: &str =
 
 /// Running core that reads as stopped for the reason once the call halts it
 ///
-/// Returns the bench, its frames and session, the mark and the call
+/// Returns the bench, its frames and session, the mark and the call, whose
+/// halt is answered at `open_gate`
 async fn stop_at_the_halt(
     reason: &str,
     every_unit_taken: bool,
@@ -554,7 +556,7 @@ async fn stop_at_the_halt(
         .mcp
         .ok("opi_debug_run", json!({"session_id": session}))
         .await;
-    frames.hold_once("debug.halt", &session, HOLD_CHANGE);
+    frames.gate_once("debug.halt", &session);
     let mark = frames.mark();
     let call = bench
         .mcp
@@ -574,6 +576,7 @@ async fn stop_at_the_halt(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_breakpoint_found_at_the_halt_of_the_call_goes_on() {
     let (mut bench, frames, _, mark, call) = stop_at_the_halt("breakpoint", false).await;
+    frames.open_gate();
     let ran = bench.mcp.call_answer(call, "opi_debug_run_to").await;
     assert!(!ran.is_error(), "{}", ran.0);
     let sent = frames.since(mark);
@@ -593,6 +596,7 @@ async fn a_breakpoint_found_at_the_halt_of_the_call_goes_on() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_breakpoint_leaves_a_core_found_at_a_breakpoint_halted_and_says_so() {
     let (mut bench, frames, session, mark, call) = stop_at_the_halt("breakpoint", true).await;
+    frames.open_gate();
     let ran = bench.mcp.call_answer(call, "opi_debug_run_to").await;
     assert!(ran.is_error(), "{}", ran.0);
     let message = ran.json()["message"].clone();
@@ -615,9 +619,12 @@ async fn a_failure_after_a_stop_found_at_the_halt_names_that_stop() {
     ] {
         let (mut bench, frames, session, mark, call) = stop_at_the_halt(reason, false).await;
         if reason == "breakpoint" {
+            frames.gate_once("debug.run", &session);
+            frames.open_gate();
             frames.until_sent(mark, "debug.run").await;
         }
         frames.rewrite_on(refused, &session, "session_id", json!(id(UNKNOWN)));
+        frames.open_gate();
         let ran = bench.mcp.call_answer(call, "opi_debug_run_to").await;
         assert!(ran.is_error(), "{reason}: {}", ran.0);
         let error = ran.json();
@@ -953,16 +960,12 @@ async fn a_held_status_ends_with_the_timeout_answer_and_one_clear() {
 async fn a_status_cut_in_the_wait_is_read_again_for_the_answer() {
     let (bench, frames) = ElfBench::held(&HITS).await;
     let (mut bench, session) = bench.halted().await;
-    frames.hold_after("session.status", &session, 1, HOLD_LONG);
-    let mark = frames.mark();
-    let call = bench
-        .mcp
-        .send_call("opi_debug_run_to", run_to_main(&session, READ_WAIT_MS))
-        .await;
     // Only the first status of the wait is held, the core halts at it
-    until_statuses(&frames, mark, 2).await;
-    frames.release();
-    let ran = bench.mcp.call_answer(call, "opi_debug_run_to").await;
+    frames.hold_once_after("session.status", &session, 1, HOLD_LONG);
+    let ran = bench
+        .mcp
+        .call("opi_debug_run_to", run_to_main(&session, READ_WAIT_MS))
+        .await;
     assert!(!ran.is_error(), "{}", ran.0);
     let ran = ran.json();
     assert_eq!(ran["halted"], true, "{ran}");
@@ -974,16 +977,12 @@ async fn a_status_cut_in_the_wait_is_read_again_for_the_answer() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_status_cut_in_the_wait_and_read_again_as_running_says_so() {
     let (mut bench, frames, session) = ElfBench::held_halted().await;
-    frames.hold_after("session.status", &session, 1, HOLD_LONG);
-    let mark = frames.mark();
-    let call = bench
-        .mcp
-        .send_call("opi_debug_run_to", run_to_main(&session, READ_WAIT_MS))
-        .await;
     // Only the first status of the wait is held, the next reads running
-    until_statuses(&frames, mark, 2).await;
-    frames.release();
-    let ran = bench.mcp.call_answer(call, "opi_debug_run_to").await;
+    frames.hold_once_after("session.status", &session, 1, HOLD_LONG);
+    let ran = bench
+        .mcp
+        .call("opi_debug_run_to", run_to_main(&session, READ_WAIT_MS))
+        .await;
     assert!(!ran.is_error(), "{}", ran.0);
     let ran = ran.json();
     assert_eq!(ran["halted"], false, "{ran}");

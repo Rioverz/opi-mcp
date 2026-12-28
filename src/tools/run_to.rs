@@ -22,7 +22,7 @@ use crate::failure::{Failure, nothing_run};
 use crate::hub::Hub;
 use crate::progress::Progress;
 use crate::reads::ReadFolders;
-use crate::state::state_step;
+use crate::state::{self, state_step};
 
 /// Progress message of the run to a location
 const RUN_TO_WAIT: &str = "running to the location";
@@ -171,25 +171,27 @@ impl RunTo<'_> {
         let (start, resume) = match start.run_state {
             RunState::Halted => (start, false),
             // Halted first: a set on a running RISC-V core is not shown to work
-            RunState::Running => match halt(self.hub, &self.poll, self.session_id).await? {
-                ControlFlow::Continue(halted) => (halted, true),
-                ControlFlow::Break(stopped) => {
-                    let info = self.stop_info(&stopped).await;
-                    let Some(did) = self.poll.did_before(&stopped) else {
-                        return info;
-                    };
-                    return match info {
-                        Ok(mut reply) => {
-                            add_to_summary(&mut reply, &format!("; {did}"));
-                            Ok(reply)
-                        }
-                        Err(Stop::Failed(failure)) => {
-                            Err(Stop::Failed(failure.with_core(did.to_owned())))
-                        }
-                        Err(stop) => Err(stop),
-                    };
+            RunState::Running | RunState::NotRead => {
+                match halt(self.hub, &self.poll, self.session_id).await? {
+                    ControlFlow::Continue(halted) => (halted, true),
+                    ControlFlow::Break(stopped) => {
+                        let info = self.stop_info(&stopped).await;
+                        let Some(did) = self.poll.did_before(&stopped) else {
+                            return info;
+                        };
+                        return match info {
+                            Ok(mut reply) => {
+                                add_to_summary(&mut reply, &format!("; {did}"));
+                                Ok(reply)
+                            }
+                            Err(Stop::Failed(failure)) => {
+                                Err(Stop::Failed(failure.with_core(did.to_owned())))
+                            }
+                            Err(stop) => Err(stop),
+                        };
+                    }
                 }
-            },
+            }
             RunState::Recovering
             | RunState::Detached
             | RunState::LockedUp
@@ -301,7 +303,8 @@ fn timed_out_reply(last: Option<&SessionStatus>, timeout_ms: u64) -> Map<String,
     let mut reply = Map::new();
     reply.insert(
         "halted".into(),
-        last.map_or(Value::Null, |_| Value::Bool(false)),
+        last.and_then(|status| state::halted(&status.run_state))
+            .into(),
     );
     reply.insert("reached".into(), Value::Bool(false));
     reply.insert(

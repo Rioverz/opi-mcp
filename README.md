@@ -146,8 +146,11 @@ OPI.
 - The tool hints (read-only, destructive) are advice to your client. The server enforces only `--read-only`, the
   `--allow-read` folders and the failed-check guard.
 - An agent that can edit this server's configuration and restart it can lift every limit above. Do not give it that.
-- `opi_debug_run_to_text` can miss the last lines printed before a breakpoint stop. After a `raw` or `hex` image, or an
-  ELF without `_SEGGER_RTT`, `opi_flash_and_run` can return the old image's text
+- `opi_debug_run_to_text` waits up to 1.5 s after a halt for the last lines, less when `timeout_ms` ends first. When
+  opi-hub has not said by then that it read them all, the answer says some may be missing. Call `opi_rtt_read` for
+  them; when it gives nothing, there may be none, or opi-hub reads them only once the core runs.
+  After a `raw` or `hex` image, or an ELF without
+  `_SEGGER_RTT`, `opi_flash_and_run` can return the old image's text
   ([opi_flash_and_run](https://github.com/Rioverz/opi-mcp/blob/main/docs/tools.md#opi_flash_and_run)).
 - JTAG is tested on Arm Cortex-M4 (STM32F446, at 1 MHz) and Cortex-M7 (STM32H743, at 1, 4 and
   12 MHz) with our in-house CMSIS-DAP probe. No commercial probe has been tested on JTAG yet.

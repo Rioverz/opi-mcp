@@ -69,8 +69,9 @@ fn probe(probe: &ProbeIdentity) -> Value {
         "selector": probe.selector,
         "serial": probe.serial,
         "kind": probe.kind,
-        "connection_state": probe.connection_state,
-        "target_voltage_mv": probe.target_voltage_mv,
+        "session_id": probe.session_id,
+        "attaching": probe.attaching,
+        "access": probe.access,
     }))
 }
 
