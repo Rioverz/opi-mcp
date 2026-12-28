@@ -5,8 +5,9 @@ mod common;
 use std::path::Path;
 
 use common::{
-    FLASH, Mcp, NOTHING_SENT, SECOND_REGION_BASE, TARGET, ToolResult, attached, commands, flash_on,
-    hub, logging_hub, merged, raw_image, relay_bench, scenario_chip, url, user_file_hub,
+    FLASH, Mcp, NOTHING_SENT, SECOND_REGION_BASE, SHORT_WAIT_MS, TARGET, ToolResult,
+    assert_argument_refused, attached, commands, flash_on, hub, logging_hub, merged, raw_image,
+    relay_bench, scenario_chip, url, user_file_hub,
 };
 use opi_hub::HubServerTask;
 use opi_protocol::ErrorCode;
@@ -269,6 +270,53 @@ async fn an_erase_first_flash_sends_flash_erase_with_the_status_token_then_the_p
     assert!(token.get("identity_unverified").is_none(), "{token}");
     assert_eq!(answer["erased"], true, "{answer}");
     assert_eq!(answer["outcome"], "verified", "{answer}");
+}
+
+/// The erase comes before the program, so the hub's refusal is too late
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_raw_image_without_a_base_address_is_refused_before_the_erase() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_hub, frames, mut mcp) = relay_bench(hub(&["success"]).await, |url| {
+        Mcp::reading(url, &[dir.path()])
+    })
+    .await;
+    let session = attached(&mut mcp, json!({})).await;
+    let mut arguments = flash_on(json!(session), &raw_image(dir.path()), None);
+    arguments["erase"] = json!(true);
+    arguments.as_object_mut().unwrap().remove("base_address");
+    for tool in ["opi_flash_program", "opi_flash_and_run"] {
+        if tool == "opi_flash_and_run" {
+            arguments["timeout_ms"] = json!(SHORT_WAIT_MS);
+        }
+        let mark = frames.mark();
+        let refused = mcp.call(tool, arguments.clone()).await;
+        assert_argument_refused(&refused, "base_address");
+        assert_eq!(
+            refused.json()["message"],
+            format!("argument `base_address`: a raw image needs base_address{NOTHING_SENT}")
+        );
+        assert_eq!(frames.since(mark), [""; 0], "{tool}");
+    }
+    assert!(mcp.close().await.success());
+}
+
+/// An ELF holds its own addresses, so only its content is refused here
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_elf_needs_no_base_address() {
+    let dir = tempfile::tempdir().unwrap();
+    let elf = dir.path().join("image.elf");
+    std::fs::write(&elf, [0x5a_u8; 64]).unwrap();
+    let hub = hub(&["success"]).await;
+    let mut mcp = Mcp::reading(&url(&hub), &[dir.path()]);
+    mcp.initialize().await;
+    let session = attached(&mut mcp, json!({})).await;
+    let mut arguments = flash_on(json!(session), &elf, None);
+    arguments["format"] = json!("elf");
+    arguments.as_object_mut().unwrap().remove("base_address");
+    let refused = mcp.call("opi_flash_program", arguments).await;
+    let message = path_failure(&refused);
+    assert!(message.contains("not an elf image"), "{message}");
+    assert!(mcp.close().await.success());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

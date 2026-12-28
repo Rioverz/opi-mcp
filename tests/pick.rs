@@ -209,7 +209,7 @@ async fn someone_elses_session_reads_but_does_not_change() {
     assert_eq!(candidates[0]["session_id"], session, "{failure}");
     assert_eq!(candidates[0]["controller"], "other", "{failure}");
     assert_eq!(candidates[1]["selector"], PROBE, "{failure}");
-    assert_ne!(candidates[1]["connection_state"], "available", "{failure}");
+    assert_eq!(candidates[1]["session_id"], session, "{failure}");
     other.close().await;
     assert!(mcp.close().await.success());
 }
@@ -247,7 +247,8 @@ async fn a_change_stops_at_another_clients_session_and_attaches_no_free_probe() 
         assert_eq!(candidates[0]["controller"], "other", "{failure}");
         assert_eq!(candidates[1]["selector"], probes[0], "{failure}");
         assert_eq!(candidates[2]["selector"], probes[1], "{failure}");
-        assert_eq!(candidates[2]["connection_state"], "available", "{failure}");
+        assert!(candidates[2]["session_id"].is_null(), "{failure}");
+        assert_eq!(candidates[2]["attaching"], false, "{failure}");
     }
 
     // A read still runs on the session another client controls

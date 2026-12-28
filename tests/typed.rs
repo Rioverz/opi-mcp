@@ -436,7 +436,7 @@ async fn each_fixed_shape_failure_fits_the_schema_a_client_checks_it_against() {
 
     // No opi-hub listens, so every call fails to connect
     let on = |extra: Value| merged(json!({"session_id": UNKNOWN}), &extra);
-    for tool in TYPED_TOOLS {
+    let calls = TYPED_TOOLS.map(|tool| {
         let arguments = match tool {
             "opi_target_list" | "opi_events_read" => json!({}),
             "opi_register_read" => on(json!({"name": "pc"})),
@@ -447,6 +447,11 @@ async fn each_fixed_shape_failure_fits_the_schema_a_client_checks_it_against() {
             "opi_rtt_read" | "opi_semihosting_read" => on(json!({"timeout_ms": SHORT_WAIT_MS})),
             _ => on(json!({})),
         };
+        (tool, arguments)
+    });
+    let no_session = ["opi_rtt_read", "opi_semihosting_read"]
+        .map(|tool| (tool, json!({"timeout_ms": SHORT_WAIT_MS})));
+    for (tool, arguments) in calls.into_iter().chain(no_session) {
         let result = mcp.call(tool, arguments).await;
         assert!(schemas[tool].is_some(), "{tool} has no outputSchema");
         assert_error_form_of(tool, schemas[tool].as_ref(), &result);

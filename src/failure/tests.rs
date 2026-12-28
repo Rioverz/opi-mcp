@@ -1,8 +1,9 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use opi_client::{AccessError, ClientError, UnsafeReason};
+use opi_client::{AccessError, ClientError};
+use opi_crash::private::{EntryReason, Place, Refusal};
 use opi_protocol::{ErrorCode, HubStopCause, RpcErrorData, StopAuthority, StopCaller};
 use serde_json::{Value, json};
 
@@ -57,6 +58,19 @@ pub(crate) fn refusal(code: ErrorCode, data: Option<Value>) -> Failure {
     })
 }
 
+/// File mode other accounts can write with
+const WRITABLE: u32 = 0o666;
+
+/// Refusal of a file by the check of the opi-hub key
+fn refused_entry(path: &Path, reason: EntryReason) -> Refusal {
+    Refusal {
+        place: Place::Entry,
+        kind: None,
+        path: path.to_owned(),
+        reason,
+    }
+}
+
 /// One hub key refusal of each kind, with the action its view takes
 fn access_refusals() -> [(AccessError, &'static str); 12] {
     let path = PathBuf::from("/run/opi/hub.key");
@@ -72,10 +86,7 @@ fn access_refusals() -> [(AccessError, &'static str); 12] {
             "fix_setup",
         ),
         (
-            AccessError::Unsafe {
-                path: path.clone(),
-                reason: UnsafeReason::WritableByOther,
-            },
+            AccessError::Unsafe(refused_entry(&path, EntryReason::Rights(WRITABLE))),
             "fix_setup",
         ),
         (
@@ -100,10 +111,7 @@ fn access_refusals() -> [(AccessError, &'static str); 12] {
             "fix_setup",
         ),
         (
-            AccessError::NamedUnsafe {
-                path: path.clone(),
-                reason: UnsafeReason::WritableByOther,
-            },
+            AccessError::NamedUnsafe(refused_entry(&path, EntryReason::Rights(WRITABLE))),
             "fix_setup",
         ),
         (

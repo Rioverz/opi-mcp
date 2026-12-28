@@ -6,13 +6,13 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use common::{
-    GATHER_END, HOLD_CHANGE, HOLD_LONG, IDLE_MS, LONG_WAIT_MS, MAX_TEXT_BYTES, Mcp, NEVER,
-    NOTHING_SENT, QUIET, READ_END_BOUND, READ_FLOOR_MS, Rig, SHORT_WAIT_MS, TICKS,
-    assert_receipt_refused, attached, cancel_already_held, cancel_in_the_hold, commands, count,
-    dead_url, drained, flash_on, held_bench_with, hub, log_lines, merged,
-    next_read_on_time_and_no_answer, pick_held_by_a_write, raw_image, refused, rtt_rig_reading,
-    scenario_chip, send_into_the_hold, tool_named, unanswered, unpicked, until_logged, url,
-    without,
+    FAST_TICK, GATHER_END, HOLD_CHANGE, HOLD_LONG, IDLE_MS, LONG_WAIT_MS, MAX_TEXT_BYTES, Mcp,
+    NEVER, NEVER_TICK, NOTHING_SENT, QUIET, READ_END_BOUND, READ_FLOOR_MS, Rig, SHORT_WAIT_MS,
+    TICKS, assert_receipt_refused, attached, cancel_already_held, cancel_in_the_hold, commands,
+    count, dead_url, drained, flash_on, held_bench_with, hub, log_lines, merged,
+    next_read_on_time_and_no_answer, pick_held_by_a_write, raw_image, refused, rtt_rig_polled,
+    rtt_rig_reading, rtt_rig_ticking, scenario_chip, send_into_the_hold, tool_named, unanswered,
+    unpicked, until_logged, url, without,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -202,6 +202,77 @@ async fn an_old_epochs_text_never_matches() {
     assert!(rig.mcp.close().await.success());
 }
 
+/// The text came before the core stopped by itself, in one read
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_text_seen_on_a_core_that_then_stopped_is_not_called_running() {
+    let (dir, path) = image();
+    // opi-hub has the text and the halt before the server asks status
+    let args = ["rtt", "--self-halt", "breakpoint"];
+    let mut rig = rtt_rig_ticking(&args, &[dir.path()], FAST_TICK).await;
+    let reply = rig
+        .mcp
+        .ok(
+            "opi_flash_and_run",
+            arguments(&rig.session, &path, &json!({"text": "tick 1"})),
+        )
+        .await;
+    assert_eq!(reply["found"], true, "{reply}");
+    assert_eq!(
+        reply["summary"],
+        "flashed 64 bytes, verified; \"tick 1\" seen; target halted: opi_debug_stop_reason says \
+         why"
+    );
+    assert!(rig.mcp.close().await.success());
+}
+
+/// The core stopped before its text reached opi-hub: the server sees the
+/// halt first, and the text read after it is still the answer
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_text_read_after_the_halt_was_seen_is_still_found() {
+    let (dir, path) = image();
+    // The server's own status takes the halt, opi-hub drains a tick later
+    let args = ["rtt", "--self-halt", "breakpoint"];
+    let (_log, mut rig) = rtt_rig_polled(&args, &[dir.path()]).await;
+    let reply = rig
+        .mcp
+        .ok(
+            "opi_flash_and_run",
+            arguments(&rig.session, &path, &json!({"text": "tick 1"})),
+        )
+        .await;
+    assert_eq!(reply["found"], true, "{reply}");
+    assert_eq!(reply["text"], "tick 0\ntick 1\n", "{reply}");
+    assert_eq!(
+        reply["summary"],
+        "flashed 64 bytes, verified; \"tick 1\" seen; halted (breakpoint) at 0x00000000"
+    );
+    assert!(rig.mcp.close().await.success());
+}
+
+/// opi-hub never says it read the text printed before the halt: the
+/// halt is answered and says so
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_halt_whose_text_opi_hub_never_read_says_so() {
+    let (dir, path) = image();
+    let args = ["rtt", "--self-halt", "breakpoint"];
+    let mut rig = rtt_rig_ticking(&args, &[dir.path()], NEVER_TICK).await;
+    let reply = rig
+        .mcp
+        .ok(
+            "opi_flash_and_run",
+            arguments(&rig.session, &path, &json!({"text": "tick 1"})),
+        )
+        .await;
+    assert_eq!(reply["found"], false, "{reply}");
+    assert_eq!(
+        reply["summary"],
+        "flashed 64 bytes, verified; halted (breakpoint) at 0x00000000; opi-hub has not said that \
+         it read all text printed before the halt: opi_rtt_read on the same channel gives any \
+         later lines"
+    );
+    assert!(rig.mcp.close().await.success());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_found_with_halt_halts_right_after_the_matching_read() {
     let (dir, path) = image();
@@ -287,6 +358,54 @@ async fn a_breakpoint_stop_before_the_text_answers_with_the_stop() {
         summary.starts_with("flashed 64 bytes, verified; halted (breakpoint) at 0x"),
         "{reply}"
     );
+    assert!(rig.mcp.close().await.success());
+}
+
+/// The last lines come in a later read after the halt
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_text_among_the_last_lines_before_a_halt_is_found() {
+    let (dir, path) = image();
+    let mut rig = rig(&["rtt-flood", "--self-halt", "breakpoint"], dir.path()).await;
+    let last = json!({"read_halt_seq": 7, "text": format!("{NEVER}\n")});
+    rig.frames
+        .answer_after_stop(&rig.session, &[json!({}), last]);
+    let reply = rig
+        .mcp
+        .ok(
+            "opi_flash_and_run",
+            arguments(&rig.session, &path, &json!({"text": NEVER})),
+        )
+        .await;
+    assert_eq!(reply["found"], true, "{reply}");
+    assert_eq!(reply["stop_reason"], "breakpoint", "{reply}");
+    assert!(rig.mcp.close().await.success());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_pc_read_after_the_stop_keeps_the_text_and_the_flash() {
+    let (dir, path) = image();
+    // The core halts only once a read took text, so the pc is read after text
+    let args = [
+        "rtt-flood",
+        "--self-halt",
+        "breakpoint",
+        "--self-halt-after-text",
+    ];
+    let mut rig = rig(&args, dir.path()).await;
+    rig.frames.refuse_a_pc_read(&rig.session);
+    let reply = rig
+        .mcp
+        .ok(
+            "opi_flash_and_run",
+            arguments(&rig.session, &path, &json!({"text": NEVER})),
+        )
+        .await;
+    assert_eq!(reply["found"], false, "{reply}");
+    assert_eq!(reply["halted"], true, "{reply}");
+    assert_eq!(reply["stop_reason"], "breakpoint", "{reply}");
+    assert_ne!(reply["text"], "", "{reply}");
+    assert!(reply["ended_by"].is_string(), "{reply}");
+    assert_eq!(reply["flash"]["outcome"], "verified", "{reply}");
     assert!(rig.mcp.close().await.success());
 }
 

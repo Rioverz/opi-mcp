@@ -18,15 +18,16 @@ fn session(text: &str, run_state: &str, controller: Option<&str>) -> SessionStat
     session_status(text, run_state, controller, &Value::Null)
 }
 
-fn probe(selector: &str, connection_state: &str) -> ProbeIdentity {
+/// Listed probe this user may open, held by a session or not
+fn probe(selector: &str, session: Option<&str>) -> ProbeIdentity {
     serde_json::from_value(json!({
         "selector": selector,
         "serial": "S1",
         "firmware_version": null,
-        "board_revision": null,
         "kind": "other",
-        "connection_state": connection_state,
-        "target_voltage_mv": null,
+        "session_id": session,
+        "attaching": false,
+        "access": "allowed",
     }))
     .unwrap()
 }
@@ -153,7 +154,7 @@ fn several_open_sessions_are_a_choice() {
 
 #[test]
 fn the_one_available_probe_is_attached() {
-    let probes = [probe("a", "in_use"), probe("b", "available")];
+    let probes = [probe("a", Some(FIRST)), probe("b", None)];
     assert_eq!(from_probes(&probes), Ok("b".to_owned()));
 }
 
@@ -166,17 +167,44 @@ fn no_probe_listed_is_a_choice_saying_so() {
 
 #[test]
 fn a_probe_not_available_is_not_taken() {
-    let choice = from_probes(&[probe("a", "in_use")]).unwrap_err();
+    let choice = from_probes(&[probe("a", Some(FIRST))]).unwrap_err();
     assert_eq!(choice.found, "1 probe listed, none free");
     assert_eq!(
         choice.candidates,
-        vec![json!({"selector": "a", "serial": "S1", "connection_state": "in_use"})]
+        vec![json!({"selector": "a", "serial": "S1", "session_id": FIRST,
+            "attaching": false, "access": "allowed"})]
     );
 }
 
 #[test]
+fn a_probe_with_an_attach_under_way_or_no_access_is_not_taken() {
+    let mut attaching = probe("a", None);
+    attaching.attaching = true;
+    let mut denied = probe("b", None);
+    denied.access = serde_json::from_value(json!("denied")).unwrap();
+    let choice = from_probes(&[attaching, denied]).unwrap_err();
+    assert_eq!(choice.found, "2 probes listed, none free");
+    assert_eq!(choice.candidates[0]["attaching"], true);
+    assert_eq!(choice.candidates[1]["access"], "denied");
+}
+
+#[test]
+fn a_probe_that_cannot_be_opened_is_never_the_one_probe_taken() {
+    let mut attaching = probe("a", None);
+    attaching.attaching = true;
+    let mut denied = probe("b", None);
+    denied.access = serde_json::from_value(json!("denied")).unwrap();
+    for closed in [attaching, denied] {
+        let alone = from_probes(std::slice::from_ref(&closed)).unwrap_err();
+        assert_eq!(alone.found, "1 probe listed, none free");
+        let beside = from_probes(&[closed, probe("c", None)]);
+        assert_eq!(beside, Ok("c".to_owned()));
+    }
+}
+
+#[test]
 fn two_available_probes_are_a_choice() {
-    let probes = [probe("a", "available"), probe("b", "available")];
+    let probes = [probe("a", None), probe("b", None)];
     let choice = from_probes(&probes).unwrap_err();
     assert_eq!(choice.found, "2 probes listed, 2 free");
     assert_eq!(choice.candidates.len(), 2);
@@ -190,7 +218,7 @@ fn controlled_sessions_come_first_in_the_choice_with_their_holder() {
     ];
     let controlled = controlled(&sessions);
     assert_eq!(controlled.len(), 1);
-    let choice = listed(&controlled, &[], &[probe("a", "in_use")]);
+    let choice = listed(&controlled, &[], &[probe("a", Some(FIRST))]);
     assert_eq!(
         choice.found,
         "1 session is held by another client and 1 probe listed, none free"
@@ -204,7 +232,7 @@ fn controlled_sessions_come_first_in_the_choice_with_their_holder() {
 fn a_change_stops_at_another_clients_session_beside_one_free_probe() {
     let sessions = [session(FIRST, "running", Some("gdb"))];
     let controlled = from_listed(true, &sessions).unwrap_err();
-    let probes = [probe("a", "in_use"), probe("b", "available")];
+    let probes = [probe("a", Some(FIRST)), probe("b", None)];
     let choice = stopped(&controlled, &sessions, &probes);
     assert_eq!(
         choice.found,

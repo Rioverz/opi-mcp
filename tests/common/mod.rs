@@ -32,7 +32,7 @@ pub use typed::{
 #[allow(unused_imports)]
 pub use wait::{CLOSE_BOUND, POLL, until_closed};
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Output, Stdio};
@@ -105,6 +105,20 @@ pub const STT_FUNC: u8 = 2;
 pub const TEXT: u16 = 1;
 /// Server's status poll, `HALT_POLL` in src/tools.rs
 pub const HALT_POLL: Duration = Duration::from_millis(100);
+/// opi-hub poll well inside the server's first status poll: the text
+/// a self-halt follows is in opi-hub before the server asks status
+pub const FAST_TICK: Duration = Duration::from_millis(10);
+/// opi-hub poll after the server's first status poll, inside its wait for
+/// the last text after a halt: the server's own status takes the
+/// self-halt, the text comes later
+pub const SLOW_TICK: Duration = Duration::from_secs(1);
+/// Longest time at `SLOW_TICK` from a session's opening to opi-hub's first
+/// status command to it: a tick to list the session, a tick to start its
+/// poll, a tick more on a halted core (its first poll only starts the
+/// halted interval), and a tick of margin
+pub const SLOW_FIRST_POLL_BOUND: Duration = Duration::from_secs(4);
+/// opi-hub poll no test reaches: opi-hub never reads the text on its own
+pub const NEVER_TICK: Duration = Duration::from_mins(1);
 /// Time a cancelled call must stay quiet
 pub const QUIET: Duration = Duration::from_millis(500);
 /// Hold longer than any bound below
@@ -270,6 +284,13 @@ pub async fn tuned_hub(
 
 /// opi-hub that polls status, so it drains RTT, scenario first
 pub async fn rtt_hub(args: &[&str]) -> HubServerTask {
+    rtt_hub_ticking(args, STATUS_POLL_INTERVAL).await
+}
+
+/// RTT opi-hub as above whose status poll runs every tick
+///
+/// The poll both drains RTT and takes a scripted self-halt
+pub async fn rtt_hub_ticking(args: &[&str], tick: Duration) -> HubServerTask {
     HubServer::for_test(
         EndpointConfig::exact("127.0.0.1:0".parse().unwrap()).unwrap(),
         OriginPolicy::default(),
@@ -281,7 +302,7 @@ pub async fn rtt_hub(args: &[&str]) -> HubServerTask {
         ),
     )
     .unwrap()
-    .poll_status(STATUS_POLL_INTERVAL)
+    .poll_status(tick)
     .spawn()
     .await
     .unwrap()
@@ -356,9 +377,17 @@ impl HeldFlashHub {
 
 /// RTT opi-hub, status poll on, args plus a command log in a new folder
 pub async fn logged_rtt_hub(args: &[&str]) -> (TempDir, PathBuf, HubServerTask) {
+    logged_rtt_hub_ticking(args, STATUS_POLL_INTERVAL).await
+}
+
+/// Logged RTT opi-hub as above whose status poll runs every tick
+async fn logged_rtt_hub_ticking(
+    args: &[&str],
+    tick: Duration,
+) -> (TempDir, PathBuf, HubServerTask) {
     let (dir, log, args) = with_command_log(args);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let hub = rtt_hub(&args).await;
+    let hub = rtt_hub_ticking(&args, tick).await;
     (dir, log, hub)
 }
 
@@ -807,6 +836,20 @@ struct Answer {
     value: Value,
 }
 
+/// Result members of the `rtt.read` replies after a stop, one set each
+///
+/// A wait for text reads with a hub wait, its first read after a stop with none
+#[derive(Debug)]
+struct AfterStop {
+    session: String,
+    waited: bool,
+    stopped: bool,
+    replies: VecDeque<Value>,
+    /// Sets for the reads after the first one after the stop with text
+    after_text: VecDeque<Value>,
+    texted: bool,
+}
+
 /// Message of a read whose connection was lost, nothing in it to do again
 pub const READ_LOST: &str = "the connection to opi-hub was lost during a read";
 
@@ -818,6 +861,7 @@ pub struct Frames {
     drops: Arc<Mutex<Vec<(String, String)>>>, // Method and session, each cuts once
     rewrites: Arc<Mutex<Vec<Rewrite>>>,
     answers: Arc<Mutex<Vec<Answer>>>,
+    after_stop: Arc<Mutex<Option<AfterStop>>>,
     notices: Arc<Mutex<Option<Duration>>>, // Hold of every hub notification
     senders: Senders,
     sent: Arc<Mutex<Vec<(String, Value)>>>, // Request methods and params in arrival order
@@ -833,6 +877,7 @@ struct FramePipe {
     drops: Arc<Mutex<Vec<(String, String)>>>,
     rewrites: Arc<Mutex<Vec<Rewrite>>>,
     answers: Arc<Mutex<Vec<Answer>>>,
+    after_stop: Arc<Mutex<Option<AfterStop>>>,
     notices: Arc<Mutex<Option<Duration>>>,
     senders: Senders,
     sent: Arc<Mutex<Vec<(String, Value)>>>,
@@ -891,6 +936,34 @@ impl FramePipe {
         })
     }
 
+    /// Members for the reply, when the read comes after the stop
+    ///
+    ///   return: None to cut the connection
+    fn after_stop(&self, request: &Value) -> Option<Vec<(String, Value)>> {
+        let mut armed = self.after_stop.lock().unwrap();
+        let Some(armed) = armed.as_mut() else {
+            return Some(Vec::new());
+        };
+        let params = &request["params"];
+        if request["method"] != "rtt.read" || params["session_id"] != armed.session.as_str() {
+            return Some(Vec::new());
+        }
+        let waits = params["wait_ms"].as_u64().unwrap_or(0) > 0;
+        armed.stopped |= armed.waited && !waits;
+        armed.waited |= waits;
+        if !armed.stopped {
+            return Some(Vec::new());
+        }
+        let mut members = vec![("read_halt_seq".to_owned(), Value::Null)];
+        let after_text = armed.texted.then(|| armed.after_text.pop_front()).flatten();
+        match after_text.or_else(|| armed.replies.pop_front()) {
+            Some(Value::Object(set)) => members.extend(set),
+            Some(_) => return None,
+            None => {}
+        }
+        Some(members)
+    }
+
     /// Delay of the matching armed hold, if it holds this request
     fn delay(&self, request: &Value) -> Option<Duration> {
         let mut holds = self.holds.lock().unwrap();
@@ -922,6 +995,7 @@ impl Frames {
         let drops = Arc::new(Mutex::new(Vec::new()));
         let rewrites = Arc::new(Mutex::new(Vec::new()));
         let answers = Arc::new(Mutex::new(Vec::new()));
+        let after_stop = Arc::new(Mutex::new(None));
         let notices = Arc::new(Mutex::new(None));
         let senders = Arc::new(Mutex::new(Vec::new()));
         let sent = Arc::new(Mutex::new(Vec::new()));
@@ -932,6 +1006,7 @@ impl Frames {
             drops: Arc::clone(&drops),
             rewrites: Arc::clone(&rewrites),
             answers: Arc::clone(&answers),
+            after_stop: Arc::clone(&after_stop),
             notices: Arc::clone(&notices),
             senders: Arc::clone(&senders),
             sent: Arc::clone(&sent),
@@ -943,6 +1018,7 @@ impl Frames {
             drops,
             rewrites,
             answers,
+            after_stop,
             notices,
             senders,
             sent,
@@ -1115,6 +1191,34 @@ impl Frames {
         });
     }
 
+    /// Give the reads of session after the next stop these result members,
+    /// one set for each read in turn, null cuts the connection at that read
+    ///
+    /// opi-hub's own `read_halt_seq` is taken out of all of them
+    pub fn answer_after_stop(&self, session: &str, replies: &[Value]) {
+        *self.after_stop.lock().unwrap() = Some(AfterStop {
+            session: session.to_owned(),
+            waited: false,
+            stopped: false,
+            replies: replies.iter().cloned().collect(),
+            after_text: VecDeque::new(),
+            texted: false,
+        });
+    }
+
+    /// As `answer_after_stop` with no set, then these sets for the reads
+    /// that follow the first read after the stop whose reply has text
+    pub fn answer_after_text(&self, session: &str, replies: &[Value]) {
+        *self.after_stop.lock().unwrap() = Some(AfterStop {
+            session: session.to_owned(),
+            waited: false,
+            stopped: false,
+            replies: VecDeque::new(),
+            after_text: replies.iter().cloned().collect(),
+            texted: false,
+        });
+    }
+
     /// Arm an answer as `answer_with` does, in place of any armed answer
     /// to the same method, session and address
     pub fn answer_instead(
@@ -1181,6 +1285,17 @@ fn still_open(pipes: &Mutex<JoinSet<()>>) -> usize {
     pipes.len()
 }
 
+/// A read after the stop (its halt taken out) that brought text arms the after-text replies
+fn mark_texted(after_stop: &Mutex<Option<AfterStop>>, stopped: bool, result: &Value) {
+    let text = result["text"].as_str();
+    if stopped
+        && text.is_some_and(|text| !text.is_empty())
+        && let Some(armed) = after_stop.lock().unwrap().as_mut()
+    {
+        armed.texted = true;
+    }
+}
+
 /// Forward whole frames both ways, replies to held requests sent late
 async fn frame_pipe<S: AsyncRead + AsyncWrite + Unpin>(near: WebSocketStream<S>, pipe: FramePipe) {
     let Ok(far) = dial_hub_key(&pipe.hub.url, &pipe.hub.key_file).await else {
@@ -1194,9 +1309,10 @@ async fn frame_pipe<S: AsyncRead + AsyncWrite + Unpin>(near: WebSocketStream<S>,
     let delays = Arc::new(Mutex::new(HashMap::<String, Duration>::new()));
     let marked = Arc::clone(&delays);
     // Answered request id to the result member and its value
-    let answered = Arc::new(Mutex::new(HashMap::<String, (String, Value)>::new()));
+    let answered = Arc::new(Mutex::new(HashMap::<String, Vec<(String, Value)>>::new()));
     let to_answer = Arc::clone(&answered);
     let notices = Arc::clone(&pipe.notices);
+    let after_stop = Arc::clone(&pipe.after_stop);
     let up = async move {
         while let Some(Ok(mut message)) = near_read.next().await {
             if let Message::Text(text) = &message
@@ -1217,8 +1333,12 @@ async fn frame_pipe<S: AsyncRead + AsyncWrite + Unpin>(near: WebSocketStream<S>,
                     message = Message::Text(request.to_string().into());
                 }
                 let id = request["id"].to_string();
-                if let Some(answer) = pipe.answer(&request) {
-                    to_answer.lock().unwrap().insert(id.clone(), answer);
+                let Some(mut members) = pipe.after_stop(&request) else {
+                    break;
+                };
+                members.extend(pipe.answer(&request));
+                if !members.is_empty() {
+                    to_answer.lock().unwrap().insert(id.clone(), members);
                 }
                 if let Some(delay) = pipe.delay(&request) {
                     marked.lock().unwrap().insert(id, delay);
@@ -1235,11 +1355,14 @@ async fn frame_pipe<S: AsyncRead + AsyncWrite + Unpin>(near: WebSocketStream<S>,
         while let Some(Ok(mut message)) = far_read.next().await {
             if let Message::Text(text) = &message
                 && let Ok(mut reply) = serde_json::from_str::<Value>(text.as_str())
-                && let Some((member, value)) =
-                    answered.lock().unwrap().remove(&reply["id"].to_string())
+                && let Some(members) = answered.lock().unwrap().remove(&reply["id"].to_string())
                 && reply["result"].is_object()
             {
-                reply["result"][member.as_str()] = value;
+                let stopped = members.iter().any(|(member, _)| member == "read_halt_seq");
+                for (member, value) in members {
+                    reply["result"][member.as_str()] = value;
+                }
+                mark_texted(&after_stop, stopped, &reply["result"]);
                 message = Message::Text(reply.to_string().into());
             }
             let delay =
@@ -1414,19 +1537,65 @@ pub async fn rtt_rig(args: &[&str]) -> Rig {
 
 /// RTT rig whose server reads files inside the folders
 pub async fn rtt_rig_reading(args: &[&str], folders: &[&Path]) -> Rig {
-    let mut rig = rtt_rig_unattached(args, folders).await;
+    rtt_rig_ticking(args, folders, STATUS_POLL_INTERVAL).await
+}
+
+/// RTT rig as above whose opi-hub polls status every tick
+pub async fn rtt_rig_ticking(args: &[&str], folders: &[&Path], tick: Duration) -> Rig {
+    let mut rig = rtt_rig_launched(args, tick, |url| launch_reading(url, folders)).await;
     rig.session = attached(&mut rig.mcp, json!({})).await;
     rig
 }
 
+/// RTT rig at `SLOW_TICK` whose session opi-hub already polls every tick:
+/// returns once the worker logged a status command stamped after the
+/// attach answered, which only opi-hub's poll sends while the test waits
+pub async fn rtt_rig_polled(args: &[&str], folders: &[&Path]) -> (TempDir, Rig) {
+    let (dir, log, mut args) = with_command_log(args);
+    args.push("--log-times".to_owned());
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let rig = rtt_rig_ticking(&args, folders, SLOW_TICK).await;
+    let attached = unix_ms();
+    let start = std::time::Instant::now();
+    loop {
+        let lines = log_lines(&log);
+        let polled = lines.iter().any(|line| {
+            line.rsplit_once(" @").is_some_and(|(command, ms)| {
+                command == "status" && ms.parse::<u128>().is_ok_and(|ms| ms > attached)
+            })
+        });
+        if polled {
+            return (dir, rig);
+        }
+        assert!(
+            start.elapsed() < SLOW_FIRST_POLL_BOUND,
+            "no opi-hub status poll of the session in {SLOW_FIRST_POLL_BOUND:?}: {lines:?}"
+        );
+        tokio::time::sleep(POLL).await;
+    }
+}
+
+/// Wall time in ms, the clock of the scripted worker's --log-times stamps
+fn unix_ms() -> u128 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis()
+}
+
+/// Server on url that reads files inside the folders, if any
+fn launch_reading(url: &str, folders: &[&Path]) -> Mcp {
+    if folders.is_empty() {
+        Mcp::at(url)
+    } else {
+        Mcp::reading(url, folders)
+    }
+}
+
 /// RTT rig as above with no session attached, session left empty
 pub async fn rtt_rig_unattached(args: &[&str], folders: &[&Path]) -> Rig {
-    rtt_rig_launched(args, |url| {
-        if folders.is_empty() {
-            Mcp::at(url)
-        } else {
-            Mcp::reading(url, folders)
-        }
+    rtt_rig_launched(args, STATUS_POLL_INTERVAL, |url| {
+        launch_reading(url, folders)
     })
     .await
 }
@@ -1434,14 +1603,17 @@ pub async fn rtt_rig_unattached(args: &[&str], folders: &[&Path]) -> Rig {
 /// RTT rig, attached, whose server reads the folders and takes each
 /// pair after --accept-failed-checks
 pub async fn rtt_rig_accepting(args: &[&str], folders: &[&Path], pairs: &[&str]) -> Rig {
-    let mut rig = rtt_rig_launched(args, |url| Mcp::accepting(url, folders, pairs)).await;
+    let mut rig = rtt_rig_launched(args, STATUS_POLL_INTERVAL, |url| {
+        Mcp::accepting(url, folders, pairs)
+    })
+    .await;
     rig.session = attached(&mut rig.mcp, json!({})).await;
     rig
 }
 
 /// RTT rig with the server launch starts on the relay URL, no session
-async fn rtt_rig_launched(args: &[&str], launch: impl FnOnce(&str) -> Mcp) -> Rig {
-    let (dir, log, hub) = logged_rtt_hub(args).await;
+async fn rtt_rig_launched(args: &[&str], tick: Duration, launch: impl FnOnce(&str) -> Mcp) -> Rig {
+    let (dir, log, hub) = logged_rtt_hub_ticking(args, tick).await;
     let (hub, frames, mcp) = relay_bench(hub, launch).await;
     Rig {
         _dir: dir,
@@ -2424,8 +2596,9 @@ pub fn short_probes(whole: &Value) -> Value {
                     "selector",
                     "serial",
                     "kind",
-                    "connection_state",
-                    "target_voltage_mv",
+                    "session_id",
+                    "attaching",
+                    "access",
                 ],
             )
         })

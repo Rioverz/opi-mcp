@@ -62,6 +62,8 @@ struct FlashRunArgs {
 }
 
 /// Tool schema, the members and required ones of the flash part first
+///
+/// Without `reset`: the image has to run for its RTT text
 pub(super) fn schema() -> Arc<JsonObject> {
     let flash = schema_of::<FlashArgs>();
     let mut merged = (*schema_of::<FlashRunArgs>()).clone();
@@ -71,7 +73,10 @@ pub(super) fn schema() -> Arc<JsonObject> {
     ] {
         let mut members = part.clone();
         match (&mut members, merged.get(key)) {
-            (Value::Object(members), Some(Value::Object(own))) => members.extend(own.clone()),
+            (Value::Object(members), Some(Value::Object(own))) => {
+                members.remove("reset");
+                members.extend(own.clone());
+            }
             (Value::Array(members), Some(Value::Array(own))) => members.extend(own.clone()),
             _ => {}
         }

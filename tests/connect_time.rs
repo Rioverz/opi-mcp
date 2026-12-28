@@ -354,6 +354,39 @@ async fn a_run_to_text_that_loses_the_hub_answers_the_text_it_read() {
     assert!(bench.mcp.close().await.success());
 }
 
+// The hub goes between two reads for the last lines of a halted target
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_hub_lost_after_the_halt_answers_the_text_and_the_halt() {
+    // Long enough to close the door before the target runs
+    const RUN_HELD: Duration = Duration::from_millis(500);
+    let script = ["rtt-flood", "--self-halt", "breakpoint"];
+    let mut bench = Bench::served(&script, Mcp::at).await;
+    let session = bench.session.as_str().unwrap().to_owned();
+    bench
+        .frames
+        .answer_after_stop(&session, &[json!({}), Value::Null]);
+    bench.frames.hold_once("debug.run", &session, RUN_HELD);
+    let mark = bench.frames.mark();
+    let arguments = bench.until_never(LONG_READ_MS);
+    let call = bench
+        .mcp
+        .send_call("opi_debug_run_to_text", arguments)
+        .await;
+    bench.frames.until_sent_times(mark, "debug.run", 1).await;
+    bench.door.gone.store(true, Ordering::SeqCst);
+    let result = bench.mcp.call_answer(call, "opi_debug_run_to_text").await;
+    let answer = result.json();
+    assert!(!result.is_error(), "{answer}");
+    assert_ne!(answer["text"], "", "{answer}");
+    assert_eq!(answer["halted"], true, "{answer}");
+    let ended_by = answer["ended_by"].as_str().unwrap_or_default();
+    assert!(ended_by.contains("cannot connect to opi-hub"), "{answer}");
+    let summary = answer["summary"].as_str().unwrap();
+    let halted = "; target halted: opi_debug_stop_reason says why";
+    assert!(summary.ends_with(halted), "{answer}");
+    assert!(bench.mcp.close().await.success());
+}
+
 // The session stays reachable, only the read's own connect finds no hub
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_run_to_text_whose_first_connect_finds_no_hub_answers_the_connect_failure() {

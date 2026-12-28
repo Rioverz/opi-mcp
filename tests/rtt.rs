@@ -174,6 +174,28 @@ async fn from_and_max_bytes_pick_what_a_read_gives_and_the_cursor_follows() {
     assert!(mcp.close().await.success());
 }
 
+// Raw bytes come with a character split between two reads broken in the text
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_read_for_text_asks_for_raw_bytes() {
+    let mut rig = rtt_rig(&["rtt"]).await;
+    let session = rig.session.clone();
+    let quick = json!({"session_id": session, "timeout_ms": 300, "idle_ms": 100});
+    let until = json!({"session_id": session, "text": "never printed", "timeout_ms": 300});
+    for (tool, arguments) in [("opi_rtt_read", quick), ("opi_debug_run_to_text", until)] {
+        let mark = rig.frames.mark();
+        rig.mcp.ok(tool, arguments).await;
+        let reads = rig.frames.params_since(mark, "rtt.read");
+        assert!(!reads.is_empty(), "{tool}");
+        for read in reads {
+            assert!(
+                matches!(read["raw"].as_bool(), None | Some(false)),
+                "{tool}: {read}"
+            );
+        }
+    }
+    assert!(rig.mcp.close().await.success());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_waiting_read_leaves_the_shared_connection_free() {
     let hub = rtt_hub(&["rtt"]).await;

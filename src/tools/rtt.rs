@@ -228,6 +228,8 @@ impl Gathered {
             epoch,
             stopped,
             attached,
+            read_halt_seq: _,
+            data: _,
         } = reply;
         // Text never spans an epoch or a gap, the next call reads this reply
         if !self.text.is_empty() && (self.epoch != Some(epoch) || lost > 0) {
@@ -516,6 +518,7 @@ pub(super) async fn gather_from(
             max_bytes: plan.max_bytes,
             wait_ms: plan.wait,
             idle_ms: plan.idle,
+            raw: false,
         };
         let failure = match reading.read(hub, params, &mut cut, cancel).await {
             Ok(Some(reply)) => {
@@ -577,6 +580,8 @@ pub(crate) fn reply(text: &str, next: u64, lost: u64, epoch: u64, stopped: RttSt
         epoch,
         stopped: stopped.into(),
         attached: true,
+        read_halt_seq: None,
+        data: None,
     }
 }
 

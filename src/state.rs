@@ -24,6 +24,17 @@ impl fmt::Display for StateStep {
     }
 }
 
+/// Whether the core is halted, None when its state is not known
+pub fn halted(state: &RunState) -> Option<bool> {
+    match state {
+        RunState::Halted => Some(true),
+        RunState::Running | RunState::LockedUp | RunState::Detached | RunState::Recovering => {
+            Some(false)
+        }
+        RunState::NotRead | RunState::Unknown(_) => None,
+    }
+}
+
 /// Words and next step for the last state read, None when not known
 ///
 ///   `reads_text`: the call reads RTT text, a running core can give more
@@ -43,6 +54,11 @@ pub fn state_step(read: Option<&RunState>, reads_text: bool) -> StateStep {
         ),
         Some(RunState::Detached) => ("detached", "opi_session_attach"),
         Some(RunState::Recovering) => ("recovering", "opi_debug_stop_reason shortly"),
+        // Another status read alone can say the same again
+        Some(RunState::NotRead) => (
+            "state not known",
+            "opi_debug_halt if a halted core is fine, then opi_debug_stop_reason",
+        ),
         Some(RunState::Unknown(_)) | None => ("state not known", "opi_debug_stop_reason"),
     };
     StateStep { words, step }

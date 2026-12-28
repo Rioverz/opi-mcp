@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use opi_client::{ClientError, Event, ProgramOptions, Session};
-use opi_protocol::{FlashOutcome, FlashRegion, FlashResult, Lenient, SessionId};
+use opi_protocol::{FlashOutcome, FlashRegion, FlashResult, ImageFormat, Lenient, SessionId};
 use rmcp::model::JsonObject;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
@@ -52,10 +52,25 @@ pub(super) async fn flash_program(
 }
 
 /// Image file of a flash, read inside the allowed folders
+///
+/// A raw image without a base address and sections to skip in an image
+/// that has none are refused before anything is sent
 pub(super) async fn read_image(
     folders: &ReadFolders,
     args: &FlashArgs,
 ) -> Result<Vec<u8>, Failure> {
+    if args.format == ImageFormat::Raw && args.base_address.is_none() {
+        return Err(Failure::argument(
+            "base_address",
+            "a raw image needs base_address",
+        ));
+    }
+    if args.format != ImageFormat::Elf && !args.skip_sections.is_empty() {
+        return Err(Failure::argument(
+            "skip_sections",
+            "only an elf image has sections",
+        ));
+    }
     folders
         .read(&args.path, FileKind::Image(args.format))
         .await
@@ -128,7 +143,12 @@ pub(super) async fn program(
                 let options = ProgramOptions {
                     verify,
                     restore_unwritten,
+                    preverify: args.preverify.then_some(true),
+                    disable_double_buffering: args.disable_double_buffering.then_some(true),
+                    skip_sections: args.skip_sections.clone(),
+                    reset: args.reset,
                     accept_failed_checks: acceptance,
+                    ..ProgramOptions::default()
                 };
                 let program = async |session: Session<'_>| {
                     session
