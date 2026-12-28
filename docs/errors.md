@@ -16,9 +16,9 @@ How a failed tool call looks and what an agent should do next. Read this page wh
 A failed tool is an error result (`isError: true`) whose `structuredContent` is a JSON object and whose
 text is the same JSON. An opi-hub refusal keeps the hub's `code`, `message` and `data` as sent and adds
 the error view: `reason`, `action`,
-`target_state_uncertain` and `origin`, taken from `data`, null when absent. The hub's detail text, when it sent one, is
+`target_state_uncertain` and `origin`, taken from `data`, null when absent or unreadable. The hub's detail text, when it sent one, is
 in `data.detail` and is not repeated at the top level; `data` itself can be null. The hub's error table lists each reason's `data` members. A hub error whose
-`data` does not read, or lacks `action` or `target_state_uncertain`, reads `action` `stop` with
+`data` is not an object, or whose `action` or `target_state_uncertain` is absent or unreadable, reads `action` `stop` with
 `target_state_uncertain` true; an action word this server does not know reads `stop`, the word kept in
 `data`. A flash whose readback differs, or whose outcome this server does not know, is an error result
 with a `message` and the hub's result in `result`. A bad argument is an error result naming it, and
@@ -73,7 +73,8 @@ change whose outcome is unknown blocks the next change of the target until a rea
 
 A `note` takes the place of `next_step` on some failures (both only after a finished flash, below, or after a run, above), among them: a refusal of a session this
 server took control of before a lost connection, a refusal of a session this server no longer holds (the
-next call without `session_id` picks again), and a refused attach of a call that named no session. Each
+next call without `session_id` picks again), and a refused attach of a call that named no session, when its
+reason is `not_detected`. Each
 keeps the refusal's view. A call whose hub reply does not read is not sent again and the connection stays;
 the message names the method.
 
@@ -83,13 +84,13 @@ the refusal's reason where the table names one, whatever its `action`, except af
 | `action` | `next_step`, in short |
 |---|---|
 | `retry` | call the same tool again |
-| `retry_later` | call the same tool again in a moment |
+| `retry_later` | call the same tool again in a moment; `probe_releasing`: the last session's worker on this probe is still stopping, call the same tool again in a few seconds |
 | `check_target` | `opi_debug_stop_reason` reads the target's state before the next change |
 | `acquire_control` | `opi_session_acquire` acquires control; `opi_session_list` shows who holds it |
 | `reattach` | `opi_session_attach`, or a call without `session_id` |
 | `replug_probe` | a person replugs the probe, `opi_probe_list` shows it, then `opi_session_attach` |
 | `fix_request` | change the call as the message says; `unknown_session`: call the same tool again without `session_id` (a new session is fine), or one from `opi_session_list` if it needs one; ask first only before a write, flash or reset; `probe_in_session`: `opi_session_list` shows the session, `opi_session_acquire` takes control; `breakpoint_not_set`: nothing was cleared, `opi_breakpoint_set` makes one; `rtt_channel_missing`: call again with a channel the firmware has; `rtt_not_subscribed`: call the same tool again; `core_not_halted` from `opi_register_read` or a step: `opi_debug_halt`, then call again; `no_debug_info` from `opi_debug_stack_trace`: call it again with `elf`, the ELF you flashed; semihosting off for the session: `opi_session_detach` (this ends the session for every client), then `opi_session_attach` with `semihosting` true, then `opi_debug_reset` |
-| `fix_setup` | a person changes the hub's or this server's setup |
+| `fix_setup` | a person changes the hub's or this server's setup; `busy_device`: a person closes the other program that has the probe open, or gives this user access to it (`opi doctor` shows missing access on Linux, not the other program), then call the same tool again |
 | `confirm` | a person starts this server with `--accept-failed-checks` for this probe and chip, or fixes the target |
 | `stop` | a person reads the message before more calls |
 

@@ -297,9 +297,10 @@ impl Pick<'_> {
     }
 }
 
-/// A hub refusal of the attach gets the note, other failures stay as is
+/// Note on a hub refusal of the attach that naming a target can solve
 fn no_target_named(failure: Failure) -> Failure {
-    if matches!(failure, Failure::Client(ClientError::Hub { .. })) {
+    if matches!(failure, Failure::Client(ClientError::Hub { .. })) && failure.target_name_can_help()
+    {
         failure.noted(NO_TARGET_NAMED)
     } else {
         failure

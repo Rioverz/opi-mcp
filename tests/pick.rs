@@ -374,7 +374,7 @@ async fn a_second_call_waits_for_the_first_attach() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_refused_attach_keeps_the_hub_answer_and_says_no_target_was_named() {
+async fn a_refused_attach_keeps_the_hub_answer_and_its_own_step() {
     let (hub, _frames, mut mcp) = held_bench(&["attach-locked"]).await;
     let other = other(&hub).await;
     let probe = &selectors(&other).await[0];
@@ -388,12 +388,9 @@ async fn a_refused_attach_keeps_the_hub_answer_and_says_no_target_was_named() {
     let failure = refused.json();
     assert_eq!(failure["code"], code.code(), "{failure}");
     assert_eq!(failure["data"], json!(data), "{failure}");
-    assert!(
-        failure["note"]
-            .as_str()
-            .is_some_and(|note| note.contains("left the target to opi-hub")),
-        "{failure}"
-    );
+    // A locked chip is no detection failure, so naming a target would not help
+    assert!(failure.get("note").is_none(), "{failure}");
+    assert!(failure["next_step"].is_string(), "{failure}");
     assert!(sessions(&mut mcp).await.is_empty());
     assert!(mcp.close().await.success());
 }

@@ -2,7 +2,7 @@
 
 use opi_client::{AccessError, ClientError};
 use opi_protocol::{
-    ErrorAction, ErrorCode, HubStateReason, Lenient, Method, RpcErrorData, RunState,
+    DetectionWord, ErrorAction, ErrorCode, HubStateReason, Lenient, Method, RpcErrorData, RunState,
     WorkerErrorCode,
 };
 use rmcp::model::CallToolResult;
@@ -159,12 +159,21 @@ const SEMIHOSTING_STEP: &str = "semihosting is set when a session starts: opi_se
      then opi_debug_reset";
 
 /// Step of a hub refusal by its reason, before the step of the action
-const REASON_STEPS: [(HubStateReason, &str); 4] = [
+const REASON_STEPS: [(HubStateReason, &str); 5] = [
     (HubStateReason::ProbeInSession, IN_SESSION_STEP),
     (HubStateReason::BreakpointNotSet, NO_BREAKPOINT_STEP),
     (HubStateReason::RttChannelMissing, NO_CHANNEL_STEP),
     (HubStateReason::RttNotSubscribed, RESUBSCRIBE_STEP),
+    (HubStateReason::ProbeReleasing, RELEASING_STEP),
 ];
+
+/// Step of a busy probe: another program has it, or no access
+const BUSY_DEVICE_STEP: &str = "a person closes the other program that uses the probe, or gives \
+     this user access (on Linux `opi doctor` shows missing access); then call the same tool again";
+
+/// Step of a probe whose last session's worker is still stopping
+const RELEASING_STEP: &str = "the last session's worker on this probe is still stopping: call the same tool again in a \
+     few seconds";
 
 /// Message end of a failure after this call halted the core
 const HALTED_AFTER_MATCH: &str = "; but this call halted the core after the match";
@@ -384,6 +393,12 @@ impl Failure {
             .to_owned()
     }
 
+    /// Whether an attach refused this way can work once the call names a target
+    pub fn target_name_can_help(&self) -> bool {
+        matches!(self.inner(), Self::Client(error)
+            if coded(error, DetectionWord::NotDetected.as_str()))
+    }
+
     /// Connection to opi-hub lost, stopped or not made again
     pub fn disconnected(&self) -> bool {
         matches!(
@@ -407,8 +422,8 @@ impl Failure {
                 raw_data,
             }) => {
                 let data = match (data, raw_data) {
-                    (Some(data), _) => json!(data),
-                    (None, Some(raw)) => raw.clone(),
+                    (_, Some(raw)) => raw.clone(),
+                    (Some(data), None) => json!(data),
                     (None, None) => Value::Null,
                 };
                 json!({"code": code.code(), "message": message, "data": data})
@@ -927,6 +942,10 @@ fn reason_step_of(failure: &Failure) -> Option<&'static str> {
     let Failure::Client(error) = failure else {
         return None;
     };
+    // A setup word, not one of the reasons in the table
+    if coded(error, "busy_device") {
+        return Some(BUSY_DEVICE_STEP);
+    }
     REASON_STEPS
         .iter()
         .find(|(reason, _)| coded(error, reason.as_str()))
