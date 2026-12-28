@@ -167,7 +167,7 @@ OPI.
 
 ## Build from source and test
 
-The Rust toolchain is pinned in `rust-toolchain.toml` (1.95.0). The tests run a real hub in the test process with a
+The Rust toolchain is pinned in `rust-toolchain.toml` (1.96.0). The tests run a real hub in the test process with a
 scripted worker: build `opi-scripted-worker` from the opi-hub commit pinned in `Cargo.toml` and point
 `OPI_SCRIPTED_WORKER` at it.
 
