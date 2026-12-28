@@ -6,11 +6,11 @@ use std::path::Path;
 use std::time::Duration;
 
 use common::{
-    BLOCK_A, BLOCK_B, GATHER_END, GATHER_END_BOUND, HELD_READ_MS, HOLD_CHANGE, HOLD_LONG,
-    LONG_WAIT_MS, Mcp, PROBE, Relay, SHORT_WAIT_MS, TARGET, TICKS, UNKNOWN, WAITING, attached,
-    block_a_read, block_a_then_held_unsubscribe, cancel_in_the_hold, client, commands, count,
-    drained, id, logged_rtt_hub, merged, pick_held_by_a_write, picking, rtt_hub, rtt_rig, status,
-    unanswered, unowned_session, until_closed, url,
+    BLOCK_A, BLOCK_B, Frames, GATHER_END, GATHER_END_BOUND, HELD_READ_MS, HOLD_CHANGE, HOLD_LONG,
+    LONG_WAIT_MS, Mcp, PROBE, QUIET, Relay, SHORT_WAIT_MS, TARGET, TICKS, UNKNOWN, WAITING,
+    attached, block_a_read, block_a_then_held_unsubscribe, client, commands, count, drained, id,
+    logged_rtt_hub, merged, pick_gated_by_a_write, picking, read_block_a, rtt_hub, rtt_rig,
+    send_into_the_hold, status, unanswered, unowned_session, until_closed, url,
 };
 use opi_client::Client;
 use opi_protocol::{
@@ -199,17 +199,19 @@ async fn no_read_for_text_asks_for_raw_bytes() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_waiting_read_leaves_the_shared_connection_free() {
     let hub = rtt_hub(&["rtt"]).await;
-    let mut mcp = server(&url(&hub)).await;
+    let frames = Frames::to(&hub).await;
+    let mut mcp = server(&frames.url()).await;
     let session = attached(&mut mcp, json!({})).await;
     drained(&mut mcp, &session).await;
 
+    let mark = frames.mark();
     let waiting = mcp
         .send_call(
             "opi_rtt_read",
             read_args(&session, &json!({"timeout_ms": 3000})),
         )
         .await;
-    tokio::time::sleep(WAITING).await;
+    frames.until_sent(mark, "rtt.read").await;
     let started = Instant::now();
     let status = mcp.send_call("opi_hub_status", json!({})).await;
     let answer = mcp.call_answer(status, "opi_hub_status").await;
@@ -229,17 +231,19 @@ async fn a_waiting_read_leaves_the_shared_connection_free() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_second_read_of_the_same_channel_waits_its_turn_within_its_own_bound() {
     let hub = rtt_hub(&["rtt"]).await;
-    let mut mcp = server(&url(&hub)).await;
+    let frames = Frames::to(&hub).await;
+    let mut mcp = server(&frames.url()).await;
     let session = attached(&mut mcp, json!({})).await;
     drained(&mut mcp, &session).await;
 
+    let mark = frames.mark();
     let first = mcp
         .send_call(
             "opi_rtt_read",
             read_args(&session, &json!({"timeout_ms": HELD_READ_MS})),
         )
         .await;
-    tokio::time::sleep(WAITING).await;
+    frames.until_sent(mark, "rtt.read").await;
     let started = Instant::now();
     let second = mcp
         .send_call(
@@ -268,17 +272,19 @@ async fn a_second_read_of_the_same_channel_waits_its_turn_within_its_own_bound()
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_queued_read_counts_its_wait_for_the_reader_in_its_timeout() {
     let hub = rtt_hub(&["rtt"]).await;
-    let mut mcp = server(&url(&hub)).await;
+    let frames = Frames::to(&hub).await;
+    let mut mcp = server(&frames.url()).await;
     let session = attached(&mut mcp, json!({})).await;
     drained(&mut mcp, &session).await;
 
+    let mark = frames.mark();
     let first = mcp
         .send_call(
             "opi_rtt_read",
             read_args(&session, &json!({"timeout_ms": 1000})),
         )
         .await;
-    tokio::time::sleep(WAITING).await;
+    frames.until_sent(mark, "rtt.read").await;
     let started = Instant::now();
     let second = mcp
         .send_call(
@@ -385,17 +391,19 @@ async fn an_ordinary_refusal_of_a_read_keeps_the_reader_and_its_subscription() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cancelled_waiting_read_frees_the_reader_and_the_next_read_is_on_time() {
     let hub = rtt_hub(&["rtt"]).await;
-    let mut mcp = server(&url(&hub)).await;
+    let frames = Frames::to(&hub).await;
+    let mut mcp = server(&frames.url()).await;
     let session = attached(&mut mcp, json!({})).await;
     drained(&mut mcp, &session).await;
 
+    let mark = frames.mark();
     let waiting = mcp
         .send_call(
             "opi_rtt_read",
             read_args(&session, &json!({"timeout_ms": 9000})),
         )
         .await;
-    tokio::time::sleep(WAITING).await;
+    frames.until_sent(mark, "rtt.read").await;
     let started = Instant::now();
     mcp.cancel(waiting).await;
     let next = read(&mut mcp, &session, &again()).await;
@@ -409,11 +417,11 @@ async fn a_cancelled_waiting_read_frees_the_reader_and_the_next_read_is_on_time(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cancelled_read_queued_behind_another_never_takes_the_reader() {
     let hub = rtt_hub(&["rtt"]).await;
-    let relay = Relay::to(&hub).await;
-    let mut mcp = server(&relay.url()).await;
+    let frames = Frames::to(&hub).await;
+    let mut mcp = server(&frames.url()).await;
     let session = attached(&mut mcp, json!({})).await;
     drained(&mut mcp, &session).await;
-    let before = relay.accepted();
+    let mark = frames.mark();
 
     let first = mcp
         .send_call(
@@ -421,7 +429,7 @@ async fn a_cancelled_read_queued_behind_another_never_takes_the_reader() {
             read_args(&session, &json!({"timeout_ms": HELD_READ_MS})),
         )
         .await;
-    tokio::time::sleep(WAITING).await;
+    frames.until_sent(mark, "rtt.read").await;
     let queued = mcp
         .send_call(
             "opi_rtt_read",
@@ -443,8 +451,8 @@ async fn a_cancelled_read_queued_behind_another_never_takes_the_reader() {
     assert_eq!(next["text"], TICKS, "{next}");
     assert!(took < NEXT_BOUND, "next read took {took:?}");
     unanswered(&mut mcp, queued, "opi_rtt_read").await;
-    // Nothing closed: the reader connection is the same one
-    assert_eq!(relay.accepted(), before);
+    // Nothing closed: a new reader connection would subscribe
+    assert_eq!(count(&frames.since(mark), "rtt.subscribe"), 0);
     assert!(mcp.close().await.success());
 }
 
@@ -844,21 +852,28 @@ async fn a_first_subscribe_held_through_the_search_answers_a_timeout_naming_cont
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cancel_in_the_held_unsubscribe_of_a_new_block_frees_the_reader() {
     let mut rig = rtt_rig(&["rtt"]).await;
-    let first = block_a_then_held_unsubscribe(&mut rig).await;
+    let first = read_block_a(&mut rig).await;
     assert_eq!(first["text"], TICKS, "{first}");
-    let held = Instant::now();
+    rig.frames.gate_once("rtt.unsubscribe", &rig.session);
     let arguments = read_args(
         &rig.session,
         &json!({"control_block": BLOCK_B, "timeout_ms": 9000}),
     );
-    let waiting = cancel_in_the_hold(&mut rig, "opi_rtt_read", arguments, "rtt.unsubscribe").await;
+    let (_, waiting) =
+        send_into_the_hold(&mut rig, "opi_rtt_read", arguments, "rtt.unsubscribe").await;
+    let after = rig.frames.mark();
+    rig.mcp.cancel(waiting).await;
+    tokio::time::sleep(QUIET).await;
+    let sent = rig.frames.since(after);
+    assert!(sent.is_empty(), "sent after the cancel: {sent:?}");
 
-    // A call left in the unsubscribe would hold the reader to the hold end
+    // A call left in the unsubscribe would hold the reader until the gate opens
     let next = read(&mut rig.mcp, &rig.session, &again()).await;
     assert_eq!(next["text"], TICKS, "{next}");
-    assert!(held.elapsed() < HOLD_LONG, "{:?}", held.elapsed());
+    let sent = rig.frames.since(after);
+    assert_eq!(count(&sent, "rtt.unsubscribe"), 0, "{sent:?}");
+    rig.frames.open_gate();
     unanswered(&mut rig.mcp, waiting, "opi_rtt_read").await;
-    rig.frames.release();
     assert!(rig.mcp.close().await.success());
 }
 
@@ -919,14 +934,15 @@ async fn a_cancel_in_the_pick_sends_nothing_after_it() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_pick_held_by_another_call_is_cut_as_a_timeout_error() {
     let (mut rig, _) = picking("opi_rtt_read").await;
-    // Held past the read end, so the pick lock is still taken then
-    let writing = pick_held_by_a_write(&mut rig, HOLD_LONG).await;
+    // The pick lock is still taken at the read end
+    let writing = pick_gated_by_a_write(&mut rig).await;
     let started = Instant::now();
     let result = rig
         .mcp
         .call("opi_rtt_read", json!({"timeout_ms": SHORT_WAIT_MS}))
         .await;
     common::assert_pick_timed_out(&result, started.elapsed());
+    rig.frames.open_gate();
     let written = rig.mcp.call_answer(writing, "opi_memory_write").await;
     assert!(!written.is_error(), "{}", written.0);
     assert!(rig.mcp.close().await.success());

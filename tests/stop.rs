@@ -303,8 +303,7 @@ async fn a_cancel_in_the_pc_read_sends_no_register_list() {
     rig.mcp
         .ok("opi_debug_halt", json!({"session_id": session}))
         .await;
-    rig.frames
-        .hold_once("debug.read_register", &session, common::HOLD_CHANGE);
+    rig.frames.gate_once("debug.read_register", &session);
     let arguments = json!({"session_id": session, "registers": true});
     let waiting = common::cancel_in_the_hold(
         &mut rig,

@@ -6,9 +6,9 @@ mod common;
 use std::time::Instant;
 
 use common::{
-    ANY_SESSION, BUSY_TEXT, CRASHES, HOLD_CHANGE, HOLD_LONG, Mcp, PROBE, QUIET, RAM, TARGET,
-    TWO_PROBES, assert_argument_refused, count, held_bench, held_bench_with, id, is_busy,
-    raw_image, send_into_the_hold, status, unnamed, unowned_session, until_unheld, url, write,
+    ANY_SESSION, BUSY_TEXT, CRASHES, HOLD_LONG, Mcp, PROBE, QUIET, RAM, TARGET, TWO_PROBES,
+    assert_argument_refused, count, held_bench, held_bench_with, id, is_busy, raw_image,
+    send_into_the_hold, status, unnamed, unowned_session, until_unheld, url, write,
 };
 use opi_client::{Client, ClientError};
 use opi_hub::HubServerTask;
@@ -326,7 +326,7 @@ async fn after_a_drop_a_change_runs_without_taking_control_back() {
 async fn two_calls_without_an_id_pick_once() {
     let (_hub, frames, mut mcp) = held_bench(&["success"]).await;
     // The first write is still running when the second picks
-    frames.hold("debug.write_memory", ANY_SESSION, HOLD_CHANGE);
+    frames.gate_once("debug.write_memory", ANY_SESSION);
     let first = mcp.send_call("opi_memory_write", write()).await;
     frames.until_sent(0, "debug.write_memory").await;
     let second = mcp.call("opi_memory_write", write()).await;
@@ -337,6 +337,7 @@ async fn two_calls_without_an_id_pick_once() {
         "{}",
         second.0
     );
+    frames.open_gate();
     let answer = mcp.call_answer(first, "opi_memory_write").await;
     assert!(!answer.is_error(), "{}", answer.0);
     assert_eq!(count(&frames.sent(), "session.attach"), 1);
@@ -348,22 +349,17 @@ async fn two_calls_without_an_id_pick_once() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_second_call_waits_for_the_first_attach() {
     let (_hub, frames, mut mcp) = held_bench(&["success"]).await;
-    frames.hold("session.attach", "", HOLD_CHANGE);
-    let started = Instant::now();
+    frames.gate_once("session.attach", "");
     let first = mcp.send_call("opi_memory_write", write()).await;
     frames.until_sent(0, "session.attach").await;
     let mark = frames.mark();
     let second = mcp.send_call("opi_memory_read", read()).await;
     tokio::time::sleep(QUIET).await;
-    assert!(
-        started.elapsed() < HOLD_CHANGE,
-        "the wait outlasted the hold"
-    );
     assert!(frames.since(mark).is_empty(), "{:?}", frames.sent());
+    frames.open_gate();
 
     let answer = mcp.call_answer(first, "opi_memory_write").await;
     assert!(!answer.is_error(), "{}", answer.0);
-    assert!(started.elapsed() >= HOLD_CHANGE);
     let answer = mcp.call_answer(second, "opi_memory_read").await;
     assert!(!answer.is_error(), "{}", answer.0);
     let mut sent = frames.since(mark);
@@ -596,8 +592,7 @@ async fn a_cancel_in_the_acquire_of_the_pick_sends_no_halt() {
     let (mut rig, _) = common::picking("opi_debug_halt").await;
     // The acquire names the unowned session the pick finds
     let session = rig.session.clone();
-    rig.frames
-        .hold_once("session.acquire_control", &session, HOLD_CHANGE);
+    rig.frames.gate_once("session.acquire_control", &session);
     let waiting = common::cancel_in_the_hold(
         &mut rig,
         "opi_debug_halt",
