@@ -1095,6 +1095,186 @@
   },
   {
     "annotations": {
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": false,
+      "readOnlyHint": false
+    },
+    "description": "Compares the target's flash with a local image file and writes nothing. The file rules, format and base_address are those of opi_flash_program. The result's outcome is verified (equal) or verify_failed (they differ), and both are normal results. Bytes outside the image are not compared, except on chips that flash with their own sequence (such as GD32H7): there other data in the same flash page also gives verify_failed. On some chips the compare resets the core, leaves it halted or overwrites target RAM. warnings then says so: use opi_debug_reset before running. A verify that only reads flash leaves the core as it was.",
+    "inputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": false,
+      "description": "The arguments of `FlashArgs` that say what to compare",
+      "properties": {
+        "accept_failed_checks": {
+          "additionalProperties": false,
+          "default": null,
+          "description": "Copied from this server's refusal of a failed target check, when the person allowed this probe and chip at start",
+          "properties": {
+            "checks": {
+              "items": {
+                "enum": [
+                  "algorithm_outside_ram",
+                  "regions_overlap",
+                  "sectors_do_not_tile"
+                ],
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "probe": {
+              "type": "string"
+            },
+            "target": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "target",
+            "checks",
+            "probe"
+          ],
+          "type": "object"
+        },
+        "base_address": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                {
+                  "pattern": "^0[xX][0-9a-fA-F]{1,16}$",
+                  "type": "string"
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Raw image start, a number or 0x hex string, for example 0x08000000"
+        },
+        "format": {
+          "description": "Image format: elf, hex or raw. A raw image must be a file named .bin",
+          "enum": [
+            "elf",
+            "hex",
+            "raw"
+          ],
+          "type": "string"
+        },
+        "path": {
+          "description": "Image file path on this machine, inside the --allow-read folders",
+          "type": "string"
+        },
+        "session_id": {
+          "default": null,
+          "description": "The session's id; left out, the server picks the session (one held, one open, or one available probe; else it refuses with the choices)",
+          "type": "string"
+        },
+        "skip_sections": {
+          "default": [],
+          "description": "Names of ELF sections not to compare. One that shares a load segment with a\nsection that is compared is compared too. Only for format elf.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "path",
+        "format"
+      ],
+      "title": "VerifyArgs",
+      "type": "object"
+    },
+    "name": "opi_flash_verify",
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "anyOf": [
+        {
+          "properties": {
+            "affected_address": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "affected_region": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "board": {
+              "properties": {
+                "identity_warning": {
+                  "type": "string"
+                },
+                "probe": {
+                  "type": "string"
+                },
+                "serial": {
+                  "type": "string"
+                },
+                "target": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
+            "bytes_written": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "erased": {
+              "description": "True when the main flash was erased first",
+              "type": "boolean"
+            },
+            "operation_id": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "outcome": {
+              "type": "string"
+            },
+            "warnings": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "operation_id",
+            "outcome",
+            "affected_address",
+            "affected_region",
+            "board"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "message": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "message"
+          ],
+          "type": "object"
+        }
+      ],
+      "type": "object"
+    }
+  },
+  {
+    "annotations": {
       "openWorldHint": false,
       "readOnlyHint": true
     },

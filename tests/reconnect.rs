@@ -1550,6 +1550,16 @@ fn data_shapes(image: &Path) -> Vec<Fixed> {
             r#"{"affected_address":null,"affected_region":null,"board":{"probe":"stub-probe","target":"STM32F072RB"},"operation_id":19,"outcome":"programmed"}"#,
         ),
         fixed(
+            "opi_flash_verify",
+            flash.clone(),
+            (
+                "flash.verify",
+                json!({"operation_id": 21, "outcome": "verify_failed",
+                    "affected_address": FLASH, "affected_region": "main"}),
+            ),
+            r#"{"affected_address":"0x08000000","affected_region":"main","board":{"probe":"stub-probe","target":"STM32F072RB"},"operation_id":21,"outcome":"verify_failed"}"#,
+        ),
+        fixed(
             "opi_flash_program",
             flash,
             (

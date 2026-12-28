@@ -155,6 +155,10 @@ pub(super) struct WriteArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "tool arguments, all independent"
+)]
 pub(super) struct FlashArgs {
     #[serde(default)]
     #[schemars(schema_with = "session_schema")]
@@ -203,6 +207,54 @@ pub(super) struct FlashArgs {
     #[serde(default)]
     #[schemars(schema_with = "receipt_schema")]
     pub(super) accept_failed_checks: Option<Receipt>,
+    /// Compare only and write nothing, set by `opi_flash_verify` alone
+    #[serde(skip)]
+    pub(super) compare: bool,
+}
+
+/// The arguments of `FlashArgs` that say what to compare
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct VerifyArgs {
+    #[serde(default)]
+    #[schemars(schema_with = "session_schema")]
+    session_id: Option<SessionId>,
+    /// Image file path on this machine, inside the --allow-read folders
+    path: String,
+    /// Image format: elf, hex or raw. A raw image must be a file named .bin
+    #[schemars(schema_with = "format_schema")]
+    format: ImageFormat,
+    /// Raw image start, a number or 0x hex string, for example 0x08000000
+    #[serde(default)]
+    base_address: Option<Address>,
+    #[schemars(
+        description = "Names of ELF sections not to compare. One that shares a load segment with a\nsection that is compared is compared too. Only for format elf."
+    )]
+    #[serde(default)]
+    skip_sections: Vec<String>,
+    #[serde(default)]
+    #[schemars(schema_with = "receipt_schema")]
+    accept_failed_checks: Option<Receipt>,
+}
+
+impl From<VerifyArgs> for FlashArgs {
+    fn from(args: VerifyArgs) -> Self {
+        Self {
+            session_id: args.session_id,
+            path: args.path,
+            format: args.format,
+            base_address: args.base_address,
+            verify: None,
+            erase: false,
+            restore_unwritten: None,
+            preverify: false,
+            skip_sections: args.skip_sections,
+            disable_double_buffering: false,
+            reset: None,
+            accept_failed_checks: args.accept_failed_checks,
+            compare: true,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

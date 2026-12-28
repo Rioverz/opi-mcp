@@ -90,8 +90,8 @@ completes, and none is sent after a cancel. The session pick of `opi_debug_wait_
 pick sends nothing more. Every other tool that picks a session or checks a change, and `opi_session_acquire` and
 `opi_session_detach`, hears a cancel in its session pick (with no `session_id`), in `opi_session_attach`'s probe list
 read (with no `probe`), in the status read (and, with `accept_failed_checks`, the probe list read) before a
-`opi_flash_program`, or the status read before a `opi_memory_write` or `opi_debug_reset`, and in the hub connect before
-its change, and then sends no change. `opi_debug_stack_trace` with `elf` also hears it once the ELF is sent, drops
+`opi_flash_program` or `opi_flash_verify`, or the status read before a `opi_memory_write` or `opi_debug_reset`, and in
+the hub connect before its change, and then sends no change. `opi_debug_stack_trace` with `elf` also hears it once the ELF is sent, drops
 the sent ELF and loads nothing. An attach, acquire or change in flight completes. Of these waits this server limits only
 the subscribe on a new connection, to about 22 s. opi-client ends the connect: up to 5 s for TCP, 2 s for TLS and the
 upgrade on each of at most two tries, and up to 22 s for the hub's first answer; the status then takes up to 22 s, or the

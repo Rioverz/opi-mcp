@@ -7,7 +7,7 @@ use std::path::Path;
 use common::{
     FLASH, Mcp, NOTHING_SENT, SECOND_REGION_BASE, SHORT_WAIT_MS, TARGET, ToolResult,
     assert_argument_refused, attached, commands, flash_on, hub, logging_hub, merged, raw_image,
-    relay_bench, scenario_chip, url, user_file_hub,
+    relay_bench, scenario_chip, url, user_file_hub, without,
 };
 use opi_hub::HubServerTask;
 use opi_protocol::ErrorCode;
@@ -15,6 +15,8 @@ use serde_json::{Value, json};
 
 /// Worker log line of a flash
 const FLASH_COMMAND: &str = "flash_program";
+/// Worker log line of a compare
+const COMPARE_COMMAND: &str = "flash_verify";
 
 /// Flash a 64-byte raw image in folder, extra arguments laid over
 async fn flash(mcp: &mut Mcp, session: &str, folder: &Path, extra: Value) -> common::ToolResult {
@@ -182,15 +184,21 @@ async fn with_no_allow_read_folder_every_flash_is_refused_naming_the_flag() {
     mcp.initialize().await;
     let session = attached(&mut mcp, json!({})).await;
 
-    let result = flash(&mut mcp, &session, dir.path(), json!({})).await;
-    assert_eq!(
-        path_failure(&result),
-        format!(
-            "argument `path`: not a file inside the folders this server may read \
-             (none; start the server with --allow-read <folder>){NOTHING_SENT}"
-        )
-    );
-    assert_eq!(commands(&log, FLASH_COMMAND), 0);
+    let image = raw_image(dir.path());
+    for tool in ["opi_flash_program", "opi_flash_verify"] {
+        let result = mcp.call(tool, flash_on(json!(session), &image, None)).await;
+        assert_eq!(
+            path_failure(&result),
+            format!(
+                "argument `path`: not a file inside the folders this server may read \
+                 (none; start the server with --allow-read <folder>){NOTHING_SENT}"
+            ),
+            "{tool}"
+        );
+    }
+    for command in [FLASH_COMMAND, COMPARE_COMMAND] {
+        assert_eq!(commands(&log, command), 0, "{command}");
+    }
     assert!(mcp.close().await.success());
 }
 
@@ -407,4 +415,90 @@ async fn restore_unwritten_is_sent_only_when_true() {
         let plain = program_params(extra.clone()).await;
         assert!(plain.get("restore_unwritten").is_none(), "{extra}: {plain}");
     }
+}
+
+/// Compare of the raw image on a scenario, a difference when asked for:
+/// the answer and the flash requests sent
+async fn compared(scenario: &str, differs: bool) -> (Value, Vec<String>) {
+    let dir = tempfile::tempdir().unwrap();
+    let image = raw_image(dir.path());
+    let (_hub, frames, mut mcp) = relay_bench(hub(&[scenario]).await, |url| {
+        Mcp::reading(url, &[dir.path()])
+    })
+    .await;
+    let session = attached(&mut mcp, json!({})).await;
+    if differs {
+        let outcome = json!("verify_failed");
+        frames.answer_with("flash.verify", &session, Value::Null, "outcome", outcome);
+    }
+    let mark = frames.mark();
+    let answer = mcp
+        .ok("opi_flash_verify", flash_on(json!(session), &image, None))
+        .await;
+    let sent = frames.flashes_since(mark);
+    assert!(mcp.close().await.success());
+    (answer, sent)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_compare_answers_equal_or_different_as_a_result_and_asks_for_no_write() {
+    for (differs, outcome) in [(false, "verified"), (true, "verify_failed")] {
+        let (answer, sent) = compared("success", differs).await;
+        assert_eq!(answer["outcome"], outcome, "{answer}");
+        assert!(answer.get("warnings").is_none(), "{answer}");
+        assert_eq!(sent, ["flash.verify"], "{outcome}");
+
+        let (answer, _) = compared("verify-runs-algorithm", differs).await;
+        assert_eq!(answer["outcome"], outcome, "{answer}");
+        let warnings = answer["warnings"].as_array().unwrap();
+        assert_eq!(warnings.len(), 1, "{answer}");
+        let warning = warnings[0].as_str().unwrap();
+        assert!(warning.contains("the core was reset"), "{warning}");
+    }
+}
+
+/// The step the warning names works in the same session
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn after_a_compare_that_warns_a_reset_is_accepted() {
+    let dir = tempfile::tempdir().unwrap();
+    let image = raw_image(dir.path());
+    let (_hub, _frames, mut mcp) = relay_bench(hub(&["verify-runs-algorithm"]).await, |url| {
+        Mcp::reading(url, &[dir.path()])
+    })
+    .await;
+    let session = attached(&mut mcp, json!({})).await;
+    let answer = mcp
+        .ok("opi_flash_verify", flash_on(json!(session), &image, None))
+        .await;
+    let warning = answer["warnings"][0].as_str().unwrap();
+    assert!(warning.contains("reset"), "{warning}");
+    mcp.ok("opi_debug_reset", json!({"session_id": session}))
+        .await;
+    assert!(mcp.close().await.success());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_compare_takes_no_program_option_and_a_raw_image_needs_its_address() {
+    let dir = tempfile::tempdir().unwrap();
+    let image = raw_image(dir.path());
+    let (_hub, frames, mut mcp) = relay_bench(hub(&["success"]).await, |url| {
+        Mcp::reading(url, &[dir.path()])
+    })
+    .await;
+    let session = attached(&mut mcp, json!({})).await;
+    let compare = flash_on(json!(session), &image, None);
+    let mark = frames.mark();
+    for option in ["verify", "erase", "restore_unwritten"] {
+        let arguments = merged(compare.clone(), &json!({option: true}));
+        let refused = mcp.call("opi_flash_verify", arguments).await;
+        assert!(refused.is_error(), "{option}: {}", refused.0);
+        assert!(refused.text().contains(option), "{}", refused.0);
+    }
+    let mut bare = compare;
+    without(&mut bare, &["base_address"]);
+    let refused = mcp.call("opi_flash_verify", bare).await;
+    assert!(refused.is_error(), "{}", refused.0);
+    assert!(refused.text().contains("base_address"), "{}", refused.0);
+    assert_eq!(frames.flashes_since(mark), Vec::<String>::new());
+    assert!(mcp.close().await.success());
 }

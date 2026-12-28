@@ -127,6 +127,25 @@ async fn skipped_sections_of_a_hex_or_raw_image_are_refused_and_nothing_is_sent(
     assert!(mcp.close().await.success());
 }
 
+/// A compare of an ELF image sends the sections to skip by name, in order
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_verify_sends_the_skipped_sections_by_name_in_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let elf = elf_image(dir.path());
+    let hub = hub(&["success"]).await;
+    let (_hub, frames, mut mcp) = relay_bench(hub, |url| Mcp::reading(url, &[dir.path()])).await;
+    let session = attached(&mut mcp, json!({})).await;
+    let skip = json!([".ext", ".pad"]);
+    let mark = frames.mark();
+    let arguments =
+        json!({"session_id": session, "path": elf, "format": "elf", "skip_sections": skip});
+    let _ = mcp.call("opi_flash_verify", arguments).await;
+    let verifies = frames.params_since(mark, "flash.verify");
+    assert_eq!(verifies.len(), 1, "{:?}", frames.since(mark));
+    assert_eq!(verifies[0]["skip_sections"], skip, "{}", verifies[0]);
+    assert!(mcp.close().await.success());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_chip_erase_and_an_unknown_reset_are_refused_and_nothing_is_flashed() {
     for (extra, named) in [

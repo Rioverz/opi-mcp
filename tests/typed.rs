@@ -28,10 +28,27 @@ const BOARD_ACK: [&str; 7] = [
     "operation_id: integer",
 ];
 
+/// Members of a flash or compare result
+const FLASHED: [&str; 13] = [
+    "affected_address: null|string",
+    "affected_region: null|string",
+    "board.identity_warning?: string",
+    "board.probe?: string",
+    "board.serial?: string",
+    "board.target?: string",
+    "board: object",
+    "bytes_written?: integer",
+    "erased?: boolean",
+    "operation_id: integer",
+    "outcome: string",
+    "warnings?: array",
+    "warnings[]: string",
+];
+
 /// Every member of each typed tool, from the code that writes it
 ///
 /// ? for one the answer may leave out, null for one it writes as null
-const MEMBERS: [(&str, &[&str]); 16] = [
+const MEMBERS: [(&str, &[&str]); 17] = [
     (
         "opi_target_list",
         &[
@@ -84,24 +101,8 @@ const MEMBERS: [(&str, &[&str]); 16] = [
         ],
     ),
     ("opi_memory_write", &BOARD_ACK),
-    (
-        "opi_flash_program",
-        &[
-            "affected_address: null|string",
-            "affected_region: null|string",
-            "board.identity_warning?: string",
-            "board.probe?: string",
-            "board.serial?: string",
-            "board.target?: string",
-            "board: object",
-            "bytes_written?: integer",
-            "erased?: boolean",
-            "operation_id: integer",
-            "outcome: string",
-            "warnings?: array",
-            "warnings[]: string",
-        ],
-    ),
+    ("opi_flash_program", &FLASHED),
+    ("opi_flash_verify", &FLASHED),
     (
         "opi_events_read",
         &[
@@ -344,6 +345,7 @@ async fn each_fixed_shape_success_is_structured_and_its_text_is_the_same_json() 
     assert!(written["board"]["serial"].is_string(), "{written}");
     let flash = flash_on(json!(rig.session), &image, None);
     checked.ok("opi_flash_program", flash.clone()).await;
+    checked.ok("opi_flash_verify", flash.clone()).await;
     let erased = checked
         .ok("opi_flash_program", merged(flash, &json!({"erase": true})))
         .await;
@@ -443,7 +445,7 @@ async fn each_fixed_shape_failure_fits_the_schema_a_client_checks_it_against() {
             "opi_register_read" => on(json!({"name": "pc"})),
             "opi_memory_read" => on(json!({"address": RAM, "length": 4})),
             "opi_memory_write" => write_on(json!(UNKNOWN), None),
-            "opi_flash_program" => flash_on(json!(UNKNOWN), &image, None),
+            "opi_flash_program" | "opi_flash_verify" => flash_on(json!(UNKNOWN), &image, None),
             "opi_breakpoint_set" | "opi_breakpoint_clear" => on(json!({"address": BP})),
             "opi_rtt_read" | "opi_semihosting_read" => on(json!({"timeout_ms": SHORT_WAIT_MS})),
             _ => on(json!({})),

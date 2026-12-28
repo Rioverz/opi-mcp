@@ -360,6 +360,23 @@
       ]
     }
   },
+  "opi_flash_verify": {
+    "cases": [
+      "raw"
+    ],
+    "result": {
+      "affected_address": "string",
+      "affected_region": "string",
+      "board": {
+        "probe": "string",
+        "serial": "string",
+        "target": "string"
+      },
+      "bytes_written": "number",
+      "operation_id": "number",
+      "outcome": "string"
+    }
+  },
   "opi_hub_status": {
     "cases": [
       "short",

@@ -295,6 +295,23 @@ async fn a_flash_reports_its_stages_rising_to_the_end_and_one_status_call_per_op
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_compare_reports_its_one_stage_to_the_end() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_hub, _frames, mut mcp, session) = flash_bench(&["success"], dir.path()).await;
+    let compare = flash(&session, dir.path(), &json!({}));
+    let call = mcp
+        .progressed_one("opi_flash_verify", compare, "compare")
+        .await;
+    assert!(!call.result.is_error(), "{}", call.result.0);
+    assert!(call.late.is_empty(), "after the answer: {:?}", call.late);
+    assert_flash(&call.notes);
+    for note in &call.notes {
+        assert_eq!(note.message, "flash: verify", "{:#?}", call.notes);
+    }
+    assert!(mcp.close().await.success());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn flash_and_run_sends_the_flash_finals_together_then_its_wait_on_top() {
     let dir = tempfile::tempdir().unwrap();
     let path = raw_image(dir.path());
