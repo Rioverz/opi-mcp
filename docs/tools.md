@@ -1,6 +1,6 @@
 # Tool reference
 
-The 27 tools of opi-mcp, their arguments, and the shape of what they return. Read this page when you write or debug an
+The 28 tools of opi-mcp, their arguments, and the shape of what they return. Read this page when you write or debug an
 agent's calls. Failures are on [errors.md](errors.md). This page also covers `opi_flash_and_run` and file access; the
 debugging, RTT and session tools have their own pages, linked below.
 
@@ -37,6 +37,7 @@ debugging, RTT and session tools have their own pages, linked below.
 | `opi_memory_read` | `session_id` (optional), `address`, `length`, optional `width` (8, 16, 32) | read-only |
 | `opi_memory_write` | `session_id` (optional), `address`, `data` (hex, 1 to 16,384 bytes), optional `width` | destructive; the answer names the board |
 | `opi_flash_program` | `session_id` (optional), `path`, `format` (`elf`, `hex`, `raw`), optional `base_address`, `verify`, `erase` (false when left out), `restore_unwritten`, `preverify`, `skip_sections`, `disable_double_buffering`, `reset` (`run` or `halt`, `run` when left out), `accept_failed_checks` | destructive; the answer names the board |
+| `opi_flash_verify` | `session_id` (optional), `path`, `format` (`elf`, `hex`, `raw`), optional `base_address`, `skip_sections`, `accept_failed_checks` | destructive, since it can reset the core; the answer names the board |
 | `opi_events_read` | optional `limit` | read-only |
 | `opi_breakpoint_set` | `session_id` (optional), `address` | not destructive; idempotent |
 | `opi_breakpoint_clear` | `session_id` (optional), `address` | not destructive; idempotent |
@@ -62,19 +63,19 @@ the members an agent needs with null members left out, and `detail` true gives t
 in an `opi_debug_wait_halt` or `opi_debug_run_until` answer means that the core's state is not known. This short
 session is not the session list a refusal gives.
 
-Sixteen tools have one fixed result shape and declare it as `outputSchema` in the tool list: `opi_target_list`,
+Seventeen tools have one fixed result shape and declare it as `outputSchema` in the tool list: `opi_target_list`,
 `opi_session_acquire`, `opi_session_detach`, `opi_debug_halt`, `opi_debug_run`, `opi_debug_reset`, `opi_register_read`,
-`opi_memory_read`, `opi_memory_write`, `opi_flash_program`, `opi_events_read`, `opi_breakpoint_set`,
+`opi_memory_read`, `opi_memory_write`, `opi_flash_program`, `opi_flash_verify`, `opi_events_read`, `opi_breakpoint_set`,
 `opi_breakpoint_clear`, `opi_rtt_read`, `opi_debug_stack_trace` and `opi_semihosting_read`. Their successful results
 carry the same JSON twice: as `structuredContent`, an object that fits the schema, and as the text, unchanged.
 In a schema, a hub word such as an outcome or a state is a
 string with no fixed list, so a newer opi-hub can send a new word. A member the schema does not require is left out when
 it has no value, is false or is an empty list; a member that can be null is always present. The other eleven tools
-answer with text only. An error result keeps its own shape ([errors.md](errors.md)), and each of the sixteen schemas
+answer with text only. An error result keeps its own shape ([errors.md](errors.md)), and each of the seventeen schemas
 admits it beside the success shape: an object with a string `message`.
 
-`opi_debug_reset`, `opi_memory_write` and `opi_flash_program` add `board`, read from the session status just before the
-change: `probe`, the selector; `serial`, when the probe has one; `target`, the name the session is attached with;
+`opi_debug_reset`, `opi_memory_write`, `opi_flash_program` and `opi_flash_verify` add `board`, read from the session
+status just before the call: `probe`, the selector; `serial`, when the probe has one; `target`, the name the session is attached with;
 and `identity_warning`, when the hub gives one, so an unverified chip shows. `opi_flash_and_run`'s `flash` has it too.
 
 `opi_flash_program`'s result, and `opi_flash_and_run`'s `flash`, holds `warnings` when the image wrote bytes
@@ -94,6 +95,15 @@ with `halt` true.
 With `erase: true` the whole main flash is erased first, then the image is programmed: the result adds `erased: true`.
 An erase that fails is the error and nothing is programmed; a program failure after the erase carries `note` "the main
 flash was erased before this failure".
+
+`opi_flash_verify` compares the target's flash with the image and writes nothing. Its `outcome` is `verified` (equal) or
+`verify_failed` (they differ), and both are normal results. Bytes outside the image are not compared, except on chips
+that flash with their own sequence (such as GD32H7): there other data in the same flash page also gives `verify_failed`.
+The HSM firmware of a CC27xx cannot be read back, so its verify always gives `verify_failed`. On some chips the
+compare resets the core, leaves it halted or overwrites target RAM. `warnings` then says so: call `opi_debug_reset`
+before you let the core run. A verify that only reads flash leaves the core as it was. When a verify
+that may have run code on the target ends in an error, opi-hub rebuilds the session: set breakpoints and watchpoints
+again.
 
 `opi_memory_read` gives `address` in hex, `data` as hex bytes in memory order (what `opi_memory_write` takes) and
 `words`, the block as little-endian values of the access width (the `width` argument; when left out, 32
@@ -152,7 +162,7 @@ epoch left out.
 
 ## Progress
 
-Seven tools send MCP progress notifications while they run: `opi_flash_program`, `opi_flash_and_run`,
+Eight tools send MCP progress notifications while they run: `opi_flash_program`, `opi_flash_verify`, `opi_flash_and_run`,
 `opi_debug_wait_halt`, `opi_debug_run_until`, `opi_debug_run_to`, `opi_debug_run_to_text` and `opi_rtt_read`. They are
 sent only when the request carries a progress token (`_meta.progressToken`). Results are the same with or without one,
 and no notification follows the call's result.
@@ -175,7 +185,7 @@ and it waits for such calls already running.
 
 ## Hints and file access
 
-The tool hints the server sends, and the rule for the tools that read a local file: `opi_flash_program`,
+The tool hints the server sends, and the rule for the tools that read a local file: `opi_flash_program`, `opi_flash_verify`,
 `opi_flash_and_run`, `opi_elf_symbols`, `opi_debug_stop_reason`, `opi_debug_run_to` and `opi_debug_stack_trace`.
 
 ### The hints are hints
@@ -192,19 +202,19 @@ client that walks it, so `--read-only` refuses `elf`. The failed-check guard is 
 
 ### Files the server reads
 
-These six tools read a local file, and only inside the `--allow-read` folders. The
+These seven tools read a local file, and only inside the `--allow-read` folders. The
 server reads a file only when its real path (links and `..` resolved) is a regular file inside one of the
 folders it was started with; a link inside a folder that points outside is outside. With no
 `--allow-read` it reads no file at all, not even in its working folder. Every other path gets one text,
 `not a file inside the folders this server may read (<folders>)`, whether it is missing, outside or not a
 regular file, so the agent cannot learn which paths exist; with no folder the text says to start the
-server with `--allow-read <folder>`. An image (`opi_flash_program`, `opi_flash_and_run`) has no size limit set by opi-mcp: the file is read into memory whole, then goes to opi-hub in pieces.
+server with `--allow-read <folder>`. An image (`opi_flash_program`, `opi_flash_verify`, `opi_flash_and_run`) has no size limit set by opi-mcp: the file is read into memory whole, then goes to opi-hub in pieces.
 An ELF given to `opi_elf_symbols`, `opi_debug_stop_reason`, `opi_debug_run_to` or `opi_debug_stack_trace` is read up to 256 MiB. An image must fit its format before anything is sent: an `elf` image starts with the ELF magic, a `hex` image has `:` as its first character after white space,
 and a `raw` image must be a file named `.bin` (any case), since raw bytes carry no signature and the name
 is the only sign the file is meant as an image. Format `raw` needs `base_address`. After the check, a
 failed open or read says `cannot read <path>: <reason>`. `opi_elf_symbols` starts each error with a name a
 script can branch on: `not_allowed`, `too_large`, `unreadable_file`, `not_elf` or `no_symbol_table`.
-`opi_flash_program` and `opi_flash_and_run` send the bytes to opi-hub; `opi_elf_symbols` returns only symbols. Its read-only hint means
+`opi_flash_program`, `opi_flash_verify` and `opi_flash_and_run` send the bytes to opi-hub; `opi_elf_symbols` returns only symbols. Its read-only hint means
 it changes no target, not that it reads no file. Name only build output folders, and start the server
 under a user whose files the agent may read. A link or folder swapped inside an allowed folder between
 the check and the open is not caught: whoever can write there already chooses the image.

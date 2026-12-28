@@ -194,7 +194,7 @@ pub const REMOVED: [&str; 7] = [
 ];
 
 /// All tools in docs/tools.md order
-pub const TOOLS: [&str; 27] = [
+pub const TOOLS: [&str; 28] = [
     "opi_hub_status",
     "opi_probe_list",
     "opi_target_list",
@@ -209,6 +209,7 @@ pub const TOOLS: [&str; 27] = [
     "opi_memory_read",
     "opi_memory_write",
     "opi_flash_program",
+    "opi_flash_verify",
     "opi_events_read",
     "opi_breakpoint_set",
     "opi_breakpoint_clear",
@@ -242,9 +243,10 @@ pub const READ_TOOLS: [&str; 13] = [
 ];
 
 /// Tools that may destroy target contents
-pub const DESTRUCTIVE_TOOLS: [&str; 4] = [
+pub const DESTRUCTIVE_TOOLS: [&str; 5] = [
     "opi_memory_write",
     "opi_flash_program",
+    "opi_flash_verify",
     "opi_debug_reset",
     "opi_flash_and_run",
 ];
@@ -1729,7 +1731,7 @@ pub fn write_on(session: Value, receipt: Option<Value>) -> Value {
     arguments
 }
 
-/// Raw image `opi_flash_program` on a session with an optional receipt
+/// Raw image `opi_flash_program` or `opi_flash_verify` on a session with an optional receipt
 pub fn flash_on(session: Value, image: &Path, receipt: Option<Value>) -> Value {
     let mut arguments = json!({"path": image, "format": "raw", "base_address": FLASH});
     arguments["session_id"] = session;

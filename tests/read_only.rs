@@ -53,7 +53,7 @@ async fn every_tool_the_default_list_marks_as_changing_is_refused_without_a_conn
         .filter(|tool| tool["annotations"]["readOnlyHint"] == false)
         .map(|tool| tool["name"].as_str().unwrap())
         .collect();
-    assert_eq!(hidden.len(), 14, "{hidden:?}");
+    assert_eq!(hidden.len(), 15, "{hidden:?}");
     assert_eq!(hidden.len() + READ_TOOLS.len(), listed.len());
 
     let hub = hub(&["success"]).await;

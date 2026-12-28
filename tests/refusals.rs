@@ -293,7 +293,9 @@ async fn every_tool_refuses_an_unknown_member_before_any_hub_contact() {
         "opi_register_read" => json!({"session_id": session, "name": "pc"}),
         "opi_memory_read" => json!({"session_id": session, "address": RAM, "length": 4}),
         "opi_memory_write" => json!({"session_id": session, "address": RAM, "data": "00"}),
-        "opi_flash_program" => json!({"session_id": session, "path": "a.elf", "format": "elf"}),
+        "opi_flash_program" | "opi_flash_verify" => {
+            json!({"session_id": session, "path": "a.elf", "format": "elf"})
+        }
         "opi_breakpoint_set" | "opi_breakpoint_clear" => {
             json!({"session_id": session, "address": RAM})
         }

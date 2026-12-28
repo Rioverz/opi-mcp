@@ -181,6 +181,10 @@ async fn two_probes(results: &mut Results) {
         .await;
     assert!(flashed.get("warnings").is_none(), "{flashed}");
     results.record("opi_flash_program", "raw", flashed);
+    let compared = mcp
+        .ok("opi_flash_verify", flash_on(json!(session), &image, None))
+        .await;
+    results.record("opi_flash_verify", "raw", compared);
     let erase_first = merged(
         flash_on(json!(session), &image, None),
         &json!({"erase": true}),

@@ -44,10 +44,10 @@ use address::hex_value;
 use args::{
     AttachArgs, BreakpointArgs, DetailArgs, EventsArgs, FlashArgs, HaltArgs, ReadArgs,
     RegisterArgs, ResetArgs, RunArgs, RunUntilArgs, SessionArgs, SymbolsArgs, TargetListArgs,
-    WaitArgs, WriteArgs,
+    VerifyArgs, WaitArgs, WriteArgs,
 };
 use control::{Breakpoint, Control, breakpoint, control};
-use flash::{flash_program, program, read_image};
+use flash::{flash_image, program, read_image};
 use memory::{memory_read, memory_write, register_read};
 use pick::Pick;
 use session::{acquire, attach, detach};
@@ -120,7 +120,7 @@ fn output<T: JsonSchema + 'static>() -> Arc<JsonObject> {
     Arc::new(root)
 }
 
-const SPECS: [Spec; 27] = [
+const SPECS: [Spec; 28] = [
     Spec {
         name: "opi_hub_status",
         description: "opi-hub's status: its API and opi-hub versions, its endpoint, and its logging \
@@ -259,6 +259,22 @@ const SPECS: [Spec; 27] = [
         effect: Effect::Destroy,
         idempotent: false,
         schema: schema::<FlashArgs>,
+        output: Some(output::<results::Flashed>),
+    },
+    Spec {
+        name: "opi_flash_verify",
+        description: "Compares the target's flash with a local image file and writes nothing. \
+                      The file rules, format and base_address are those of opi_flash_program. \
+                      The result's outcome is verified (equal) or verify_failed (they differ), \
+                      and both are normal results. Bytes outside the image are not \
+                      compared, except on chips that flash with their own sequence (such as \
+                      GD32H7): there other data in the same flash page also gives verify_failed. \
+                      On some chips the compare resets the core, leaves it halted or overwrites target \
+                      RAM. warnings then says so: use opi_debug_reset before running. A \
+                      verify that only reads flash leaves the core as it was.",
+        effect: Effect::Destroy,
+        idempotent: false,
+        schema: schema::<VerifyArgs>,
         output: Some(output::<results::Flashed>),
     },
     Spec {
@@ -665,7 +681,13 @@ async fn run(
         "opi_memory_read" => memory_read(hub, pick, arguments, cancel).await,
         "opi_memory_write" => memory_write(hub, pick, allowed, arguments, cancel).await,
         "opi_flash_program" => {
-            Box::pin(flash_program(
+            Box::pin(flash_image::<FlashArgs>(
+                hub, pick, folders, allowed, arguments, cancel, progress,
+            ))
+            .await
+        }
+        "opi_flash_verify" => {
+            Box::pin(flash_image::<VerifyArgs>(
                 hub, pick, folders, allowed, arguments, cancel, progress,
             ))
             .await

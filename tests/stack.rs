@@ -391,6 +391,19 @@ async fn after_this_servers_flash_a_walk_without_an_elf_is_refused_until_one_is_
     bench.close().await;
 }
 
+/// A compare writes nothing, so the loaded debug info still fits
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn after_a_compare_a_walk_without_an_elf_still_runs() {
+    let (mut bench, session) = halted().await;
+    let elf = bench.elf.clone();
+    let image = raw_image(bench.dir.path());
+    bench.walk_with(&session, &elf).await;
+    let compare = flash_on(json!(session), &image, None);
+    bench.mcp.ok("opi_flash_verify", compare).await;
+    assert_eq!(bench.walk(&session).await, stack(false));
+    bench.close().await;
+}
+
 /// A flash cut off after its image went up counts; its outcome unknown,
 /// a walk with elf still runs, as it changes nothing
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

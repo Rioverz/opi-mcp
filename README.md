@@ -67,7 +67,7 @@ entry looks like this:
 ```
 
 - Use the full path to `opi-mcp` as the command if your client does not see the shell's `PATH`.
-- With no `--allow-read` folder the server reads no file, so `opi_flash_program`, `opi_flash_and_run`,
+- With no `--allow-read` folder the server reads no file, so `opi_flash_program`, `opi_flash_verify`, `opi_flash_and_run`,
   `opi_elf_symbols`, `opi_debug_stop_reason`, `opi_debug_run_to` and `opi_debug_stack_trace` fail. Name only build
   output folders.
 - Start the hub before the agent's first call (`opi hub start`, or `opi doctor`). The server connects at the
@@ -87,7 +87,7 @@ picks](https://github.com/Rioverz/opi-mcp/blob/main/docs/sessions.md)).
 
 ## Tools
 
-All 27 tools are listed here; arguments and results are in the [tool reference](https://github.com/Rioverz/opi-mcp/blob/main/docs/tools.md).
+All 28 tools are listed here; arguments and results are in the [tool reference](https://github.com/Rioverz/opi-mcp/blob/main/docs/tools.md).
 
 | Tool | What it does |
 |---|---|
@@ -100,6 +100,7 @@ All 27 tools are listed here; arguments and results are in the [tool reference](
 | `opi_debug_stop_reason`, `opi_debug_run_to` | Where the target stopped, and run to a function or address |
 | `opi_debug_stack_trace` | Call stack of the halted core; pass the ELF again after each flash |
 | `opi_flash_program`, `opi_flash_and_run` | Flash an image, optionally read its first RTT text |
+| `opi_flash_verify` | Compare the flash with an image, write nothing |
 | `opi_rtt_read`, `opi_debug_run_to_text` | Read RTT text, or run until a text appears |
 | `opi_semihosting_read` | Read the firmware's semihosting text and its exit |
 | `opi_elf_symbols` | Look up a symbol in an ELF file |
