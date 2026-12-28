@@ -605,18 +605,22 @@ async fn a_wait_ends_at_a_breakpoint_halt() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_wait_sees_a_halt_made_while_it_waits() {
     let hub = hub(&["success"]).await;
-    let mut mcp = Mcp::at(&url(&hub));
+    let frames = common::Frames::to(&hub).await;
+    let mut mcp = Mcp::at(&frames.url());
     mcp.initialize().await;
     let session = attached(&mut mcp, json!({})).await;
     mcp.ok("opi_debug_run", json!({"session_id": session}))
         .await;
-    let start = Instant::now();
+    let mark = frames.mark();
     let waiting = mcp
         .send_call(
             "opi_debug_wait_halt",
             json!({"session_id": session, "timeout_ms": LONG_WAIT_MS}),
         )
         .await;
+    // The wait has asked for the status of the running core
+    common::until_statuses(&frames, mark, 1).await;
+    let start = Instant::now();
     tokio::time::sleep(HALT_AFTER).await;
     let halt = mcp
         .send_call("opi_debug_halt", json!({"session_id": session}))
@@ -820,13 +824,14 @@ async fn the_frame_hold_holds_only_its_method_on_its_session() {
         .await
         .unwrap();
     frames.hold("session.status", &id(first.id()), HOLD_CHECK);
+    let mark = frames.mark();
     let start = Instant::now();
     let held = async {
         first.status().await.unwrap();
         start.elapsed()
     };
     let others = async {
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        frames.until_sent(mark, "session.status").await;
         let started = Instant::now();
         second.status().await.unwrap();
         let other_session = started.elapsed();
@@ -1071,8 +1076,7 @@ async fn a_cancel_in_the_pick_sends_nothing_after_it() {
 async fn a_cancel_in_the_status_read_of_a_reset_resets_nothing() {
     let mut rig = common::rtt_rig(&["rtt"]).await;
     let session = rig.session.clone();
-    rig.frames
-        .hold_once("session.status", &session, common::HOLD_CHANGE);
+    rig.frames.gate_once("session.status", &session);
     let call = json!({"session_id": session});
     let waiting =
         common::cancel_in_the_hold(&mut rig, "opi_debug_reset", call, "session.status").await;

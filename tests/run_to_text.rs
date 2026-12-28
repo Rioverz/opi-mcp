@@ -5,13 +5,13 @@ mod common;
 use std::time::{Duration, Instant};
 
 use common::{
-    ANSWER_BYTES, BLOCK_B, CRASHES, ElfBench, FAST_TICK, FILLER, Frames, HOLD_CHANGE, HOLD_LONG,
-    LOCKS, LONG_WAIT_MS, Mcp, NEVER, QUIET, READ_END_BOUND, READ_FLOOR_MS, Rig, SHORT_WAIT_MS,
-    TICKS, UNKNOWN, block_a_then_held_unsubscribe, call_until, cancel_already_held,
+    ANSWER_BOUND, ANSWER_BYTES, BLOCK_B, CRASHES, ElfBench, FILLER, Frames, HOLD_CHANGE, HOLD_LONG,
+    LOCKS, LONG_WAIT_MS, Mcp, NEVER, NEVER_TICK, QUIET, READ_END_BOUND, READ_FLOOR_MS, Rig,
+    SHORT_WAIT_MS, TICKS, UNKNOWN, block_a_then_held_unsubscribe, call_until, cancel_already_held,
     cancel_in_the_hold, cancel_in_the_status_after_the_halt, client, commands, count, dead_url,
     drained, logged_rtt_hub, next_read_on_time_and_no_answer, read_block_a, refused, rtt_rig,
-    rtt_rig_polled, rtt_rig_ticking, scripted_session, send_into_the_hold, unanswered,
-    until_closed, until_statuses,
+    rtt_rig_ticking, scripted_session, send_into_the_hold, unanswered, until_all_text_read,
+    until_closed, until_statuses, url,
 };
 use opi_protocol::ForceApproval;
 use serde_json::{Value, json};
@@ -26,6 +26,10 @@ const FOUND_BUDGET: usize = 400;
 const SHORT_DEADLINE_MS: u64 = 300;
 /// Read hold past the deadline and before the call read floor ends
 const PAST_DEADLINE: Duration = Duration::from_millis(600);
+
+/// Statuses before the wait of a call whose reader is not connected yet:
+/// one of the call, one of the reader's connection
+const START_STATUSES: usize = 2;
 
 impl Rig {
     async fn halt(&mut self) {
@@ -45,6 +49,36 @@ impl Rig {
             )
             .await;
         last_line(read["text"].as_str().unwrap()).unwrap_or_else(|| panic!("no line: {read}"))
+    }
+
+    /// Halt, then the newest whole flood line opi-hub has: with all text
+    /// before the halt read, every later line comes after the next run
+    async fn newest_line_at_a_halt(&mut self) -> u64 {
+        self.newest_line().await;
+        self.halt().await;
+        let Rig { _hub: hub, .. } = &*self;
+        until_all_text_read(&url(hub), &self.session).await;
+        let mut ask = json!({"session_id": self.session, "from": "oldest", "max_bytes": 65536,
+            "timeout_ms": SHORT_WAIT_MS});
+        let mut text = String::new();
+        loop {
+            let read = self.mcp.ok("opi_rtt_read", ask.clone()).await;
+            text.push_str(read["text"].as_str().unwrap());
+            // Cut at its size, so more is kept
+            if read["stopped"] != "bytes" {
+                return last_line(&text).unwrap_or_else(|| panic!("no line: {read}"));
+            }
+            ask["from"] = json!("next");
+        }
+    }
+
+    /// Call id of an RTT read that holds the reader
+    async fn reading(&mut self) -> i64 {
+        let mark = self.frames.mark();
+        let read = json!({"session_id": self.session, "timeout_ms": 3000});
+        let id = self.mcp.send_call("opi_rtt_read", read).await;
+        self.frames.until_sent(mark, "rtt.read").await;
+        id
     }
 
     fn arguments(&self, text: &str, timeout_ms: u64) -> Value {
@@ -86,9 +120,7 @@ fn no_run_summary(timeout_ms: u64) -> String {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_flood_line_is_found_after_the_run_in_one_call() {
     let mut rig = rtt_rig(&["rtt-flood"]).await;
-    // opi-hub drains RTT only while the core runs, so read before the halt
-    let wanted = rig.newest_line().await + AHEAD_LINES;
-    rig.halt().await;
+    let wanted = rig.newest_line_at_a_halt().await + AHEAD_LINES;
     let mark = rig.frames.mark();
     let mut arguments = rig.arguments(&needle(wanted), LONG_WAIT_MS);
     arguments["max_bytes"] = json!(ANSWER_BYTES);
@@ -146,11 +178,18 @@ async fn a_flood_line_is_found_after_the_run_in_one_call() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_running_start_is_not_run_or_halted() {
     let mut rig = rtt_rig(&["rtt-flood"]).await;
-    let wanted = rig.newest_line().await + AHEAD_LINES;
     let mark = rig.frames.mark();
-    let mut arguments = rig.arguments(&needle(wanted), LONG_WAIT_MS);
+    let mut arguments = rig.arguments(NEVER, LONG_WAIT_MS);
     arguments["halt"] = json!(false);
-    let reply = rig.mcp.ok("opi_debug_run_to_text", arguments).await;
+    let id = rig.mcp.send_call("opi_debug_run_to_text", arguments).await;
+    // The text comes once the wait has acted on one status and asked again
+    until_statuses(&rig.frames, mark, START_STATUSES + 2).await;
+    let line = json!(format!("{NEVER}\n"));
+    rig.frames
+        .answer_with("rtt.read", &rig.session, Value::Null, "text", line);
+    let result = rig.mcp.call_answer(id, "opi_debug_run_to_text").await;
+    assert!(!result.is_error(), "{}", result.0);
+    let reply = result.json();
     assert_eq!(reply["found"], true, "{reply}");
     let sent = rig.frames.since(mark);
     assert_eq!(count(&sent, "debug.run"), 0, "{sent:?}");
@@ -191,18 +230,35 @@ fn assert_halted(reply: &Value, text: &str) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_found_halts_right_after_the_matching_read() {
     let mut rig = rtt_rig(&["rtt-flood"]).await;
-    let wanted = needle(rig.newest_line().await + AHEAD_LINES);
+    // The start read passes, the reads of the wait bring other text
+    let other = json!("other line\n");
+    rig.frames
+        .answer_with_after("rtt.read", &rig.session, 1, Value::Null, "text", other);
     let mark = rig.frames.mark();
-    let mut arguments = rig.arguments(&wanted, LONG_WAIT_MS);
+    let mut arguments = rig.arguments(NEVER, LONG_WAIT_MS);
     arguments["max_bytes"] = json!(ANSWER_BYTES);
-    let result = rig.mcp.call("opi_debug_run_to_text", arguments).await;
+    let id = rig.mcp.send_call("opi_debug_run_to_text", arguments).await;
+    rig.frames.until_sent_times(mark, "rtt.read", 3).await;
+    // Then one brings the match behind more text than fits in the answer
+    let matching = json!(format!(
+        "{}{NEVER}\n",
+        "other line\n".repeat(FOUND_BUDGET / 10)
+    ));
+    rig.frames
+        .answer_instead("rtt.read", &rig.session, Value::Null, "text", matching);
+    let result = rig.mcp.call_answer(id, "opi_debug_run_to_text").await;
     assert!(!result.is_error(), "{}", result.0);
     let reply = result.json();
-    assert_halted(&reply, &wanted);
+    assert_halted(&reply, NEVER);
+    let text = reply["text"].as_str().unwrap();
+    assert!(text.ends_with(&format!("{NEVER}\n")), "{reply}");
+    assert_eq!(text.len() as u64, ANSWER_BYTES, "{reply}");
     assert!(result.text().len() < FOUND_BUDGET, "{}", result.text());
     let sent = rig.frames.since(mark);
     let (halt, read) = after_read(&sent, "debug.halt");
     assert_eq!(halt, read + 1, "{sent:?}");
+    // The start read and two with other text came before the match
+    assert!(count(&sent[..halt], "rtt.read") > 3, "{sent:?}");
     assert_eq!(
         sent[halt..],
         ["debug.halt", "session.status", "debug.read_register"],
@@ -216,9 +272,7 @@ async fn a_found_halts_right_after_the_matching_read() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_found_after_the_run_halts_right_after_the_matching_read() {
     let mut rig = rtt_rig(&["rtt-flood"]).await;
-    // The hub drains RTT only while the core runs, so read before the halt
-    let wanted = needle(rig.newest_line().await + AHEAD_LINES);
-    rig.halt().await;
+    let wanted = needle(rig.newest_line_at_a_halt().await + AHEAD_LINES);
     let mark = rig.frames.mark();
     let reply = rig
         .mcp
@@ -242,8 +296,11 @@ async fn a_found_after_the_run_halts_right_after_the_matching_read() {
 async fn a_match_read_after_the_deadline_still_halts() {
     let mut rig = rtt_rig(&["rtt-flood"]).await;
     rig.newest_line().await;
-    // Start read passes, the first wait read holds the filler line and
-    // answers after the deadline, inside the read end
+    // Start read passes, the first wait read brings a line and answers
+    // after the deadline, inside the read end
+    let line = json!(format!("{FILLER}\n"));
+    rig.frames
+        .answer_with_after("rtt.read", &rig.session, 1, Value::Null, "text", line);
     rig.frames
         .hold_after("rtt.read", &rig.session, 1, PAST_DEADLINE);
     let mark = rig.frames.mark();
@@ -309,27 +366,32 @@ async fn a_refused_halt_on_a_session_never_held_names_acquire_control() {
 async fn a_refused_halt_on_a_session_taken_by_force_names_acquire_control() {
     let mut rig = rtt_rig(&["rtt-flood"]).await;
     rig.newest_line().await;
-    rig.frames
-        .hold_after("rtt.read", &rig.session, 1, HOLD_CHANGE);
+    rig.frames.gate_once_after("rtt.read", &rig.session, 1);
+    let mark = rig.frames.mark();
     let waiting = rig
         .mcp
         .send_call("opi_debug_run_to_text", rig.arguments(FILLER, LONG_WAIT_MS))
         .await;
     // The matching read is held: another client takes the session
-    tokio::time::sleep(QUIET).await;
+    rig.frames.until_sent_times(mark, "rtt.read", 2).await;
     let other = client(&rig.frames.url(), "seizer").await;
     other
         .session(rig.session.parse().unwrap())
         .force_control(ForceApproval::Interactive, "a test takes over")
         .await
         .unwrap();
+    // The force event of the hub makes this server forget the session
+    let forced = |event: &Value| {
+        event["method"] == "session.control_changed" && event["params"]["how"] == "force"
+    };
+    rig.mcp.events_until(forced).await;
+    rig.frames.open_gate();
     let result = rig.mcp.call_answer(waiting, "opi_debug_run_to_text").await;
     assert!(result.is_error(), "{}", result.0);
     let error = result.json();
     assert_eq!(error["found"], true, "{error}");
     assert!(error["text"].as_str().unwrap().contains(FILLER), "{error}");
     assert!(error.get("halt_ms").is_none(), "{error}");
-    // The force event of the hub made this server forget the session first
     assert!(error.get("note").is_none(), "{error}");
     assert_eq!(error["reason"], "no_controller", "{error}");
     assert!(
@@ -348,22 +410,22 @@ async fn a_refused_halt_on_a_session_taken_by_force_names_acquire_control() {
 async fn a_cancel_before_the_match_sends_no_halt() {
     let mut rig = rtt_rig(&["rtt-flood"]).await;
     rig.newest_line().await;
-    rig.frames
-        .hold_after("rtt.read", &rig.session, 1, HOLD_CHANGE);
+    rig.frames.gate_once_after("rtt.read", &rig.session, 1);
     let mark = rig.frames.mark();
     let waiting = rig
         .mcp
         .send_call("opi_debug_run_to_text", rig.arguments(FILLER, LONG_WAIT_MS))
         .await;
-    tokio::time::sleep(QUIET).await;
+    rig.frames.until_sent_times(mark, "rtt.read", 2).await;
     rig.mcp.cancel(waiting).await;
-    // The held read has answered by then
-    tokio::time::sleep(HOLD_CHANGE).await;
+    tokio::time::sleep(QUIET).await;
+    // The matching read is answered, a halt would follow it at once
+    rig.frames.open_gate();
+    tokio::time::sleep(QUIET).await;
     let sent = rig.frames.since(mark);
     assert_eq!(count(&sent, "debug.halt"), 0, "{sent:?}");
     assert_eq!(commands(&rig.log, "halt"), 0);
     unanswered(&mut rig.mcp, waiting, "opi_debug_run_to_text").await;
-    rig.frames.release();
     assert!(rig.mcp.close().await.success());
 }
 
@@ -371,7 +433,7 @@ async fn a_cancel_before_the_match_sends_no_halt() {
 async fn a_held_halt_then_held_status_answers_timed_out_with_found() {
     let mut rig = rtt_rig(&["rtt-flood"]).await;
     rig.newest_line().await;
-    rig.frames.hold("debug.halt", &rig.session, HOLD_CHANGE);
+    rig.frames.gate_once("debug.halt", &rig.session);
     let arguments = rig.arguments(FILLER, HELD_MATCH_WAIT_MS);
     let started = Instant::now();
     let (_, waiting) =
@@ -379,6 +441,9 @@ async fn a_held_halt_then_held_status_answers_timed_out_with_found() {
     let halted = Instant::now();
     // Only the status after the halt is held, not the polls before it
     rig.frames.hold("session.status", &rig.session, HOLD_LONG);
+    // The halt is answered past the deadline of the call
+    tokio::time::sleep(HOLD_CHANGE).await;
+    rig.frames.open_gate();
     let result = rig.mcp.call_answer(waiting, "opi_debug_run_to_text").await;
     let took = started.elapsed();
     let since_halt = halted.elapsed();
@@ -414,12 +479,15 @@ const HELD_MATCH_WAIT_MS: u64 = 1000;
 async fn a_status_after_a_late_halt_inside_the_read_floor_gives_the_stop() {
     let mut rig = rtt_rig(&["rtt-flood"]).await;
     rig.newest_line().await;
-    rig.frames.hold("debug.halt", &rig.session, HOLD_CHANGE);
+    rig.frames.gate_once("debug.halt", &rig.session);
     let arguments = rig.arguments(FILLER, HELD_MATCH_WAIT_MS);
     let started = Instant::now();
     let (_, waiting) =
         send_into_the_hold(&mut rig, "opi_debug_run_to_text", arguments, "debug.halt").await;
     rig.frames.hold("session.status", &rig.session, STATUS_LAG);
+    // The halt is answered past the deadline of the call
+    tokio::time::sleep(HOLD_CHANGE).await;
+    rig.frames.open_gate();
     let result = rig.mcp.call_answer(waiting, "opi_debug_run_to_text").await;
     let took = started.elapsed();
     assert!(!result.is_error(), "{}", result.0);
@@ -435,13 +503,12 @@ async fn a_status_after_a_late_halt_inside_the_read_floor_gives_the_stop() {
 async fn a_cancel_during_the_halt_sends_nothing_more() {
     let mut rig = rtt_rig(&["rtt-flood"]).await;
     rig.newest_line().await;
-    rig.frames.hold("debug.halt", &rig.session, HOLD_CHANGE);
+    rig.frames.gate_once("debug.halt", &rig.session);
     let arguments = rig.arguments(FILLER, LONG_WAIT_MS);
     let waiting =
         cancel_in_the_hold(&mut rig, "opi_debug_run_to_text", arguments, "debug.halt").await;
     assert_eq!(commands(&rig.log, "halt"), 1);
     unanswered(&mut rig.mcp, waiting, "opi_debug_run_to_text").await;
-    rig.frames.release();
     assert!(rig.mcp.close().await.success());
 }
 
@@ -478,7 +545,7 @@ async fn a_text_never_printed_times_out_and_leaves_it_running() {
 async fn a_read_lost_after_the_run_with_no_text_says_that_the_target_ran() {
     let mut rig = rtt_rig(&["rtt"]).await;
     rig.halt().await;
-    rig.frames.hold_once("debug.run", &rig.session, QUIET);
+    rig.frames.gate_once("debug.run", &rig.session);
     let mark = rig.frames.mark();
     let id = rig
         .mcp
@@ -486,6 +553,7 @@ async fn a_read_lost_after_the_run_with_no_text_says_that_the_target_ran() {
         .await;
     rig.frames.until_sent(mark, "debug.run").await;
     rig.frames.lose_a_read(&rig.session);
+    rig.frames.open_gate();
     let result = rig.mcp.call_answer(id, "opi_debug_run_to_text").await;
     assert!(result.is_error(), "{}", result.0);
     let text = result.text();
@@ -563,20 +631,24 @@ async fn a_halt_is_answered_with_the_reply_that_says_all_text_is_read() {
     assert_eq!(waits.len(), 2, "{waits:?}");
 }
 
-/// The word is opi-hub's own, given time to read all text before the halt is told
+/// The word is opi-hub's own, it has read all text before the halt is told
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_halt_is_answered_once_opi_hub_says_all_text_is_read() {
-    const HALT_HELD: Duration = Duration::from_millis(500);
     let mut rig = rtt_rig(&["rtt-flood", "--self-halt", "breakpoint"]).await;
+    let Rig { _hub: hub, .. } = &rig;
+    let hub_url = url(hub);
+    // The first status after the start tells the halt
+    rig.frames
+        .gate_once_after("session.status", &rig.session, START_STATUSES);
     let mark = rig.frames.mark();
     let id = rig
         .mcp
         .send_call("opi_debug_run_to_text", rig.arguments(NEVER, LONG_WAIT_MS))
         .await;
-    // The first status after the run tells the halt
-    rig.frames.until_sent_times(mark, "debug.run", 1).await;
-    rig.frames
-        .hold_once("session.status", &rig.session, HALT_HELD);
+    until_statuses(&rig.frames, mark, START_STATUSES + 1).await;
+    assert_eq!(count(&rig.frames.since(mark), "debug.run"), 1);
+    until_all_text_read(&hub_url, &rig.session).await;
+    rig.frames.open_gate();
     let reply = rig
         .mcp
         .call_answer(id, "opi_debug_run_to_text")
@@ -612,19 +684,34 @@ async fn a_halt_with_no_word_on_the_text_is_answered_after_a_short_wait() {
     assert!(waits.len() > 2 && waited <= 1500, "{waits:?}");
 }
 
+/// Text of the read reply after a stop, never in the flood
+const LAST_LINE: &str = "last line\n";
+
+/// Members of a read reply that brings one line
+fn last_line_reply() -> Value {
+    json!({"text": LAST_LINE})
+}
+
+/// The text of the read after the stop is the end of the answer
+fn assert_ends_with_the_last_line(reply: &Value) {
+    assert!(
+        reply["text"].as_str().unwrap().ends_with(LAST_LINE),
+        "{reply}"
+    );
+}
+
 /// The text taken before the reply that cannot be read is not lost
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failed_read_in_the_wait_for_the_last_lines_answers_the_text_and_the_failure() {
-    // opi-hub has text before the server asks status and sees the halt
-    let args = ["rtt-flood", "--self-halt", "breakpoint"];
-    let mut rig = rtt_rig_ticking(&args, &[], FAST_TICK).await;
+    // The reply before the broken one brings the text, whatever opi-hub has
+    let mut rig = rtt_rig(&["rtt-flood", "--self-halt", "breakpoint"]).await;
     rig.frames
-        .answer_after_stop(&rig.session, &[json!({}), json!({"text": 5})]);
+        .answer_after_stop(&rig.session, &[last_line_reply(), json!({"text": 5})]);
     let reply = rig
         .mcp
         .ok("opi_debug_run_to_text", rig.arguments(NEVER, LONG_WAIT_MS))
         .await;
-    assert_ne!(reply["text"], "", "{reply}");
+    assert_ends_with_the_last_line(&reply);
     assert_eq!(reply["found"], false, "{reply}");
     assert_eq!(reply["halted"], true, "{reply}");
     assert!(reply["ended_by"].is_string(), "{reply}");
@@ -638,18 +725,18 @@ async fn a_failed_read_in_the_wait_for_the_last_lines_answers_the_text_and_the_f
 /// As above with the halt seen before any text reached opi-hub
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failed_read_after_a_halt_seen_before_the_text_answers_the_text_and_the_failure() {
-    // The server's own status takes the halt, opi-hub drains a tick later
+    // opi-hub reads no text itself. The first read after the stop has none,
+    // then comes the text, then the broken reply
     let args = ["rtt-flood", "--self-halt", "breakpoint"];
-    let (_log, mut rig) = rtt_rig_polled(&args, &[]).await;
-    // opi-hub drains a halt on its next tick, so the read to break is the
-    // one after the first read with text, not a fixed read after the stop
-    rig.frames
-        .answer_after_text(&rig.session, &[json!({"text": 5})]);
+    let mut rig = rtt_rig_ticking(&args, &[], NEVER_TICK).await;
+    let replies = [json!({"text": ""}), last_line_reply(), json!({"text": 5})];
+    rig.frames.answer_after_stop(&rig.session, &replies);
     let reply = rig
         .mcp
         .ok("opi_debug_run_to_text", rig.arguments(NEVER, LONG_WAIT_MS))
         .await;
-    assert_ne!(reply["text"], "", "{reply}");
+    // No read before the stop had text
+    assert_eq!(reply["text"], LAST_LINE, "{reply}");
     assert_eq!(reply["found"], false, "{reply}");
     assert_eq!(reply["halted"], true, "{reply}");
     assert!(reply["ended_by"].is_string(), "{reply}");
@@ -693,6 +780,18 @@ async fn a_lock_up_in_the_wait_gets_one_read() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_lock_up_whose_read_is_cut_does_not_say_text_is_unread() {
     let mut rig = rtt_rig(&["rtt-flood"]).await;
+    // The first status after the start tells the lock-up
+    let locked_up = json!("locked_up");
+    rig.frames.answer_with_after(
+        "session.status",
+        &rig.session,
+        START_STATUSES,
+        Value::Null,
+        "run_state",
+        locked_up,
+    );
+    rig.frames
+        .gate_once_after("session.status", &rig.session, START_STATUSES);
     let mark = rig.frames.mark();
     let started = Instant::now();
     let id = rig
@@ -702,23 +801,14 @@ async fn a_lock_up_whose_read_is_cut_does_not_say_text_is_unread() {
             rig.arguments(NEVER, SHORT_DEADLINE_MS),
         )
         .await;
-    // The start is over once the wait reads
-    rig.frames.until_sent_times(mark, "rtt.read", 2).await;
-    let run = rig.frames.mark();
-    rig.frames.answer_with(
-        "session.status",
-        &rig.session,
-        Value::Null,
-        "run_state",
-        json!("locked_up"),
-    );
-    rig.frames
-        .hold_once("session.status", &rig.session, STATUS_LAG);
-    until_statuses(&rig.frames, run, 1).await;
+    until_statuses(&rig.frames, mark, START_STATUSES + 1).await;
     // No read is sent while the status is held, so the next one is the
     // read after the lock-up, held past the read end of the call
     rig.frames
         .hold_once("rtt.read", &rig.session, READ_END + HOLD_CHANGE);
+    // Asked before the deadline of the call, answered after it
+    tokio::time::sleep(STATUS_LAG).await;
+    rig.frames.open_gate();
     let reply = rig
         .mcp
         .call_answer(id, "opi_debug_run_to_text")
@@ -727,7 +817,7 @@ async fn a_lock_up_whose_read_is_cut_does_not_say_text_is_unread() {
     let took = started.elapsed();
     assert_eq!(reply["found"], false, "{reply}");
     let summary = reply["summary"].as_str().unwrap();
-    // The lock-up was seen before the deadline and its read was cut
+    // The lock-up ended the call, not its deadline, and its read was cut
     assert!(!summary.contains(" not seen after "), "{reply}");
     assert!(took >= READ_END, "{took:?} {reply}");
     assert!(
@@ -743,22 +833,21 @@ async fn a_cancel_in_the_wait_for_the_last_lines_ends_the_call() {
     let mut rig = rtt_rig(&["rtt-flood", "--self-halt", "breakpoint"]).await;
     // No read after the stop says that all text is read, so the wait comes
     rig.frames.answer_after_stop(&rig.session, &[]);
+    // The first status after the start tells the halt
+    rig.frames
+        .gate_once_after("session.status", &rig.session, START_STATUSES);
     let mark = rig.frames.mark();
     let id = rig
         .mcp
         .send_call("opi_debug_run_to_text", rig.arguments(NEVER, LONG_WAIT_MS))
         .await;
-    // The first status after the run tells the halt
-    rig.frames.until_sent_times(mark, "debug.run", 1).await;
-    let run = rig.frames.mark();
-    rig.frames
-        .hold_once("session.status", &rig.session, HOLD_CHANGE);
-    until_statuses(&rig.frames, run, 1).await;
+    until_statuses(&rig.frames, mark, START_STATUSES + 1).await;
+    assert_eq!(count(&rig.frames.since(mark), "debug.run"), 1);
     // No read is sent while the status is held, so the second one from here
     // is the first with a wait after the halt
     let halted = rig.frames.mark();
-    rig.frames
-        .hold_after("rtt.read", &rig.session, 1, HOLD_CHANGE);
+    rig.frames.gate_once_after("rtt.read", &rig.session, 1);
+    rig.frames.open_gate();
     rig.frames.until_sent_times(halted, "rtt.read", 2).await;
     cancel_already_held(&mut rig, id).await;
     unanswered(&mut rig.mcp, id, "opi_debug_run_to_text").await;
@@ -779,14 +868,10 @@ fn assert_stop_without_pc(reply: &Value) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_pc_read_after_the_stop_keeps_the_text() {
-    // The core halts only once a read took text, so the pc is read after text
-    let args = [
-        "rtt-flood",
-        "--self-halt",
-        "breakpoint",
-        "--self-halt-after-text",
-    ];
-    let mut rig = rtt_rig(&args).await;
+    let mut rig = rtt_rig(&["rtt-flood", "--self-halt", "breakpoint"]).await;
+    // The read after the stop brings the text, whatever opi-hub has
+    let all_read = common::merged(last_line_reply(), &json!({"read_halt_seq": 7}));
+    rig.frames.answer_after_stop(&rig.session, &[all_read]);
     rig.frames.refuse_a_pc_read(&rig.session);
     let reply = rig
         .mcp
@@ -794,34 +879,52 @@ async fn a_refused_pc_read_after_the_stop_keeps_the_text() {
         .await;
     assert_eq!(reply["found"], false, "{reply}");
     assert_stop_without_pc(&reply);
+    assert_ends_with_the_last_line(&reply);
     assert!(rig.mcp.close().await.success());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_pc_read_after_a_match_in_the_last_lines_keeps_the_match() {
     let mut rig = rtt_rig(&["rtt-flood", "--self-halt", "breakpoint"]).await;
-    let passed = needle(rig.newest_line().await);
+    let oldest = json!({"session_id": rig.session, "from": "oldest", "max_bytes": 640,
+        "timeout_ms": SHORT_WAIT_MS});
+    let started = Instant::now();
+    // The core halts at its first status, maybe before the first line, and
+    // a halted core brings no more text: run it again until a line is kept
+    let (read, number) = loop {
+        let read = rig.mcp.ok("opi_rtt_read", oldest.clone()).await;
+        if let Some(number) = last_line(read["text"].as_str().unwrap()) {
+            break (read, number);
+        }
+        assert!(started.elapsed() < ANSWER_BOUND, "no line: {read}");
+        rig.mcp
+            .ok("opi_debug_run", json!({"session_id": rig.session}))
+            .await;
+    };
+    let text = read["text"].as_str().unwrap();
+    let passed = needle(number);
+    let before = read["next"].as_u64().unwrap() - text.len() as u64;
+    // The answer has room for the whole read after the stop: the line is at
+    // its start, any amount of text after it
+    let mut arguments = rig.arguments(&passed, LONG_WAIT_MS);
+    arguments["max_bytes"] = json!(65536);
     // The first status is of the start, the second one sees the stop
     rig.frames
-        .hold_after("session.status", &rig.session, 1, QUIET);
+        .gate_once_after("session.status", &rig.session, 1);
     let mark = rig.frames.mark();
-    let id = rig
-        .mcp
-        .send_call(
-            "opi_debug_run_to_text",
-            rig.arguments(&passed, LONG_WAIT_MS),
-        )
-        .await;
-    rig.frames.until_sent_times(mark, "session.status", 2).await;
-    // Only the read after the stop is asked for the oldest text, which
-    // holds the line
+    let id = rig.mcp.send_call("opi_debug_run_to_text", arguments).await;
+    until_statuses(&rig.frames, mark, 2).await;
+    // Only the read after the stop is asked for text from before the call,
+    // which opi-hub still has
     rig.frames
-        .rewrite_on("rtt.read", &rig.session, "from", json!("oldest"));
+        .rewrite_on("rtt.read", &rig.session, "from", json!(before));
     rig.frames.refuse_a_pc_read(&rig.session);
+    rig.frames.open_gate();
     let result = rig.mcp.call_answer(id, "opi_debug_run_to_text").await;
     let reply = result.json();
     assert!(!result.is_error(), "{reply}");
     assert_eq!(reply["found"], true, "{reply}");
+    assert!(reply["text"].as_str().unwrap().contains(&passed), "{reply}");
     assert_stop_without_pc(&reply);
     assert_eq!(count(&rig.frames.since(mark), "debug.halt"), 0);
     assert!(rig.mcp.close().await.success());
@@ -830,19 +933,19 @@ async fn a_refused_pc_read_after_a_match_in_the_last_lines_keeps_the_match() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_pc_read_after_the_halt_of_a_match_fails_with_the_match() {
     let mut rig = rtt_rig(&["rtt-flood"]).await;
-    let wanted = needle(rig.newest_line().await + AHEAD_LINES);
+    // The first read of the wait brings the match
+    let line = json!(format!("{NEVER}\n"));
+    rig.frames
+        .answer_with_after("rtt.read", &rig.session, 1, Value::Null, "text", line);
     rig.frames.refuse_a_pc_read(&rig.session);
     let result = rig
         .mcp
-        .call(
-            "opi_debug_run_to_text",
-            rig.arguments(&wanted, LONG_WAIT_MS),
-        )
+        .call("opi_debug_run_to_text", rig.arguments(NEVER, LONG_WAIT_MS))
         .await;
     let error = result.json();
     assert!(result.is_error(), "{error}");
     assert_eq!(error["found"], true, "{error}");
-    assert!(error["text"].as_str().unwrap().contains(&wanted), "{error}");
+    assert!(error["text"].as_str().unwrap().contains(NEVER), "{error}");
     assert!(error["halt_ms"].is_u64(), "{error}");
     assert!(rig.mcp.close().await.success());
 }
@@ -1032,11 +1135,13 @@ async fn bad_arguments_are_named_and_nothing_is_sent() {
 async fn a_cancel_frees_the_reader_and_the_next_read_is_on_time() {
     let mut rig = rtt_rig(&["rtt"]).await;
     drained(&mut rig.mcp, &rig.session).await;
+    let mark = rig.frames.mark();
     let waiting = rig
         .mcp
         .send_call("opi_debug_run_to_text", rig.arguments(NEVER, LONG_WAIT_MS))
         .await;
-    tokio::time::sleep(QUIET).await;
+    // The first read is the start read, the second one waits
+    rig.frames.until_sent_times(mark, "rtt.read", 2).await;
     let started = Instant::now();
     rig.mcp.cancel(waiting).await;
     let next =
@@ -1112,8 +1217,10 @@ async fn an_rtt_read_during_the_wait_waits_its_turn() {
     let far = needle(rig.newest_line().await + FAR_LINES);
     let mut arguments = rig.arguments(&far, 1500);
     arguments["max_bytes"] = json!(ANSWER_BYTES);
+    let mark = rig.frames.mark();
     let waiting = rig.mcp.send_call("opi_debug_run_to_text", arguments).await;
-    tokio::time::sleep(QUIET).await;
+    // The first read is the start read, the second one waits
+    rig.frames.until_sent_times(mark, "rtt.read", 2).await;
     let queued = rig
         .mcp
         .ok(
@@ -1148,14 +1255,7 @@ async fn a_busy_reader_runs_nothing() {
     let mut rig = rtt_rig(&["rtt"]).await;
     drained(&mut rig.mcp, &rig.session).await;
     rig.halt().await;
-    let holding = rig
-        .mcp
-        .send_call(
-            "opi_rtt_read",
-            json!({"session_id": rig.session, "timeout_ms": 3000}),
-        )
-        .await;
-    tokio::time::sleep(QUIET).await;
+    let holding = rig.reading().await;
     let mark = rig.frames.mark();
     let reply = rig
         .mcp
@@ -1181,28 +1281,19 @@ async fn a_busy_reader_runs_nothing() {
 async fn a_core_that_stopped_behind_a_busy_reader_is_not_called_running() {
     let mut rig = rtt_rig(&["rtt"]).await;
     drained(&mut rig.mcp, &rig.session).await;
-    let holding = rig
-        .mcp
-        .send_call(
-            "opi_rtt_read",
-            json!({"session_id": rig.session, "timeout_ms": 3000}),
-        )
-        .await;
-    tokio::time::sleep(QUIET).await;
-    let mark = rig.frames.mark();
-    let arguments = rig.arguments(NEVER, SHORT_WAIT_MS);
-    let call = rig.mcp.send_call("opi_debug_run_to_text", arguments).await;
+    let holding = rig.reading().await;
     // The start status says running, the one for the answer halted
-    until_statuses(&rig.frames, mark, 1).await;
-    tokio::time::sleep(Duration::from_millis(SHORT_WAIT_MS / 2)).await;
-    rig.frames.answer_with(
+    let halted = json!("halted");
+    rig.frames.answer_with_after(
         "session.status",
         &rig.session,
+        1,
         Value::Null,
         "run_state",
-        json!("halted"),
+        halted,
     );
-    let reply = rig.mcp.call_answer(call, "opi_debug_run_to_text").await;
+    let arguments = rig.arguments(NEVER, SHORT_WAIT_MS);
+    let reply = rig.mcp.call("opi_debug_run_to_text", arguments).await;
     assert!(!reply.is_error(), "{}", reply.0);
     let reply = reply.json();
     assert_eq!(reply["halted"], true, "{reply}");
@@ -1221,9 +1312,7 @@ async fn a_core_that_stopped_behind_a_busy_reader_is_not_called_running() {
 async fn a_busy_reader_and_a_held_status_leave_the_state_unknown() {
     let mut rig = rtt_rig(&["rtt"]).await;
     drained(&mut rig.mcp, &rig.session).await;
-    let read = json!({"session_id": rig.session, "timeout_ms": 3000});
-    let holding = rig.mcp.send_call("opi_rtt_read", read).await;
-    tokio::time::sleep(QUIET).await;
+    let holding = rig.reading().await;
     // The start status passes, the one for the answer is held
     rig.frames
         .hold_after("session.status", &rig.session, 1, common::HOLD_LONG);

@@ -7,10 +7,10 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use common::{
-    FLASH, Frames, HOLD_CHANGE, Mcp, OTHER_TARGET, PROBE, QUIET, RAM, READ_WAIT_MS, TARGET,
-    TWO_PROBES, ToolResult, assert_receipt_refused, attached, client, commands, count, dead_url,
-    exit_of, flash_on, hub, logged_hub, merged, pair, raw_image, receipt, relay_bench,
-    send_into_the_hold, session_status_of, until_logged, url, user_file_hub, without, write_on,
+    FLASH, Frames, Mcp, OTHER_TARGET, PROBE, QUIET, RAM, READ_WAIT_MS, TARGET, TWO_PROBES,
+    ToolResult, assert_receipt_refused, attached, client, commands, count, dead_url, exit_of,
+    flash_on, hub, logged_hub, merged, pair, raw_image, receipt, relay_bench, send_into_the_hold,
+    session_status_of, until_logged, url, user_file_hub, without, write_on,
 };
 use opi_protocol::{ImageFormat, ProbeList};
 use serde_json::{Value, json};
@@ -409,7 +409,7 @@ async fn guard_cancel_changes_nothing(
     } else {
         ""
     };
-    rig.frames.hold_once(method, held, HOLD_CHANGE);
+    rig.frames.gate_once(method, held);
     let arguments = merged(change_on(tool, &session, &image, receipt), &extra);
     let waiting = common::cancel_in_the_hold(&mut rig, tool, arguments, method).await;
     common::next_read_on_time_and_no_answer(&mut rig, tool, waiting, Instant::now()).await;
@@ -438,7 +438,7 @@ async fn a_cancel_while_the_erase_is_held_still_programs() {
     let image = raw_image(images.path());
     let mut rig = common::rtt_rig_accepting(&["rtt"], &[images.path()], &[&pair()]).await;
     let session = rig.session.clone();
-    rig.frames.hold_once("flash.erase", &session, HOLD_CHANGE);
+    rig.frames.gate_once("flash.erase", &session);
     let arguments = merged(
         change_on("opi_flash_program", &session, &image, None),
         &json!({"erase": true}),
@@ -446,6 +446,7 @@ async fn a_cancel_while_the_erase_is_held_still_programs() {
     let (mark, waiting) =
         send_into_the_hold(&mut rig, "opi_flash_program", arguments, "flash.erase").await;
     rig.mcp.cancel(waiting).await;
+    rig.frames.open_gate();
     rig.frames.until_sent(mark, "flash.program").await;
     until_logged(&rig.log, "flash_program", 1).await;
     let sent = rig.frames.since(mark);
@@ -463,18 +464,18 @@ async fn a_cancel_while_the_image_goes_up_erases_and_programs_nothing() {
     let mut rig = common::rtt_rig_accepting(&["rtt"], &[images.path()], &[&pair()]).await;
     let session = rig.session.clone();
     // An upload names no session
-    rig.frames.hold_once("upload.append", "", HOLD_CHANGE);
+    rig.frames.gate_once("upload.append", "");
     let arguments = merged(
         change_on("opi_flash_program", &session, &image, None),
         &json!({"erase": true}),
     );
     let (mark, waiting) =
         send_into_the_hold(&mut rig, "opi_flash_program", arguments, "upload.append").await;
-    let held = Instant::now();
     rig.mcp.cancel(waiting).await;
 
-    // Past the hold, so a call that missed the cancel has erased by now
-    tokio::time::sleep((HOLD_CHANGE + QUIET).saturating_sub(held.elapsed())).await;
+    // Answered now, so a call that missed the cancel erases
+    rig.frames.open_gate();
+    tokio::time::sleep(QUIET).await;
     let sent = rig.frames.since(mark);
     assert_eq!(count(&sent, "flash.erase"), 0, "{sent:?}");
     assert_eq!(count(&sent, "flash.program"), 0, "{sent:?}");

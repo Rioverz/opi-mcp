@@ -3,9 +3,10 @@
 
 mod common;
 
-use common::{TICKS, count, drained, rtt_rig};
+use common::{Rig, TICKS, count, drained, rtt_observer, rtt_rig, url};
+use opi_protocol::RttFromWord;
 use serde_json::{Value, json};
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 const TOOL: &str = "opi_rtt_read";
 const READ: &str = "rtt.read";
@@ -13,8 +14,8 @@ const READ: &str = "rtt.read";
 const EPOCH_BYTES: u64 = 21;
 /// Bytes of one flood line
 const LINE: usize = 64;
-/// Longer than the hub ring of 128 KiB takes to fill
-const HELD: Duration = Duration::from_secs(3);
+/// Bytes of the first hub read, far below what the call may take
+const FIRST: usize = 16 * LINE;
 
 /// The hub ends a read at an epoch change. A change between two reads of
 /// one call ends neither, the relay makes it so by the stop word
@@ -66,8 +67,8 @@ fn numbers(text: &str) -> Vec<u64> {
         .collect()
 }
 
-/// The first hub read ends by its wait with text. Its reply is held
-/// until the hub ring has dropped the bytes after that text
+/// The first hub read has text and says that its wait ended. Its reply is
+/// held until the hub ring has dropped the bytes after that text
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_gap_between_two_hub_reads_ends_the_call() {
     let mut rig = rtt_rig(&["rtt-flood", "--rtt-rate", "200000"]).await;
@@ -75,12 +76,30 @@ async fn a_gap_between_two_hub_reads_ends_the_call() {
     rig.mcp.ok(TOOL, small).await;
 
     rig.frames
-        .rewrite_on(READ, &rig.session, "wait_ms", json!(200));
-    rig.frames.hold_once(READ, &rig.session, HELD);
+        .rewrite_on(READ, &rig.session, "max_bytes", json!(FIRST));
+    rig.frames
+        .answer_with(READ, &rig.session, Value::Null, "stopped", json!("timeout"));
+    rig.frames.gate_once(READ, &rig.session);
     let mark = rig.frames.mark();
     let long = json!({"session_id": rig.session, "from": "latest",
         "timeout_ms": 15_000, "max_bytes": 65_536});
-    let mut answer = rig.mcp.ok(TOOL, long).await;
+    let reading = rig.mcp.send_call(TOOL, long).await;
+    rig.frames.until_at_gate(1).await;
+    let Rig { _hub: hub, .. } = &rig;
+    let hub_url = url(hub);
+    // End of the ring, not before the end of the first text
+    let newest = AtomicU64::new(0);
+    let _latest = rtt_observer(&hub_url, &rig.session, RttFromWord::Latest, |read| {
+        newest.store(read.next, Ordering::SeqCst);
+        true
+    })
+    .await;
+    let _oldest = rtt_observer(&hub_url, &rig.session, RttFromWord::Oldest, |read| {
+        read.next - read.text.len() as u64 > newest.load(Ordering::SeqCst)
+    })
+    .await;
+    rig.frames.open_gate();
+    let mut answer = rig.mcp.call_answer(reading, TOOL).await.json();
     let text = answer["text"].take();
     let lines = numbers(text.as_str().unwrap());
     let sent = count(&rig.frames.since(mark), READ);
