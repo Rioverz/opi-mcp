@@ -40,15 +40,18 @@ can edit this server's configuration and restart it; do not let it.
 
 `--read-only` lists and runs only the tools marked read-only: `opi_hub_status`, `opi_probe_list`, `opi_target_list`,
 `opi_session_list`, `opi_register_read`, `opi_memory_read`, `opi_events_read`, `opi_debug_wait_halt`, `opi_elf_symbols`,
-`opi_rtt_read`, `opi_debug_stop_reason` and `opi_debug_stack_trace`. A call to `opi_debug_stack_trace` with `elf` is
+`opi_rtt_read`, `opi_semihosting_read`, `opi_debug_stop_reason` and `opi_debug_stack_trace`. A call to
+`opi_debug_stack_trace` with `elf` is
 refused as a bad argument, since a load writes to the session; leave `elf` out. A call to any other tool is a tool
 error, `<tool> is not run: this server runs read-only (--read-only)`, with action `fix_setup`, and nothing is sent to
 the hub; a name that is no tool stays a
 protocol error. With `--accept-failed-checks` it is a usage error, since a pair only lets through tools this mode does
 not run; `--allow-read` still serves `opi_elf_symbols` and `opi_debug_stop_reason`. The server logs the mode on stderr
 at start. Only a restart without the flag lifts it, so the caveat in [Known limits](../README.md#known-limits) holds: an
-agent that can edit the configuration can lift it. A read with no open session attaches to watch and keeps the probe in
-use; `opi_session_detach` does not run in this mode, so that session stays until the hub ends or a person detaches it,
+agent that can edit the configuration can lift it. With no open session, `opi_register_read`,
+`opi_memory_read`, `opi_debug_wait_halt`, `opi_rtt_read`, `opi_debug_stop_reason` and `opi_debug_stack_trace` attach to
+watch and keep the probe in use, and `opi_semihosting_read` is refused; `opi_session_detach` does not
+run in this mode, so that session stays until the hub ends or a person detaches it,
 and another client takes it with `opi_session_acquire`.
 
 ## Finding the hub
