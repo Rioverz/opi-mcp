@@ -24,7 +24,6 @@ fn full_status() -> Value {
             "selector": "probe-1",
             "serial": "0001",
             "kind": "cmsis_dap",
-            "connection_state": "in_use",
         },
         "target_epoch": 3,
         "stop_reason": "breakpoint",
@@ -128,16 +127,16 @@ fn the_short_hub_status_keeps_versions_endpoint_and_logging() {
 }
 
 #[test]
-fn the_short_probe_keeps_selector_serial_kind_state_and_voltage() {
+fn the_short_probe_keeps_selector_serial_kind_holder_and_access() {
     let list: ProbeListResult = serde_json::from_value(json!({"probes": [{
         "selector": "probe-1",
         "serial": "0001",
         "firmware_version": "2.1",
-        "board_revision": "B",
         "capabilities": ["swd"],
         "kind": "cmsis_dap",
-        "connection_state": "available",
-        "target_voltage_mv": 3300,
+        "session_id": UNKNOWN_SESSION,
+        "attaching": false,
+        "access": "allowed",
     }]}))
     .unwrap();
     assert_eq!(
@@ -146,8 +145,9 @@ fn the_short_probe_keeps_selector_serial_kind_state_and_voltage() {
             "selector": "probe-1",
             "serial": "0001",
             "kind": "cmsis_dap",
-            "connection_state": "available",
-            "target_voltage_mv": 3300,
+            "session_id": UNKNOWN_SESSION,
+            "attaching": false,
+            "access": "allowed",
         }]})
     );
 }
@@ -187,16 +187,16 @@ fn null_members_are_absent_not_null() {
         "selector": "probe-1",
         "serial": null,
         "firmware_version": null,
-        "board_revision": null,
         "kind": "other",
-        "connection_state": "available",
-        "target_voltage_mv": null,
+        "session_id": null,
+        "attaching": false,
+        "access": "allowed",
     }]}))
     .unwrap();
     let short = probes(&list);
     assert_eq!(
         keys(&short["probes"][0]),
-        ["connection_state", "kind", "selector"],
+        ["access", "attaching", "kind", "selector"],
         "{short}"
     );
 }

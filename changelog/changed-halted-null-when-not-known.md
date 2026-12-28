@@ -1,0 +1,1 @@
+`opi_debug_wait_halt`, `opi_debug_stop_reason`, `opi_debug_run_until`, `opi_debug_run_to`, `opi_debug_run_to_text` and `opi_flash_and_run` with `text` answer `halted` null, not false, when the core's state is not known.

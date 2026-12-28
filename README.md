@@ -67,7 +67,7 @@ entry looks like this:
 ```
 
 - Use the full path to `opi-mcp` as the command if your client does not see the shell's `PATH`.
-- With no `--allow-read` folder the server reads no file, so `opi_flash_program`, `opi_flash_and_run`,
+- With no `--allow-read` folder the server reads no file, so `opi_flash_program`, `opi_flash_verify`, `opi_flash_and_run`,
   `opi_elf_symbols`, `opi_debug_stop_reason`, `opi_debug_run_to` and `opi_debug_stack_trace` fail. Name only build
   output folders.
 - Start the hub before the agent's first call (`opi hub start`, or `opi doctor`). The server connects at the
@@ -87,7 +87,7 @@ picks](https://github.com/Rioverz/opi-mcp/blob/main/docs/sessions.md)).
 
 ## Tools
 
-All 27 tools are listed here; arguments and results are in the [tool reference](https://github.com/Rioverz/opi-mcp/blob/main/docs/tools.md).
+All 28 tools are listed here; arguments and results are in the [tool reference](https://github.com/Rioverz/opi-mcp/blob/main/docs/tools.md).
 
 | Tool | What it does |
 |---|---|
@@ -100,6 +100,7 @@ All 27 tools are listed here; arguments and results are in the [tool reference](
 | `opi_debug_stop_reason`, `opi_debug_run_to` | Where the target stopped, and run to a function or address |
 | `opi_debug_stack_trace` | Call stack of the halted core; pass the ELF again after each flash |
 | `opi_flash_program`, `opi_flash_and_run` | Flash an image, optionally read its first RTT text |
+| `opi_flash_verify` | Compare the flash with an image, write nothing |
 | `opi_rtt_read`, `opi_debug_run_to_text` | Read RTT text, or run until a text appears |
 | `opi_semihosting_read` | Read the firmware's semihosting text and its exit |
 | `opi_elf_symbols` | Look up a symbol in an ELF file |
@@ -146,8 +147,11 @@ OPI.
 - The tool hints (read-only, destructive) are advice to your client. The server enforces only `--read-only`, the
   `--allow-read` folders and the failed-check guard.
 - An agent that can edit this server's configuration and restart it can lift every limit above. Do not give it that.
-- `opi_debug_run_to_text` can miss the last lines printed before a breakpoint stop. After a `raw` or `hex` image, or an
-  ELF without `_SEGGER_RTT`, `opi_flash_and_run` can return the old image's text
+- `opi_debug_run_to_text` waits up to 1.5 s after a halt for the last lines, less when `timeout_ms` ends first. When
+  opi-hub has not said by then that it read them all, the answer says some may be missing. Call `opi_rtt_read` for
+  them; when it gives nothing, there may be none, or opi-hub reads them only once the core runs.
+  After a `raw` or `hex` image, or an ELF without
+  `_SEGGER_RTT`, `opi_flash_and_run` can return the old image's text
   ([opi_flash_and_run](https://github.com/Rioverz/opi-mcp/blob/main/docs/tools.md#opi_flash_and_run)).
 - JTAG is tested on Arm Cortex-M4 (STM32F446, at 1 MHz) and Cortex-M7 (STM32H743, at 1, 4 and
   12 MHz) with our in-house CMSIS-DAP probe. No commercial probe has been tested on JTAG yet.

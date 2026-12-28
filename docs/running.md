@@ -21,18 +21,18 @@ opi-mcp [--hub <wss://host:port>] [--allow-read <folder>]... [--accept-failed-ch
 
 ## Flags
 
-`--allow-read` names a folder whose files `opi_flash_program`, `opi_flash_and_run`, `opi_elf_symbols`, `opi_debug_stop_reason`, `opi_debug_run_to` and `opi_debug_stack_trace` may read; give it once
+`--allow-read` names a folder whose files `opi_flash_program`, `opi_flash_verify`, `opi_flash_and_run`, `opi_elf_symbols`, `opi_debug_stop_reason`, `opi_debug_run_to` and `opi_debug_stack_trace` may read; give it once
 per folder. A folder that does not exist or is not a folder is a usage error. The server logs the
 folders on stderr at start.
 
-A failed target check (a user target file whose checks fail) on `opi_flash_program` or `opi_flash_and_run` is refused unless a person allows it with `--accept-failed-checks <probe>=<chip>`, off by default
+A failed target check (a user target file whose checks fail) on `opi_flash_program`, `opi_flash_verify` or `opi_flash_and_run` is refused unless a person allows it with `--accept-failed-checks <probe>=<chip>`, off by default
 and given once per pair. `<probe>` is a probe selector or serial, `<chip>` the target name the session is attached
 with; the value splits at its last `=`, and a value without both sides is a usage error. A pair counts only while
 its `<probe>` matches exactly one connected probe (selector first, else serial, as the hub picks), that probe is
 the session's, and `<chip>` equals the session's target. So a serial-less or clone probe can be allowed only while
 it is the only match on the desk. The chip is the name attached with, not the chip found: a probe moved to another
-board that is attached under the same name still counts. Even with a pair, each `opi_flash_program` or
-`opi_flash_and_run` past the check sends `accept_failed_checks`, copied from the refusal, so the client's tool
+board that is attached under the same name still counts. Even with a pair, each `opi_flash_program`,
+`opi_flash_verify` or `opi_flash_and_run` past the check sends `accept_failed_checks`, copied from the refusal, so the client's tool
 approval shows it; a receipt that does not name this session's probe and target is refused and nothing is sent.
 `opi_memory_write` is not guarded: the hub gates no memory write. The server
 logs the allowed pairs on stderr at start, or that a failed target check is refused. In some MCP clients an agent
@@ -91,9 +91,9 @@ from the root of this repository, with `opi-mcp` on the `PATH` or its path in pl
 $ npx @modelcontextprotocol/inspector@2.20.0 --cli opi-mcp --allow-read evals -- --method tools/list
 ```
 
-A good answer is a JSON object whose `tools` array holds 27 tools, from `opi_hub_status` to `opi_flash_and_run`.
+A good answer is a JSON object whose `tools` array holds 28 tools, from `opi_hub_status` to `opi_flash_and_run`.
 Inspector may also print a `Schema portability` line that counts warnings. That line is Inspector's own note, not a
-failure: exit code 0 with 27 tools is the pass.
+failure: exit code 0 with 28 tools is the pass.
 
 ```console
 $ npx @modelcontextprotocol/inspector@2.20.0 --cli opi-mcp --allow-read evals -- --method tools/call \

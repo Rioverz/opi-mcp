@@ -209,7 +209,7 @@ async fn someone_elses_session_reads_but_does_not_change() {
     assert_eq!(candidates[0]["session_id"], session, "{failure}");
     assert_eq!(candidates[0]["controller"], "other", "{failure}");
     assert_eq!(candidates[1]["selector"], PROBE, "{failure}");
-    assert_ne!(candidates[1]["connection_state"], "available", "{failure}");
+    assert_eq!(candidates[1]["session_id"], session, "{failure}");
     other.close().await;
     assert!(mcp.close().await.success());
 }
@@ -247,7 +247,8 @@ async fn a_change_stops_at_another_clients_session_and_attaches_no_free_probe() 
         assert_eq!(candidates[0]["controller"], "other", "{failure}");
         assert_eq!(candidates[1]["selector"], probes[0], "{failure}");
         assert_eq!(candidates[2]["selector"], probes[1], "{failure}");
-        assert_eq!(candidates[2]["connection_state"], "available", "{failure}");
+        assert!(candidates[2]["session_id"].is_null(), "{failure}");
+        assert_eq!(candidates[2]["attaching"], false, "{failure}");
     }
 
     // A read still runs on the session another client controls
@@ -377,7 +378,7 @@ async fn a_second_call_waits_for_the_first_attach() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_refused_attach_keeps_the_hub_answer_and_says_no_target_was_named() {
+async fn a_refused_attach_keeps_the_hub_answer_and_its_own_step() {
     let (hub, _frames, mut mcp) = held_bench(&["attach-locked"]).await;
     let other = other(&hub).await;
     let probe = &selectors(&other).await[0];
@@ -391,12 +392,9 @@ async fn a_refused_attach_keeps_the_hub_answer_and_says_no_target_was_named() {
     let failure = refused.json();
     assert_eq!(failure["code"], code.code(), "{failure}");
     assert_eq!(failure["data"], json!(data), "{failure}");
-    assert!(
-        failure["note"]
-            .as_str()
-            .is_some_and(|note| note.contains("left the target to opi-hub")),
-        "{failure}"
-    );
+    // A locked chip is no detection failure, so naming a target would not help
+    assert!(failure.get("note").is_none(), "{failure}");
+    assert!(failure["next_step"].is_string(), "{failure}");
     assert!(sessions(&mut mcp).await.is_empty());
     assert!(mcp.close().await.success());
 }

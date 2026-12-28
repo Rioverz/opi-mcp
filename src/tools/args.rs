@@ -1,6 +1,8 @@
 //! Arguments of the tools, each parsed whole with unknown members refused
 
-use opi_protocol::{AccessWidth, ImageFormat, MAX_MEMORY_BLOCK_BYTES, SessionId, TargetTransport};
+use opi_protocol::{
+    AccessWidth, ImageFormat, MAX_MEMORY_BLOCK_BYTES, ResetAfterProgram, SessionId, TargetTransport,
+};
 use schemars::JsonSchema;
 use serde::Deserialize;
 
@@ -8,8 +10,8 @@ use super::address::Address;
 use super::pick::session_schema;
 use super::short::detail_schema;
 use super::{
-    format_schema, limit_schema, target_page, timeout_schema, transport_schema, width_schema,
-    word_width,
+    after_program_schema, format_schema, limit_schema, target_page, timeout_schema,
+    transport_schema, width_schema, word_width,
 };
 use crate::accept::{Receipt, receipt_schema};
 
@@ -153,6 +155,10 @@ pub(super) struct WriteArgs {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "tool arguments, all independent"
+)]
 pub(super) struct FlashArgs {
     #[serde(default)]
     #[schemars(schema_with = "session_schema")]
@@ -170,17 +176,85 @@ pub(super) struct FlashArgs {
     )]
     #[serde(default)]
     pub(super) verify: Option<bool>,
-    #[schemars(description = "Erase the whole main flash first; false when left out.")]
+    #[schemars(
+        description = "Erase the whole main flash first; false when left out. opi-hub checks the\nimage only after this erase, so an image it refuses, such as an ELF for another\ncore type, leaves the flash erased."
+    )]
     #[serde(default)]
     pub(super) erase: bool,
     #[schemars(
-        description = "Keep the bytes the image does not write: a program erases every sector the\nimage touches, whole, and this reads the rest of those sectors first and\nwrites it back. Halt the core first if the firmware writes flash. After\nerase true there is nothing to keep in main flash. A sector whose old bytes\ncannot be read fails the program, and the kept bytes are lost if the program\nfails after its erase. A target whose flash erases only the whole chip\nrefuses it before anything is erased. opi-hub's default when left out."
+        description = "Keep the bytes the image does not write: a program erases every sector the\nimage touches, whole, and this reads the rest of those sectors first and\nwrites it back. Halt the core first if the firmware writes flash. After\nerase true there is nothing to keep in main flash. A sector whose old bytes\ncannot be read fails the program, and the kept bytes are lost if the program\nfails after its erase. A target whose flash erases only the whole chip\nrefuses it before the program erases anything. opi-hub's default when left out."
     )]
     #[serde(default)]
     pub(super) restore_unwritten: Option<bool>,
+    #[schemars(
+        description = "Compare each sector with the image first and skip those that match; false when\nleft out."
+    )]
+    #[serde(default)]
+    pub(super) preverify: bool,
+    #[schemars(
+        description = "Names of ELF sections not to write; the result's warnings say what became of\neach. One that shares a load segment with a section that is written is written\ntoo. The old bytes of a section left out are still erased where it shares a sector\nwith the image; restore_unwritten true keeps them, but not after\nerase true. Only for format elf."
+    )]
+    #[serde(default)]
+    pub(super) skip_sections: Vec<String>,
+    #[schemars(
+        description = "Try true when programming fails with timeouts; false when left out."
+    )]
+    #[serde(default)]
+    pub(super) disable_double_buffering: bool,
+    #[serde(default)]
+    #[schemars(schema_with = "after_program_schema")]
+    pub(super) reset: Option<ResetAfterProgram>,
     #[serde(default)]
     #[schemars(schema_with = "receipt_schema")]
     pub(super) accept_failed_checks: Option<Receipt>,
+    /// Compare only and write nothing, set by `opi_flash_verify` alone
+    #[serde(skip)]
+    pub(super) compare: bool,
+}
+
+/// The arguments of `FlashArgs` that say what to compare
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub(super) struct VerifyArgs {
+    #[serde(default)]
+    #[schemars(schema_with = "session_schema")]
+    session_id: Option<SessionId>,
+    /// Image file path on this machine, inside the --allow-read folders
+    path: String,
+    /// Image format: elf, hex or raw. A raw image must be a file named .bin
+    #[schemars(schema_with = "format_schema")]
+    format: ImageFormat,
+    /// Raw image start, a number or 0x hex string, for example 0x08000000
+    #[serde(default)]
+    base_address: Option<Address>,
+    #[schemars(
+        description = "Names of ELF sections not to compare. One that shares a load segment with a\nsection that is compared is compared too. Only for format elf."
+    )]
+    #[serde(default)]
+    skip_sections: Vec<String>,
+    #[serde(default)]
+    #[schemars(schema_with = "receipt_schema")]
+    accept_failed_checks: Option<Receipt>,
+}
+
+impl From<VerifyArgs> for FlashArgs {
+    fn from(args: VerifyArgs) -> Self {
+        Self {
+            session_id: args.session_id,
+            path: args.path,
+            format: args.format,
+            base_address: args.base_address,
+            verify: None,
+            erase: false,
+            restore_unwritten: None,
+            preverify: false,
+            skip_sections: args.skip_sections,
+            disable_double_buffering: false,
+            reset: None,
+            accept_failed_checks: args.accept_failed_checks,
+            compare: true,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

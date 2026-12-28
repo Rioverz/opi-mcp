@@ -147,7 +147,7 @@ async fn an_unsafe_run_folder_is_refused_before_a_connect() {
     );
     let result = hub_status(&mut mcp).await;
     let text = message(&result);
-    assert!(text.contains("writable by another account"), "{text}");
+    assert!(text.contains("writable by other accounts"), "{text}");
     assert_eq!(result.json()["action"], "fix_setup", "{}", result.0);
     assert_eq!(tried.load(Ordering::SeqCst), 0);
     assert!(mcp.close().await.success());

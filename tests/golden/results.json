@@ -101,6 +101,7 @@
       "met": "boolean",
       "overshot": "boolean",
       "status": {
+        "chip_erase_step_ms?": "number",
         "controller": {
           "client_id": "string",
           "connection_id?": "number",
@@ -108,12 +109,19 @@
           "role": "string"
         },
         "detached_reason?": "null",
+        "erase_all_regions?": [
+          {
+            "end": "number",
+            "erasable": "boolean",
+            "name?": "string",
+            "start": "number"
+          }
+        ],
         "flash_step_ms?": "number",
         "gdb_address": "string",
         "gdb_port_fallback?": "boolean",
         "observers?": "number",
         "probe": {
-          "connection_state?": "string",
           "kind?": "string",
           "selector": "string",
           "serial?": "string"
@@ -188,6 +196,7 @@
     "result": {
       "halted": "boolean",
       "status": {
+        "chip_erase_step_ms?": "number",
         "controller": {
           "client_id": "string",
           "connection_id?": "number",
@@ -195,12 +204,19 @@
           "role": "string"
         },
         "detached_reason?": "null",
+        "erase_all_regions?": [
+          {
+            "end": "number",
+            "erasable": "boolean",
+            "name?": "string",
+            "start": "number"
+          }
+        ],
         "flash_step_ms?": "number",
         "gdb_address": "string",
         "gdb_port_fallback?": "boolean",
         "observers?": "number",
         "probe": {
-          "connection_state?": "string",
           "kind?": "string",
           "selector": "string",
           "serial?": "string"
@@ -344,6 +360,23 @@
       ]
     }
   },
+  "opi_flash_verify": {
+    "cases": [
+      "raw"
+    ],
+    "result": {
+      "affected_address": "string",
+      "affected_region": "string",
+      "board": {
+        "probe": "string",
+        "serial": "string",
+        "target": "string"
+      },
+      "bytes_written": "number",
+      "operation_id": "number",
+      "outcome": "string"
+    }
+  },
   "opi_hub_status": {
     "cases": [
       "short",
@@ -397,16 +430,16 @@
     "result": {
       "probes": [
         {
-          "board_revision?": "null",
+          "access": "string",
+          "attaching": "boolean",
           "capabilities?": [
             "string"
           ],
-          "connection_state": "string",
           "firmware_version?": "string",
           "kind": "string",
           "selector": "string",
           "serial": "string",
-          "target_voltage_mv?": "null"
+          "session_id": "string"
         }
       ]
     }
@@ -468,6 +501,7 @@
     "result": {
       "operation_id?": "number",
       "status": {
+        "chip_erase_step_ms?": "number",
         "controller": {
           "client_id": "string",
           "connection_id?": "number",
@@ -475,12 +509,19 @@
           "role": "string"
         },
         "detached_reason?": "null",
+        "erase_all_regions?": [
+          {
+            "end": "number",
+            "erasable": "boolean",
+            "name?": "string",
+            "start": "number"
+          }
+        ],
         "flash_step_ms?": "number",
         "gdb_address": "string",
         "gdb_port_fallback?": "boolean",
         "observers?": "number",
         "probe": {
-          "connection_state?": "string",
           "kind?": "string",
           "selector": "string",
           "serial?": "string"
@@ -520,6 +561,7 @@
     "result": {
       "sessions": [
         {
+          "chip_erase_step_ms?": "number",
           "controller": {
             "client_id": "string",
             "connection_id?": "number",
@@ -527,12 +569,19 @@
             "role": "string"
           },
           "detached_reason?": "null",
+          "erase_all_regions?": [
+            {
+              "end": "number",
+              "erasable": "boolean",
+              "name?": "string",
+              "start": "number"
+            }
+          ],
           "flash_step_ms?": "number",
           "gdb_address": "string",
           "gdb_port_fallback?": "boolean",
           "observers?": "number",
           "probe": {
-            "connection_state?": "string",
             "kind?": "string",
             "selector": "string",
             "serial?": "string"

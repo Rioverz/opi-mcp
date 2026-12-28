@@ -454,6 +454,9 @@ fn stub_reply(method: &str, nth: usize, answers: &[(&str, Value)], negotiate: &V
     let named = || answers.iter().filter(|(name, _)| *name == method);
     let answer = named().nth(nth - 1).or_else(|| named().next_back());
     match method {
+        _ if answer.is_some_and(|(_, answer)| answer.get("error").is_some()) => {
+            answer.unwrap().1.clone()
+        }
         _ if answer.is_some() => json!({"result": answer.unwrap().1}),
         "hub.negotiate" => json!({"result": negotiate}),
         "session.subscribe" => json!({"result": no_sessions()}),
@@ -1284,8 +1287,7 @@ async fn every_notice_before_a_hub_stop_is_read_after_it_in_order() {
 async fn a_write_on_an_identity_word_this_server_does_not_know_writes_and_shows_it() {
     // A warning word from a newer hub, probe.list unanswered
     let mut status = stub_status("halted");
-    status["probe"] = json!({"selector": "stub-probe", "serial": null, "kind": "stlink",
-        "connection_state": "available"});
+    status["probe"] = json!({"selector": "stub-probe", "serial": null, "kind": "stlink"});
     status["target"] = json!({"probe_rs_target": TARGET, "transport": "swd",
         "provenance": "builtin", "identity_warning": "newer_warning"});
     let hub = StoppingHub::start_with(
@@ -1548,6 +1550,16 @@ fn data_shapes(image: &Path) -> Vec<Fixed> {
             r#"{"affected_address":null,"affected_region":null,"board":{"probe":"stub-probe","target":"STM32F072RB"},"operation_id":19,"outcome":"programmed"}"#,
         ),
         fixed(
+            "opi_flash_verify",
+            flash.clone(),
+            (
+                "flash.verify",
+                json!({"operation_id": 21, "outcome": "verify_failed",
+                    "affected_address": FLASH, "affected_region": "main"}),
+            ),
+            r#"{"affected_address":"0x08000000","affected_region":"main","board":{"probe":"stub-probe","target":"STM32F072RB"},"operation_id":21,"outcome":"verify_failed"}"#,
+        ),
+        fixed(
             "opi_flash_program",
             flash,
             (
@@ -1567,8 +1579,7 @@ fn data_shapes(image: &Path) -> Vec<Fixed> {
 async fn fixed_answers() -> Vec<(Fixed, common::ToolResult)> {
     let dir = tempfile::tempdir().unwrap();
     let mut status = stub_status("halted");
-    status["probe"] = json!({"selector": "stub-probe", "serial": null, "kind": "stlink",
-        "connection_state": "available"});
+    status["probe"] = json!({"selector": "stub-probe", "serial": null, "kind": "stlink"});
     status["target"] =
         json!({"probe_rs_target": TARGET, "transport": "swd", "provenance": "builtin"});
     let mut answers = Vec::new();
@@ -1640,4 +1651,126 @@ async fn events_of_methods_the_server_does_not_know_are_typed() {
     assert_eq!(events.as_array().unwrap().len(), 3, "{events}");
     assert_form("opi_events_read", &feed);
     assert!(mcp.close().await.success());
+}
+
+/// Refusal that changed nothing, as the stub's answer to a request
+fn refusal() -> Value {
+    json!({"error": {"code": -32012, "message": "refused", "data": {"code": "invalid_state",
+        "action": "fix_request", "target_state_uncertain": false}}})
+}
+
+/// Stub hub that never stops, `states` the run states its status reads give
+/// in turn, a halted one by a halt request; the last one stays
+async fn core_hub(states: &[&str], refused: &str) -> StoppingHub {
+    let mut answers: Vec<_> = states
+        .iter()
+        .map(|state| {
+            let mut read = stub_status(state);
+            if *state == "halted" {
+                read["stop_reason"] = json!("user_halt");
+            }
+            ("session.status", read)
+        })
+        .collect();
+    answers.push(("debug.read_register", json!({"name": "pc", "value": BP})));
+    answers.push(("debug.read_memory", below_until()));
+    for change in [
+        "debug.halt",
+        "debug.run",
+        "debug.set_breakpoint",
+        "debug.clear_breakpoint",
+    ] {
+        let answer = if change == refused { refusal() } else { ack() };
+        answers.push((change, answer));
+    }
+    StoppingHub::start_with("", 0, false, None, answers, 0).await
+}
+
+/// Answer of the tool on the stub's session, which must not be an error
+async fn answer_of(hub: &StoppingHub, tool: &str, more: &Value) -> Value {
+    let mut mcp = Mcp::at(&hub.url);
+    mcp.initialize().await;
+    let answer = mcp.ok(tool, on(more)).await;
+    assert!(mcp.close().await.success());
+    answer
+}
+
+/// Wait that cannot end before its timeout
+const SHORT_WAIT_MS: u64 = 500;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wait_goes_on_while_the_core_state_is_not_read_yet() {
+    let until = json!({"address": BP, "until": {"address": RAM, "at_least": UNTIL_AT_LEAST},
+        "timeout_ms": LONG_WAIT_MS});
+    let text = json!({"text": "never written", "timeout_ms": LONG_WAIT_MS});
+    for (tool, more) in [
+        ("opi_debug_wait_halt", json!({"timeout_ms": LONG_WAIT_MS})),
+        ("opi_debug_run_until", until),
+        ("opi_debug_run_to_text", text),
+    ] {
+        let hub = core_hub(&["unknown", "unknown", "halted"], "").await;
+        let answer = answer_of(&hub, tool, &more).await;
+        assert_eq!(answer["halted"], true, "{tool}: {answer}");
+        assert!(hub.sent("session.status") >= 3, "{tool}: {answer}");
+        assert_eq!(hub.sent("debug.run"), 0, "{tool}: {answer}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_core_state_never_read_is_shown_as_it_is_at_the_timeout() {
+    let hub = core_hub(&["unknown"], "").await;
+    let wait = json!({"timeout_ms": SHORT_WAIT_MS});
+    let waited = answer_of(&hub, "opi_debug_wait_halt", &wait).await;
+    assert_eq!(waited["halted"], Value::Null, "{waited}");
+    assert_eq!(waited["status"]["run_state"], "unknown", "{waited}");
+    assert!(hub.sent("session.status") > 1, "{waited}");
+
+    let until = json!({"address": BP, "until": {"address": RAM, "at_least": UNTIL_AT_LEAST},
+        "timeout_ms": SHORT_WAIT_MS});
+    let ran = answer_of(&hub, "opi_debug_run_until", &until).await;
+    assert_eq!(ran["met"], false, "{ran}");
+    assert_eq!(ran["halted"], Value::Null, "{ran}");
+    assert_eq!(ran["status"]["run_state"], "unknown", "{ran}");
+    assert_eq!(hub.sent("debug.read_memory"), 0, "{ran}");
+    assert_eq!(hub.sent("debug.run"), 0, "{ran}");
+
+    let stop = answer_of(&hub, "opi_debug_stop_reason", &json!({})).await;
+    assert_eq!(stop["halted"], Value::Null, "{stop}");
+    assert_eq!(
+        stop["summary"],
+        "state not known: opi_debug_halt if a halted core is fine, then opi_debug_stop_reason",
+        "{stop}"
+    );
+    assert_eq!(hub.sent("debug.read_register"), 0, "{stop}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_to_on_a_core_state_not_read_yet_halts_first_and_runs_again_when_refused() {
+    let run_to = json!({"address": BP, "timeout_ms": LONG_WAIT_MS});
+    let hub = core_hub(&["unknown", "halted"], "").await;
+    let answer = answer_of(&hub, "opi_debug_run_to", &run_to).await;
+    assert_eq!(answer["reached"], true, "{answer}");
+    assert_eq!(hub.sent("debug.halt"), 1);
+    assert_eq!(hub.sent("debug.set_breakpoint"), 1);
+    assert_eq!(hub.sent("debug.run"), 1);
+
+    let hub = core_hub(&["unknown", "halted"], "debug.set_breakpoint").await;
+    let mut mcp = Mcp::at(&hub.url);
+    mcp.initialize().await;
+    let result = mcp.call("opi_debug_run_to", on(&run_to)).await;
+    assert!(result.is_error(), "{}", result.0);
+    assert_eq!(hub.sent("debug.halt"), 1);
+    assert_eq!(hub.sent("debug.set_breakpoint"), 1);
+    assert_eq!(hub.sent("debug.run"), 1, "{}", result.0);
+    assert!(mcp.close().await.success());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_core_state_with_a_word_this_server_does_not_know_ends_the_wait() {
+    let hub = core_hub(&["asleep"], "").await;
+    let wait = json!({"timeout_ms": LONG_WAIT_MS});
+    let waited = answer_of(&hub, "opi_debug_wait_halt", &wait).await;
+    assert_eq!(waited["halted"], Value::Null, "{waited}");
+    assert_eq!(waited["status"]["run_state"], "asleep", "{waited}");
+    assert_eq!(hub.sent("session.status"), 1);
 }

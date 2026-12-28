@@ -64,7 +64,6 @@ fn session_json(
             "selector": format!("probe-{session}"),
             "serial": null,
             "kind": "other",
-            "connection_state": "in_use",
         },
         "target_epoch": 1,
         "stop_reason": null,
@@ -118,7 +117,7 @@ fn width_and_format_take_the_contracts_names() {
 #[test]
 fn each_tool_is_listed_once_with_its_hints() {
     let tools = list();
-    assert_eq!(tools.len(), 27);
+    assert_eq!(tools.len(), 28);
     let reset = listed_tool("opi_debug_reset");
     let hints = reset.annotations.as_ref().unwrap();
     assert_eq!(hints.read_only_hint, Some(false));

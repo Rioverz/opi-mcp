@@ -44,10 +44,10 @@ use address::hex_value;
 use args::{
     AttachArgs, BreakpointArgs, DetailArgs, EventsArgs, FlashArgs, HaltArgs, ReadArgs,
     RegisterArgs, ResetArgs, RunArgs, RunUntilArgs, SessionArgs, SymbolsArgs, TargetListArgs,
-    WaitArgs, WriteArgs,
+    VerifyArgs, WaitArgs, WriteArgs,
 };
 use control::{Breakpoint, Control, breakpoint, control};
-use flash::{flash_program, program, read_image};
+use flash::{flash_image, program, read_image};
 use memory::{memory_read, memory_write, register_read};
 use pick::Pick;
 use session::{acquire, attach, detach};
@@ -120,7 +120,7 @@ fn output<T: JsonSchema + 'static>() -> Arc<JsonObject> {
     Arc::new(root)
 }
 
-const SPECS: [Spec; 27] = [
+const SPECS: [Spec; 28] = [
     Spec {
         name: "opi_hub_status",
         description: "opi-hub's status: its API and opi-hub versions, its endpoint, and its logging \
@@ -207,7 +207,8 @@ const SPECS: [Spec; 27] = [
     Spec {
         name: "opi_debug_reset",
         description: "Resets the target; it runs, or stays halted at the reset vector with halt \
-                      true.",
+                      true. On some chips the reset itself leaves it halted, and a breakpoint or \
+                      a reset catch can halt it; opi_debug_stop_reason says which.",
         effect: Effect::Destroy,
         idempotent: false,
         schema: schema::<ResetArgs>,
@@ -253,10 +254,27 @@ const SPECS: [Spec; 27] = [
                       verify false); a readback that differs is an error result holding the \
                       opi-hub's result. warnings lists image bytes written outside boot flash, one \
                       line per region. A program erases every sector the image touches, whole; \
-                      restore_unwritten true keeps the bytes the image does not write.",
+                      restore_unwritten true keeps the bytes the image does not write, but not \
+                      after erase true. warnings also names each skipped section.",
         effect: Effect::Destroy,
         idempotent: false,
         schema: schema::<FlashArgs>,
+        output: Some(output::<results::Flashed>),
+    },
+    Spec {
+        name: "opi_flash_verify",
+        description: "Compares the target's flash with a local image file and writes nothing. \
+                      The file rules, format and base_address are those of opi_flash_program. \
+                      The result's outcome is verified (equal) or verify_failed (they differ), \
+                      and both are normal results. Bytes outside the image are not \
+                      compared, except on chips that flash with their own sequence (such as \
+                      GD32H7): there other data in the same flash page also gives verify_failed. \
+                      On some chips the compare resets the core, leaves it halted or overwrites target \
+                      RAM. warnings then says so: use opi_debug_reset before running. A \
+                      verify that only reads flash leaves the core as it was.",
+        effect: Effect::Destroy,
+        idempotent: false,
+        schema: schema::<VerifyArgs>,
         output: Some(output::<results::Flashed>),
     },
     Spec {
@@ -293,9 +311,9 @@ const SPECS: [Spec; 27] = [
         description: "Waits until the target halts, for at most timeout_ms. Call it after \
                       opi_debug_run with a breakpoint set. Returns halted and the session status \
                       with run_state and stop_reason. A timeout, a locked-up core or a detached \
-                      session returns halted false. opi-hub reads get at least 1 s; one still \
-                      unanswered then is dropped: halted false with the last status, or a timeout \
-                      error before any status. The status is short by default; detail true gives \
+                      session returns halted false; halted is null when the core's state is not known. \
+                      opi-hub reads get at least 1 s; one still unanswered then is dropped: the answer has \
+                      the last status, or a timeout error before any status. The status is short by default; detail true gives \
                       the hub's whole status.",
         effect: Effect::Read,
         idempotent: false,
@@ -314,8 +332,8 @@ const SPECS: [Spec; 27] = [
                       left when the call is cancelled or the hub connection is lost. \
                       opi_breakpoint_clear removes it. Returns met, overshot, hits, the last word, \
                       halted and the session status; overshot means the word was already past the \
-                      value when first read at a halt; halted and the status are null when the last \
-                      status read failed. A fault or another stop that is not a breakpoint, found \
+                      value when first read at a halt; halted is null when the core's state \
+                      is not known; the status is null when the last status read failed. A fault or another stop that is not a breakpoint, found \
                       by the call's own halt, ends the call; summary says so, also when a \
                       breakpoint was found there and run past. summary tells what that halt found and \
                       what the call did; halted and the status are the last read. met true says nothing \
@@ -441,10 +459,12 @@ const SPECS: [Spec; 27] = [
                       next, lost, epoch, attached, summary, and ended_by when a read failed after \
                       some text. Found: halts the core, adds \
                       opi_debug_stop_reason's fields and halt_ms (halt false: runs on). Stops first: \
-                      found false plus opi_debug_stop_reason's fields; a breakpoint stop may miss the \
-                      last lines: opi_rtt_read gets them. With halt false, on a timeout or a busy channel \
+                      found false plus opi_debug_stop_reason's fields; a halt waits up to 1.5 s for \
+                      the last lines, and the answer says when some may be missing; opi_rtt_read \
+                      gets them once opi-hub has read them. With halt false, on a timeout or a busy channel \
                       the state is read once more, which can take up to 1 s more; on the last two \
-                      halted is null when that read fails. Text found by the first read of a halted \
+                      halted is null when that read fails or the \
+                      state is not known. Text found by the first read of a halted \
                       start sends no halt and has that state read too.",
         effect: Effect::Change,
         idempotent: false,
@@ -661,7 +681,16 @@ async fn run(
         "opi_memory_read" => memory_read(hub, pick, arguments, cancel).await,
         "opi_memory_write" => memory_write(hub, pick, allowed, arguments, cancel).await,
         "opi_flash_program" => {
-            flash_program(hub, pick, folders, allowed, arguments, cancel, progress).await
+            Box::pin(flash_image::<FlashArgs>(
+                hub, pick, folders, allowed, arguments, cancel, progress,
+            ))
+            .await
+        }
+        "opi_flash_verify" => {
+            Box::pin(flash_image::<VerifyArgs>(
+                hub, pick, folders, allowed, arguments, cancel, progress,
+            ))
+            .await
         }
         "opi_events_read" => events_read(hub, arguments, cancel).await,
         "opi_breakpoint_set" => breakpoint(hub, pick, arguments, Breakpoint::Set, cancel).await,
@@ -742,6 +771,14 @@ fn width_schema(_: &mut SchemaGenerator) -> Schema {
 fn format_schema(_: &mut SchemaGenerator) -> Schema {
     let formats = names(&ImageFormat::ALL);
     json_schema!({"type": "string", "enum": formats})
+}
+
+fn after_program_schema(_: &mut SchemaGenerator) -> Schema {
+    json_schema!({
+        "description": "After the write: run starts the image, halt leaves the core halted at the\nreset vector; if that halt fails, warnings says so and the core may be running:\nopi_debug_reset with halt true. run when left out.",
+        "type": "string",
+        "enum": ["run", "halt"],
+    })
 }
 
 fn limit_schema(_: &mut SchemaGenerator) -> Schema {

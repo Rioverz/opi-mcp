@@ -18,7 +18,7 @@ use tempfile::TempDir;
 
 /// Serial of the single scripted probe
 const SERIAL: &str = "SCRIPTED";
-const FLASH_TOOLS: [&str; 2] = ["opi_flash_program", "opi_flash_and_run"];
+const FLASH_TOOLS: [&str; 3] = ["opi_flash_program", "opi_flash_verify", "opi_flash_and_run"];
 
 /// Server on a user target file for the F072 that fails `regions_overlap`
 struct FailingFile {
@@ -192,6 +192,11 @@ async fn the_receipt_flashes_and_the_answer_names_the_failing_board() {
     let flashed = bench.mcp.ok("opi_flash_program", arguments).await;
     assert_eq!(flashed["board"], failing_board(), "{flashed}");
     assert_eq!(commands(&bench.log, "flash_program"), 1);
+
+    let arguments = bench.flash("opi_flash_verify", Some(receipt()));
+    let compared = bench.mcp.ok("opi_flash_verify", arguments).await;
+    assert_eq!(compared["board"], failing_board(), "{compared}");
+    assert_eq!(commands(&bench.log, "flash_verify"), 1);
 
     // Text read after it may fail, its kept flash names the board
     let arguments = bench.flash("opi_flash_and_run", Some(receipt()));

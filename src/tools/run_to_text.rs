@@ -3,12 +3,13 @@
 mod search;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 pub(super) use search::Search;
 
 use opi_protocol::{
-    MAX_RTT_READ_BYTES, RttFrom, RttFromWord, RttReadLimit, RttReadParams, RttText, RttWaitMs,
-    RunState, SessionId, SessionStatus,
+    Lenient, MAX_RTT_READ_BYTES, RttFrom, RttFromWord, RttReadLimit, RttReadParams, RttStopped,
+    RttText, RttWaitMs, RunState, SessionId, SessionStatus,
 };
 use rmcp::model::JsonObject;
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
@@ -31,11 +32,31 @@ use super::{HALT_POLL, arguments, json, timeout, timeout_schema};
 use crate::failure::{Failure, block_search_cut};
 use crate::hub::{Hub, RttLast};
 use crate::progress::Progress;
-use crate::state::state_step;
+use crate::state::{self, state_step};
 use search::Found;
 
 /// Progress message of a wait for text
 pub(super) const TEXT_WAIT: &str = "waiting for the text";
+
+/// Longest wait after a halt for opi-hub to have read all text
+///
+/// On a core halted at boot, before opi-hub has found the RTT
+/// block, opi-hub tries the first block address it knows on the
+/// first status poll after it knows of the halt and the next one a
+/// halted poll later (`HALTED_STATUS_POLL_INTERVAL`, 1 s, opi-hub
+/// rpc/operation.rs), so 1.5 s covers two addresses
+///
+/// With the block known and a 100 ms hub tick, the longest measured
+/// was 101 ms after a halt while running and 233 ms after a halt
+/// right after the start, with 8 calls at once
+const HALT_TEXT_WAIT: Duration = Duration::from_millis(1500);
+
+/// Summary tail when a halt is answered before opi-hub read all text
+const HALT_TEXT_UNREAD: &str = "; opi-hub has not said that it read all text printed before the halt: \
+     opi_rtt_read on the same channel gives any later lines";
+
+/// Wait of one read after a halt, a chosen value, not measured
+const HALT_TEXT_POLL: Duration = Duration::from_millis(20);
 
 /// Most bytes of the text to wait for
 pub(super) const MAX_TEXT_BYTES: usize = 256;
@@ -218,7 +239,7 @@ impl<'a> RunToText<'a> {
         let start = read_status(self.hub, &self.poll, self.session_id).await?;
         let halted = match start.run_state {
             RunState::Halted => true,
-            RunState::Running => false,
+            RunState::Running | RunState::NotRead => false,
             RunState::Recovering
             | RunState::Detached
             | RunState::LockedUp
@@ -446,25 +467,53 @@ impl<'a> RunToText<'a> {
             if running(&status) {
                 continue;
             }
-            // Take what opi-hub already has before answering with the stop
-            let last = self
-                .read_on(reading, search, first, wait_now(), whole_read())
+            let end = self
+                .read_stopped(reading, search, first, status.clone(), polled)
                 .await;
-            let (reply, start) = match last {
-                Ok(Some(read)) => read,
-                Ok(None) => return Ok(End::Stopped(status)),
-                Err(Stop::Failed(failure)) => {
-                    return self
-                        .failed(search, failure, Some(status))
-                        .map_err(Stop::Failed);
-                }
-                Err(stop) => return Err(stop),
+            return match end {
+                Err(Stop::Failed(failure)) => self
+                    .failed(search, failure, Some(status))
+                    .map_err(Stop::Failed),
+                end => end,
             };
-            return Ok(match search.add(&reply, start) {
-                Some(found) => End::Found(found, Some(status), None),
-                None => End::Stopped(status),
-            });
         }
+    }
+
+    /// Read what opi-hub has after a stop, on a halt until it has all text
+    async fn read_stopped(
+        &self,
+        reading: &mut RttReading<'_>,
+        search: &mut Search,
+        first: RttFrom,
+        status: SessionStatus,
+        seen: Instant,
+    ) -> Result<End, Stop> {
+        let end = self.poll.deadline().min(seen + HALT_TEXT_WAIT);
+        let mut wait = wait_now();
+        // True when the wait ends before opi-hub said it read all text
+        let unread = loop {
+            let Some((reply, start)) = self
+                .read_on(reading, search, first, wait, whole_read())
+                .await?
+            else {
+                break status.run_state == RunState::Halted;
+            };
+            if let Some(found) = search.add(&reply, start) {
+                return Ok(End::Found(found, Some(status), None));
+            }
+            // A reply cut at its size or an epoch leaves text in opi-hub
+            let whole = matches!(reply.stopped, Lenient::Known(RttStopped::Timeout));
+            if status.run_state != RunState::Halted || (whole && reply.read_halt_seq.is_some()) {
+                break false;
+            }
+            let left = end.saturating_duration_since(Instant::now());
+            let Some(plan) = plan(left.min(HALT_TEXT_POLL), 0, MAX_RTT_READ_BYTES, None) else {
+                break true;
+            };
+            wait = plan.wait;
+        };
+        search.halt_text_unread = unread;
+        Ok(End::Stopped(status))
     }
 
     /// One read from the cursor, with the offset it asked from
@@ -520,6 +569,7 @@ impl<'a> RunToText<'a> {
             max_bytes,
             wait_ms: wait,
             idle_ms: None,
+            raw: false,
         }
     }
 
@@ -590,7 +640,9 @@ impl<'a> RunToText<'a> {
                 format!("{quoted} seen; {state}{hint}")
             }
             // status_info always sets the summary of a status
-            (End::Stopped(_) | End::NotStarted(_), stop) => stop.unwrap_or_else(|| unreachable!()),
+            (End::Stopped(_) | End::NotStarted(_), stop) => {
+                halt_tail(stop.unwrap_or_else(|| unreachable!()), search)
+            }
             (End::TimedOut, _) => {
                 format!("{quoted} not seen after {} ms; {state}", self.timeout_ms)
             }
@@ -614,14 +666,14 @@ impl<'a> RunToText<'a> {
         };
         match end {
             End::TimedOut | End::Busy => {
-                let halted = now.map(|state| state == RunState::Halted);
+                let halted = now.as_ref().and_then(state::halted);
                 reply.insert("halted".into(), halted.into());
             }
             End::NoRun | End::Searched => {
                 reply.insert("halted".into(), halted.into());
             }
             End::Failed(failure, _, stopped) => {
-                let halted = stopped.map(|status| status.run_state == RunState::Halted);
+                let halted = stopped.and_then(|status| state::halted(&status.run_state));
                 reply.insert("halted".into(), halted.into());
                 reply.insert("ended_by".into(), Value::from(failure.message()));
             }
@@ -633,6 +685,15 @@ impl<'a> RunToText<'a> {
         }
         reply.insert("summary".into(), Value::from(summary));
         Ok(Value::Object(reply))
+    }
+}
+
+/// Stop summary, with the unread tail when the halt wait gave up
+fn halt_tail(stop: String, search: &Search) -> String {
+    if search.halt_text_unread {
+        format!("{stop}{HALT_TEXT_UNREAD}")
+    } else {
+        stop
     }
 }
 

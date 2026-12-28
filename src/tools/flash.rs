@@ -1,10 +1,13 @@
-//! Flash tools: read the image file and program it
+//! Flash tools: read the image file, then program or compare it
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use opi_client::{ClientError, Event, ProgramOptions, Session};
-use opi_protocol::{FlashOutcome, FlashRegion, FlashResult, Lenient, SessionId};
+use opi_client::{ClientError, Event, ProgramOptions, Session, Upload, VerifyOptions};
+use opi_protocol::{
+    FlashOutcome, FlashRegion, FlashResult, ImageFormat, Lenient, SessionId, UserFileAcceptance,
+};
 use rmcp::model::JsonObject;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
@@ -18,7 +21,8 @@ use crate::hub::Hub;
 use crate::progress::Progress;
 use crate::reads::{FileKind, ReadFolders};
 
-pub(super) async fn flash_program(
+/// Program the image, or only compare it when the arguments say so
+pub(super) async fn flash_image<T: DeserializeOwned + Into<FlashArgs>>(
     hub: &Hub,
     pick: &Pick<'_>,
     folders: &ReadFolders,
@@ -27,7 +31,7 @@ pub(super) async fn flash_program(
     cancel: &CancellationToken,
     progress: &Progress,
 ) -> Result<Value, Failure> {
-    let args: FlashArgs = arguments(arguments_)?;
+    let args: FlashArgs = arguments::<T>(arguments_)?.into();
     let image = read_image(folders, &args).await?;
     let Some(session_id) = pick.session(args.session_id).await? else {
         return Ok(poll::cancelled());
@@ -52,10 +56,25 @@ pub(super) async fn flash_program(
 }
 
 /// Image file of a flash, read inside the allowed folders
+///
+/// A raw image without a base address and sections to skip in an image
+/// that has none are refused before anything is sent
 pub(super) async fn read_image(
     folders: &ReadFolders,
     args: &FlashArgs,
 ) -> Result<Vec<u8>, Failure> {
+    if args.format == ImageFormat::Raw && args.base_address.is_none() {
+        return Err(Failure::argument(
+            "base_address",
+            "a raw image needs base_address",
+        ));
+    }
+    if args.format != ImageFormat::Elf && !args.skip_sections.is_empty() {
+        return Err(Failure::argument(
+            "skip_sections",
+            "only an elf image has sections",
+        ));
+    }
     folders
         .read(&args.path, FileKind::Image(args.format))
         .await
@@ -70,7 +89,7 @@ enum Sent {
     Cancelled,
 }
 
-/// Program guarded image as `opi_flash_program`, None if cancelled first
+/// Program or compare the guarded image, None if cancelled first
 #[expect(
     clippy::too_many_arguments,
     reason = "the call's progress handle rides beside its cancel token"
@@ -85,11 +104,6 @@ pub(super) async fn program(
     cancel: &CancellationToken,
     progress: &Progress,
 ) -> Result<Option<Value>, Failure> {
-    let format = args.format;
-    let verify = args.verify;
-    // Sent only when true, as an older hub refuses the member
-    let restore_unwritten = args.restore_unwritten.filter(|on| *on);
-    let base_address = args.base_address.map(|Address(address)| address);
     let token = args.erase.then(|| guarded.erase_token()).transpose()?;
     let erased = AtomicBool::new(false);
     let uploaded = AtomicBool::new(false);
@@ -124,25 +138,15 @@ pub(super) async fn program(
                     }
                     erased.store(true, Ordering::Relaxed);
                 }
-                let held = &upload;
-                let options = ProgramOptions {
-                    verify,
-                    restore_unwritten,
-                    accept_failed_checks: acceptance,
-                };
-                let program = async |session: Session<'_>| {
-                    session
-                        .program_upload_with_options(format, held, base_address, options.clone())
-                        .await
-                };
-                let result = watched(session, progress, program).await;
+                let result = send_image(session, &upload, args, acceptance, progress).await;
                 // A failed discard is left: opi-hub drops the upload at disconnect
                 upload.discard().await.ok();
                 Ok(Sent::Programmed(result?))
             }
         })
         .await;
-    if flash_sent(&sent, uploaded.load(Ordering::Relaxed)) {
+    // A compare leaves the flash and its debug info as they were
+    if !args.compare && flash_sent(&sent, uploaded.load(Ordering::Relaxed)) {
         hub.flashed(session_id);
     }
     let erased = erased.load(Ordering::Relaxed);
@@ -157,9 +161,55 @@ pub(super) async fn program(
             return Err(after_erase(failure, erased));
         }
     };
-    let flashed = flash_reply(flashed).map_err(|failure| after_erase(failure, erased))?;
+    let differs = Lenient::Known(FlashOutcome::VerifyFailed);
+    let flashed = if args.compare && flashed.outcome == differs {
+        flashed
+    } else {
+        flash_reply(flashed).map_err(|failure| after_erase(failure, erased))?
+    };
     let board = guarded.board.clone();
     Ok(Some(json(Flashed::of(flashed, erased, board))))
+}
+
+/// Program or compare the uploaded image
+async fn send_image(
+    session: Session<'_>,
+    upload: &Upload<'_>,
+    args: &FlashArgs,
+    accept_failed_checks: Option<UserFileAcceptance>,
+    progress: &Progress,
+) -> Result<FlashResult, ClientError> {
+    let format = args.format;
+    let base_address = args.base_address.map(|Address(address)| address);
+    if args.compare {
+        let options = VerifyOptions {
+            skip_sections: args.skip_sections.clone(),
+            accept_failed_checks,
+        };
+        let verify = async |session: Session<'_>| {
+            session
+                .verify_upload(format, upload, base_address, options.clone())
+                .await
+        };
+        return watched(session, progress, verify).await;
+    }
+    let options = ProgramOptions {
+        verify: args.verify,
+        // Sent only when true, as an older hub refuses the member
+        restore_unwritten: args.restore_unwritten.filter(|on| *on),
+        preverify: args.preverify.then_some(true),
+        disable_double_buffering: args.disable_double_buffering.then_some(true),
+        skip_sections: args.skip_sections.clone(),
+        reset: args.reset,
+        accept_failed_checks,
+        ..ProgramOptions::default()
+    };
+    let program = async |session: Session<'_>| {
+        session
+            .program_upload_with_options(format, upload, base_address, options.clone())
+            .await
+    };
+    watched(session, progress, program).await
 }
 
 /// Run one mutating call, its flash progress reported when asked for
