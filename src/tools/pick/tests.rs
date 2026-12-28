@@ -347,8 +347,40 @@ fn another_refusal_or_one_on_a_session_not_held_is_left_as_is() {
 
 #[test]
 fn only_a_hub_refusal_of_the_attach_gets_the_no_target_note() {
-    let refused = no_target_named(refusal(ErrorCode::InvalidState, None)).to_json();
+    let refused = no_target_named(coded(ErrorCode::InvalidState, Some("not_detected"))).to_json();
     assert_eq!(refused["note"], NO_TARGET_NAMED, "{refused}");
+    // A stop with no reason, and a fix_request with no step of its own, keep their own step
+    let fix_request = json!({"action": "fix_request", "target_state_uncertain": false});
+    for (failure, action) in [
+        (refusal(ErrorCode::InvalidState, None), "stop"),
+        (
+            refusal(ErrorCode::InvalidState, Some(fix_request)),
+            "fix_request",
+        ),
+    ] {
+        let own = failure.to_json();
+        let refused = no_target_named(failure).to_json();
+        assert!(refused.get("note").is_none(), "{refused}");
+        assert_eq!(refused["action"], action, "{refused}");
+        assert_eq!(refused["next_step"], own["next_step"], "{refused}");
+        assert!(refused["next_step"].is_string(), "{refused}");
+    }
+    let reasons = ["driver", "probe_reserved", "worker_busy", "internal_error"];
+    for reason in reasons
+        .into_iter()
+        .chain(["busy_device", "probe_releasing"])
+    {
+        let failure = coded(ErrorCode::InvalidState, Some(reason));
+        let own = failure.to_json();
+        let refused = no_target_named(failure).to_json();
+        assert!(refused.get("note").is_none(), "{refused}");
+        assert_eq!(refused["next_step"], own["next_step"], "{refused}");
+    }
+    let replug = json!({"action": "replug_probe", "target_state_uncertain": false});
+    let refused = no_target_named(refusal(ErrorCode::InvalidState, Some(replug))).to_json();
+    assert!(refused.get("note").is_none(), "{refused}");
+    assert_eq!(refused["action"], "replug_probe", "{refused}");
+    assert!(refused["next_step"].is_string(), "{refused}");
     for failure in [Failure::Lost, Failure::Client(ClientError::Timeout)] {
         let failure = no_target_named(failure).to_json();
         assert!(failure.get("note").is_none(), "{failure}");

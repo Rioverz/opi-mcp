@@ -228,6 +228,28 @@ fn a_hub_refusal_lifts_the_four_and_keeps_its_data_whole_and_its_detail_only_the
 }
 
 #[test]
+fn hub_data_with_a_member_the_typed_data_leaves_out_is_shown_as_sent() {
+    let read = json!({"code": "target_lost", "action": "check_target",
+        "target_state_uncertain": false, "origin": "target"});
+    let mut sent = read.clone();
+    sent["warnings"] = json!(["a", 7]);
+    sent["later_member"] = json!({"n": 1});
+    let failure = Failure::Client(ClientError::Hub {
+        code: ErrorCode::TransportLoss,
+        message: "refused".to_owned(),
+        data: Some(Box::new(
+            serde_json::from_value::<RpcErrorData>(read).unwrap(),
+        )),
+        raw_data: Some(sent.clone()),
+    });
+    assert_eq!(failure.to_json()["data"], sent);
+    assert_eq!(
+        view_of(&failure),
+        json!(["target_lost", "check_target", false, "target"])
+    );
+}
+
+#[test]
 fn a_malformed_hub_error_reads_stop_and_uncertain_with_its_data_as_sent() {
     let hub = |data, raw_data| {
         Failure::Client(ClientError::Hub {
@@ -849,6 +871,58 @@ fn a_reason_refusal_names_its_own_step_through_the_wrappers_unless_noted() {
     assert_eq!(tailed.to_json()["next_step"], NO_CHANNEL_STEP);
     let other = state_refusal("flash_in_progress", "retry_later", &json!({})).to_json();
     assert_eq!(other["next_step"], step_of("retry_later", json!({})));
+}
+
+#[test]
+fn a_busy_or_releasing_probe_names_its_own_step_through_the_wrappers_unless_noted() {
+    // Both codes a hub sends each reason with, and what its step must say
+    let busy: &[&str] = &[
+        "closes the other program",
+        "access",
+        "opi doctor",
+        "same tool again",
+    ];
+    let releasing: &[&str] = &["still stopping", "same tool again", "in a few seconds"];
+    // Neither says to call the tool again after it ran or flashed the target
+    let setup = [
+        format!("{FIX_SETUP}, then opi_debug_halt"),
+        format!("the image was written: {FIX_SETUP}, then opi_rtt_read"),
+    ];
+    let read_on = ["opi_debug_halt".to_owned(), READ_ON.to_owned()];
+    let cases = [
+        (ErrorCode::TransportLoss, "busy_device", "fix_setup", busy),
+        (ErrorCode::DetectionFailed, "busy_device", "fix_setup", busy),
+        (
+            ErrorCode::InvalidState,
+            "probe_releasing",
+            "retry_later",
+            releasing,
+        ),
+        (
+            ErrorCode::DetectionFailed,
+            "probe_releasing",
+            "retry_later",
+            releasing,
+        ),
+    ];
+    for (error, code, action, words) in cases {
+        let wrapped = if action == "fix_setup" {
+            &setup
+        } else {
+            &read_on
+        };
+        let refused = || coded_refusal(error, code, action, &json!({}));
+        let [plain, after_match, after_flash] = wrapped_steps(refused);
+        assert_eq!([after_match, after_flash], *wrapped, "{code}");
+        let step = plain.as_str().unwrap();
+        for word in words {
+            assert!(step.contains(word), "{code}: {step}");
+        }
+        assert_eq!(refused().to_json()["action"], action, "{code}");
+        let noted = refused().noted(PICK_AGAIN).to_json();
+        assert!(noted.get("next_step").is_none(), "{noted}");
+        assert!(step.chars().count() <= NEXT_STEP_MAX, "{code}: {step}");
+    }
 }
 
 #[test]

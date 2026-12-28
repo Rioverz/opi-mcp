@@ -1,0 +1,1 @@
+When opi-mcp cannot read one member of the hub's error data, it now still gives the hub's `reason` and `origin`, and its `action` and `target_state_uncertain` when both can be read. Before, `action` was always `stop` and `target_state_uncertain` always true.
