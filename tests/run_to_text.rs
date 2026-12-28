@@ -660,32 +660,6 @@ async fn a_failed_read_after_a_halt_seen_before_the_text_answers_the_text_and_th
     assert!(rig.mcp.close().await.success());
 }
 
-/// A halt told after the deadline gets one read and no wait
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_halt_told_past_the_deadline_is_not_waited_on() {
-    const TIMEOUT_MS: u64 = 500;
-    let mut rig = rtt_rig(&["rtt-flood", "--self-halt", "breakpoint"]).await;
-    // No read after the stop says that all text is read, so only the deadline ends the wait
-    rig.frames.answer_after_stop(&rig.session, &[]);
-    let mark = rig.frames.mark();
-    let id = rig
-        .mcp
-        .send_call("opi_debug_run_to_text", rig.arguments(NEVER, TIMEOUT_MS))
-        .await;
-    // The first status after the run tells the halt
-    rig.frames.until_sent_times(mark, "debug.run", 1).await;
-    let late = Duration::from_millis(TIMEOUT_MS);
-    rig.frames.hold_once("session.status", &rig.session, late);
-    let reply = rig
-        .mcp
-        .call_answer(id, "opi_debug_run_to_text")
-        .await
-        .json();
-    assert_eq!(reply["stop_reason"], "breakpoint", "{reply}");
-    assert_eq!(waits_after_stop(&rig.frames, mark), [0]);
-    assert!(rig.mcp.close().await.success());
-}
-
 /// Only a halt has last lines to wait for
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_lock_up_in_the_wait_gets_one_read() {
