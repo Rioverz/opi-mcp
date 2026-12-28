@@ -43,8 +43,8 @@ A failure of this server's own has the same view, with `reason` and `origin` nul
 | bad argument, or no single session or probe to pick; nothing changed | `fix_request` | false |
 | cannot connect to the hub, or it completes no TLS handshake | `fix_setup` | false |
 | a tool `--read-only` hides, nothing sent | `fix_setup` | false |
-| read timed out, or the hub stopped during a read | `retry_later` | false |
-| connection lost or hub stopped during a change, flash outcome unknown, hub reply that does not read | `check_target` | true |
+| read timed out, the connection of an RTT or semihosting read lost, or the hub stopped during a read | `retry_later` | false |
+| any other lost connection, hub stopped during a change, flash outcome unknown, hub reply that does not read | `check_target` | true |
 | flash readback differs | `check_target` | false |
 | the hub did not accept the key from its run directory | `retry_later` | false |
 | `busy`: another changing call of this server runs on the session, nothing sent; the message names it, call again when it has answered | `retry_later` | false |
@@ -52,6 +52,13 @@ A failure of this server's own has the same view, with `reason` and `origin` nul
 | `outcome_uncertain`: a change on the session ended with its outcome unknown; no further change to the target is sent on it until `opi_debug_stop_reason`, `opi_memory_read` or `opi_register_read` answers on it | `check_target` | true |
 | any other key refusal: the key file or its folder cannot be read or is not safe, the URL is not the hub, the hub did not accept the key from `OPI_HUB_KEY_FILE`, or its saved pin, the pin store or the trusted certificate does not fit | `fix_setup` | false |
 | any other client error, not a key refusal | `stop` | true |
+
+When `opi_debug_run_to_text` has already run the target and has no text to answer with, a failure that would say
+`retry`, `retry_later` or `fix_request` says `check_target`, so that a second call does not run the target on past a
+stop. When the session is gone the action stays. The message still names the cause, and `target_state_uncertain` is as
+that failure has it. `next_step` is always there, and there is no note that the next call without `session_id` picks
+again. When the session is gone, no opi-hub is running or opi-hub has stopped, `next_step` says how to attach again,
+then to read the target with `opi_debug_stop_reason`.
 
 ## One changing call per session
 
@@ -64,14 +71,14 @@ change whose outcome is unknown blocks the next change of the target until a rea
 
 ## note and next_step
 
-A `note` takes the place of `next_step` (never both) on some failures, among them: a refusal of a session this
+A `note` takes the place of `next_step` on some failures (both only after a finished flash, below, or after a run, above), among them: a refusal of a session this
 server took control of before a lost connection, a refusal of a session this server no longer holds (the
 next call without `session_id` picks again), and a refused attach of a call that named no session. Each
 keeps the refusal's view. A call whose hub reply does not read is not sent again and the connection stays;
 the message names the method.
 
 Every other error result has `next_step`, one line naming what to do next, mostly by `action`, or by
-the refusal's reason where the table names one, whatever its `action`:
+the refusal's reason where the table names one, whatever its `action`, except after such a run (above):
 
 | `action` | `next_step`, in short |
 |---|---|
@@ -85,6 +92,15 @@ the refusal's reason where the table names one, whatever its `action`:
 | `fix_setup` | a person changes the hub's or this server's setup |
 | `confirm` | a person starts this server with `--accept-failed-checks` for this probe and chip, or fixes the target |
 | `stop` | a person reads the message before more calls |
+
+A failure of `opi_flash_and_run` after its flash finished always has `next_step`, whatever the `action`. It says that the
+image was written, then gives the step of the `action` and `opi_rtt_read`. It never says to call the tool again, since
+that would flash again: where the action's step does, `opi_rtt_read` goes on, with `control_block` when the search of RAM
+for the RTT block used the time. For `check_target`, `opi_debug_stop_reason` comes first, and for `stop` a person reads
+the message before more calls. When the session is gone or the hub stopped, `opi_session_attach` comes first, and when no opi-hub is
+running a person starts one before that. When the failure came after the text was seen, the step is for the core instead:
+`opi_debug_stop_reason` when the call halted it, `opi_debug_halt` when the hub refused the halt, after the step
+the refusal needs.
 
 ## Refused target checks and partly written flashes
 

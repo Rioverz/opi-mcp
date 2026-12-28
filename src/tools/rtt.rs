@@ -126,6 +126,10 @@ pub(super) struct Gathered {
         description = "True when another call held the session and channel, so nothing was read"
     )]
     busy: bool,
+    /// Message of the failure that ended the read after this text
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schemars(description = "Why the read ended early, the text before it is kept")]
+    pub(super) ended_by: Option<String>,
     /// Bytes counted against max bytes
     #[serde(skip)]
     taken: usize,
@@ -262,6 +266,15 @@ impl Gathered {
             attached: self.attached?,
         })
     }
+}
+
+/// Least wait of the first read of a call, sent also with no time left
+const LEAST_WAIT: Duration = Duration::from_millis(1);
+
+/// Time left to a deadline, the least wait before any read was answered
+pub(super) fn left_until(deadline: Instant, answered: bool) -> Duration {
+    let left = deadline.saturating_duration_since(Instant::now());
+    if answered { left } else { left.max(LEAST_WAIT) }
 }
 
 /// Limits of one read from what is left, None when used up
@@ -432,20 +445,16 @@ pub(super) async fn read(
     if args.session_id.is_none() && poll::Poll::connected(hub, wait, cancel).await?.is_none() {
         return Ok(poll::cancelled());
     }
-    let (deadline, read_end) = ends(wait);
     progress.waiting(READ_WAIT, poll::millis(wait));
-    let poll = poll::Poll::ending(deadline, read_end, wait, cancel);
-    let session_id = match pick.session_in(args.session_id, &poll).await {
-        Ok(Some(session_id)) => session_id,
-        Ok(None) => return Ok(poll::cancelled()),
-        // A cut pick answers as a cut open, with no session to read
-        Err(Failure::TimedOut { .. }) => return Ok(json(Gathered::waited(None))),
-        Err(Failure::Noted(cut, _)) if matches!(*cut, Failure::TimedOut { .. }) => {
-            return Ok(json(Gathered::waited(None)));
-        }
-        Err(failure) => return Err(failure),
+    let poll = poll::Poll::new(wait, cancel);
+    let picked = pick.session_before_a_read(args.session_id, &poll).await?;
+    let Some(session_id) = picked else {
+        return Ok(poll::cancelled());
     };
-    let mut call = Call::new(&args, session_id, wait, (deadline, read_end));
+    // One window for the pick and the read, the read past it by the floor
+    let deadline = poll.deadline();
+    let call = Call::new(&args, session_id, wait, (deadline, deadline + READ_FLOOR));
+    progress.waiting(READ_WAIT, poll::millis(wait));
     let reader = hub.rtt_reader(call.session_id, call.channel);
     let opened = reader::open(
         &reader,
@@ -461,22 +470,8 @@ pub(super) async fn read(
         Opened::Cut => return Ok(json(Gathered::waited(reader.last()))),
         Opened::Cancelled => return Ok(poll::cancelled()),
     };
-    match reading.connect(hub, call.timeout_ms, cancel).await {
-        Ok(Some(took)) => {
-            call.deadline += took;
-            call.read_end += took;
-        }
-        Ok(None) => {
-            reading.end(hub).await;
-            return Ok(poll::cancelled());
-        }
-        Err(failure) => {
-            reading.end(hub).await;
-            return Err(failure);
-        }
-    }
     let last = reader.last();
-    let answer = match gather_from(hub, &mut reading, &call, last, Floor::None, cancel).await {
+    let answer = match gather_from(hub, &mut reading, &call, last, cancel).await {
         Ok(Some(gathered)) if gathered.last().is_some() => Ok(json(gathered)),
         Ok(Some(_)) => Ok(json(Gathered::waited(last))),
         Ok(None) => Ok(poll::cancelled()),
@@ -494,13 +489,23 @@ pub(super) async fn gather_from(
     reading: &mut RttReading<'_>,
     call: &Call,
     last: Option<RttLast>,
-    mut floor: Floor,
     cancel: &CancellationToken,
 ) -> Result<Option<Gathered>, Failure> {
     let (mut from, mut start) = call.first(last);
+    // Text of the image before the last flash is never the next text
+    let mut floor = match call.from {
+        ReadFrom::Word(ReadWord::Next) => reading.kept_floor(),
+        ReadFrom::Offset(_) | ReadFrom::Word(ReadWord::Oldest | ReadWord::Latest) => Floor::None,
+    };
     let mut gathered = Gathered::default();
+    let mut cut = Cut {
+        at: call.read_end,
+        deadline: call.deadline,
+        timeout_ms: call.timeout_ms,
+        then: Connection::Keep,
+    };
     loop {
-        let left = call.deadline.saturating_duration_since(Instant::now());
+        let left = left_until(cut.deadline, gathered.next.is_some());
         let Some(plan) = plan(left, gathered.taken, call.max_bytes, call.idle_ms) else {
             break;
         };
@@ -512,26 +517,30 @@ pub(super) async fn gather_from(
             wait_ms: plan.wait,
             idle_ms: plan.idle,
         };
-        let cut = Cut {
-            at: call.read_end,
-            timeout_ms: call.timeout_ms,
-            then: Connection::Keep,
-        };
-        let reply = match reading.read(hub, params, cut, cancel).await {
-            Ok(Some(reply)) => reply,
-            Ok(None) => return Ok(None),
-            // Cut before the subscribe answered fails, else the deadline ends it
-            Err(Failure::TimedOut { timeout_ms, .. }) if reading.searches() => {
-                return Err(poll::search_cut(timeout_ms));
+        let failure = match reading.read(hub, params, &mut cut, cancel).await {
+            Ok(Some(reply)) => {
+                from = RttFrom::Offset(reply.next);
+                let floor = floor.settle(reading);
+                let flow = gathered.step(reply, &mut start, call.max_bytes, floor);
+                if flow.is_break() {
+                    break;
+                }
+                continue;
             }
-            Err(Failure::TimedOut { .. }) => break,
-            Err(failure) => return Err(failure),
+            Ok(None) => return Ok(None),
+            Err(cut @ Failure::TimedOut { .. }) => match reading.unsent(cut) {
+                Some(failure) => failure,
+                // The window ended while opi-hub had the read
+                None => break,
+            },
+            Err(failure) => failure,
         };
-        from = RttFrom::Offset(reply.next);
-        let flow = gathered.step(reply, &mut start, call.max_bytes, floor.settle(reading));
-        if flow.is_break() {
-            break;
+        // Text taken is the answer of any end, the failure goes with it
+        if gathered.text.is_empty() {
+            return Err(failure);
         }
+        gathered.ended_by = Some(failure.message());
+        break;
     }
     if let Some(kept) = gathered.last() {
         reading.keep(kept);

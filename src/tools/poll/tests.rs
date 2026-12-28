@@ -17,6 +17,46 @@ async fn counted(poll: &Poll<'_>, steps: &AtomicUsize) -> Polled<usize> {
     .unwrap()
 }
 
+#[test]
+fn the_state_alone_picks_the_words_and_the_step() {
+    let unknown = RunState::Unknown("frozen".into());
+    for (read, words, step) in [
+        (
+            Some(&RunState::Halted),
+            "halted",
+            "opi_debug_stop_reason says why",
+        ),
+        (
+            Some(&RunState::LockedUp),
+            "locked up",
+            "opi_debug_halt, then opi_debug_stack_trace; \
+             if it has no frames, opi_debug_stop_reason with registers true",
+        ),
+        (Some(&RunState::Detached), "detached", "opi_session_attach"),
+        (
+            Some(&RunState::Recovering),
+            "recovering",
+            "opi_debug_stop_reason shortly",
+        ),
+        (Some(&unknown), "state not known", "opi_debug_stop_reason"),
+        (None, "state not known", "opi_debug_stop_reason"),
+    ] {
+        let line = format!("target {words}: {step}");
+        assert_eq!(state_step(read, false).to_string(), line);
+        assert_eq!(state_step(read, true).to_string(), line);
+    }
+    let running = Some(&RunState::Running);
+    assert_eq!(
+        state_step(running, false).to_string(),
+        "target running: opi_debug_halt, then opi_debug_stop_reason; \
+             or opi_debug_wait_halt if a breakpoint is set"
+    );
+    assert_eq!(
+        state_step(running, true).to_string(),
+        "target running: opi_rtt_read for more, opi_debug_halt to stop"
+    );
+}
+
 #[tokio::test]
 async fn a_cancelled_call_runs_no_step() {
     let cancel = CancellationToken::new();

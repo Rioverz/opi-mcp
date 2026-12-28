@@ -14,6 +14,7 @@ use super::{arguments, json, poll, raced, status, symbols};
 use crate::failure::Failure;
 use crate::hub::Hub;
 use crate::reads::ReadFolders;
+use crate::state::state_step;
 
 /// Role name of the program counter, every core answers to it
 const PC: &str = "pc";
@@ -171,21 +172,18 @@ fn pc_unreadable(reason: Option<&str>) -> String {
 
 /// Summary of a target not halted naming the next step, None if halted
 fn not_halted(status: &SessionStatus) -> Option<String> {
-    Some(match &status.run_state {
-        RunState::Running => {
-            "running: call opi_debug_halt, or opi_debug_wait_halt after a breakpoint".into()
-        }
-        RunState::Detached => match json(&status.detached_reason) {
-            Value::String(reason) => {
-                format!("detached ({reason}): attach again with opi_session_attach")
-            }
-            _ => "detached: attach again with opi_session_attach".into(),
-        },
-        RunState::LockedUp => "locked up: opi_debug_reset restarts it".into(),
-        RunState::Recovering => "recovering: call again shortly".into(),
-        RunState::Unknown(name) => format!("state {name}: no stop info"),
+    match &status.run_state {
         RunState::Halted => return None,
-    })
+        RunState::Unknown(name) => return Some(format!("state {name}: no stop info")),
+        RunState::Running | RunState::Recovering | RunState::Detached | RunState::LockedUp => {}
+    }
+    let state = state_step(Some(&status.run_state), false);
+    // Only a detached session has a reason
+    let reason = match json(&status.detached_reason) {
+        Value::String(reason) => format!(" ({reason})"),
+        _ => String::new(),
+    };
+    Some(format!("{}{reason}: {}", state.words, state.step))
 }
 
 /// Function symbols holding the address, first name wins, others aliases

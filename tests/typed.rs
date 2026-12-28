@@ -120,6 +120,7 @@ const MEMBERS: [(&str, &[&str]); 16] = [
         &[
             "attached: boolean|null",
             "busy?: boolean",
+            "ended_by?: null|string",
             "epoch: integer|null",
             "lost: integer",
             "next: integer|null",

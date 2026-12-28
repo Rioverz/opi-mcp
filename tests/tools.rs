@@ -272,7 +272,7 @@ async fn rtt_read_and_debug_stop_reason_name_every_case_they_answer() {
         ("opi_rtt_read", "an epoch change or a gap"),
         (
             "opi_debug_stop_reason",
-            "or the run state when opi-mcp knows none",
+            "summary names the state and the next step",
         ),
     ] {
         let tool = tool_named(&tools, name);

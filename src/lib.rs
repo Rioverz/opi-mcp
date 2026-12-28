@@ -11,6 +11,7 @@ mod hub;
 mod progress;
 mod reads;
 mod server;
+mod state;
 mod tools;
 
 use std::collections::BTreeMap;

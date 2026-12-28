@@ -157,14 +157,15 @@ async fn a_running_target_reads_no_register_and_says_how_to_halt() {
         .await;
     assert_not_halted(
         &stop,
-        "running: call opi_debug_halt, or opi_debug_wait_halt after a breakpoint",
+        "running: opi_debug_halt, then opi_debug_stop_reason; \
+             or opi_debug_wait_halt if a breakpoint is set",
         &bench.log,
     );
     assert!(bench.mcp.close().await.success());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_locked_up_core_reads_no_register_and_says_reset() {
+async fn a_locked_up_core_reads_no_register_and_says_halt_first() {
     let (mut bench, session) = Bench::locked_up().await;
     let stop = bench
         .mcp
@@ -173,7 +174,12 @@ async fn a_locked_up_core_reads_no_register_and_says_reset() {
             json!({"session_id": session, "elf": bench.elf, "registers": true}),
         )
         .await;
-    assert_not_halted(&stop, "locked up: opi_debug_reset restarts it", &bench.log);
+    assert_not_halted(
+        &stop,
+        "locked up: opi_debug_halt, then opi_debug_stack_trace; \
+         if it has no frames, opi_debug_stop_reason with registers true",
+        &bench.log,
+    );
     assert!(bench.mcp.close().await.success());
 }
 
@@ -183,7 +189,7 @@ async fn a_detached_session_says_attach_again() {
     let stop = stop_until(&mut bench.mcp, &id, "detached").await;
     assert_not_halted(
         &stop,
-        "detached (worker_start_failed): attach again with opi_session_attach",
+        "detached (worker_start_failed): opi_session_attach",
         &bench.log,
     );
     opener.close().await;
@@ -191,7 +197,7 @@ async fn a_detached_session_says_attach_again() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_recovering_session_says_call_again() {
+async fn a_recovering_session_says_to_read_the_reason_shortly() {
     // The replacement worker finds the first attach in the log and blocks
     let mut bench = bench_with(&["crash-on-read-reattach-block"], 1).await;
     let opener = client(&url(&bench.hub), "opener").await;
@@ -202,7 +208,11 @@ async fn a_recovering_session_says_call_again() {
         stop = observed => stop,
         read = session.read_memory(RAM, 4, None) => panic!("read answered in recovery: {read:?}"),
     };
-    assert_not_halted(&stop, "recovering: call again shortly", &bench.log);
+    assert_not_halted(
+        &stop,
+        "recovering: opi_debug_stop_reason shortly",
+        &bench.log,
+    );
     assert!(bench.mcp.close().await.success());
     opener.close().await;
     bench.hub.shutdown().await;

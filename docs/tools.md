@@ -58,7 +58,8 @@ addresses and values are `0x` hex strings: `opi_register_read`'s `value` and `op
 (when present), with 8 digits for a value that fits in 32 bits, else 16. `opi_debug_stop_reason`, `opi_debug_run_to`,
 `opi_debug_run_to_text` and `opi_flash_and_run` shape their own replies, below. `opi_hub_status`, `opi_probe_list`,
 `opi_session_list`, `opi_session_attach`, `opi_debug_wait_halt` and `opi_debug_run_until` answer short by default, only
-the members an agent needs with null members left out, and `detail` true gives the hub's whole result. This short
+the members an agent needs with null members left out, and `detail` true gives the hub's whole result. A null `halted`
+in an `opi_debug_run_until` answer means that the core's state is not known. This short
 session is not the session list a refusal gives.
 
 Sixteen tools have one fixed result shape and declare it as `outputSchema` in the tool list: `opi_target_list`,
@@ -130,8 +131,12 @@ after the flash is taken; older text, in opi-hub's ring or behind the kept curso
 `skipped`. Before the flash no RTT read is sent: when the server already reads that channel it asks the hub
 the epoch now with one repeat subscribe (no target access), else the first read after the flash gives it.
 The reply is `flash` (`opi_flash_program`'s result), the RTT fields of `opi_rtt_read` plus `skipped`, or those of
-`opi_debug_run_to_text`, and a `summary`. A flash that fails answers as `opi_flash_program` and reads nothing.
-A failure after a good flash is the error result of that read or wait with `flash` added; when the read found no RTT control block, `next_step` says the image was written and
+`opi_debug_run_to_text`, and a `summary`. With no `text` the call reads the status once after the text, which can take
+up to 1 s more; when `ended_by` is there it does not, and the state is not known. The summary says if the target is
+running, halted, locked up, detached or recovering, or that its state is not known, and names the step for that state.
+A flash that fails answers as `opi_flash_program` and reads nothing.
+A failure after a good flash is the error result of that read or wait with `flash` added, and its `next_step` goes on
+from the flash ([errors.md](errors.md#note-and-next_step)); when the read found no RTT control block, `next_step` says the image was written and
 `opi_rtt_read` reads once the image has one (`opi_elf_symbols` finds `_SEGGER_RTT`).
 
 A new epoch shows that RTT attached again, not that its control block is the new image's;

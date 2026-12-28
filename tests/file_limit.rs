@@ -5,8 +5,8 @@ mod common;
 use std::path::{Path, PathBuf};
 
 use common::{
-    Frames, Mcp, NOTHING_SENT, RAM, ToolResult, assert_argument_refused, attached, flash_on, hub,
-    merged, relay_bench, rtt_hub, write_on,
+    Frames, Mcp, NOTHING_SENT, RAM, ToolResult, assert_argument_refused, attached, count, flash_on,
+    hub, merged, relay_bench, rtt_hub, write_on,
 };
 use opi_hub::HubServerTask;
 use opi_protocol::{UPLOAD_PIECE_BYTES, UploadAppendParams};
@@ -191,14 +191,13 @@ async fn an_image_over_the_old_limit_goes_up_in_pieces_is_flashed_and_discarded(
         if tool == "opi_flash_program" {
             bench.assert_connection_kept(mark);
         } else {
-            // opi_flash_and_run's RTT reader has its own connection after the flash; the upload and
-            // the flash stay on the first one
-            let before_read = &sent[..discarded.unwrap()];
-            for method in ["hub.negotiate", "session.attach", "session.acquire_control"] {
-                assert!(
-                    !before_read.iter().any(|sent| sent == method),
-                    "{tool}: {method}: {sent:?}"
-                );
+            // opi_flash_and_run's RTT reader has its own connection, made before the flash; the
+            // upload and the flash stay on the first one
+            let (before_read, after) = sent.split_at(discarded.unwrap());
+            assert_eq!(count(before_read, "hub.negotiate"), 1, "{tool}: {sent:?}");
+            assert_eq!(count(after, "hub.negotiate"), 0, "{tool}: {sent:?}");
+            for method in ["session.attach", "session.acquire_control"] {
+                assert_eq!(count(before_read, method), 0, "{tool}: {method}: {sent:?}");
             }
         }
     }

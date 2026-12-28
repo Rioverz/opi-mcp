@@ -7,8 +7,7 @@ use std::time::Duration;
 
 use opi_client::{Client, ClientError};
 use opi_protocol::{
-    AccessWidth, BreakpointKind, CONNECT_BOUND, Lenient, RunState, SessionId, SessionStatus,
-    StopReason,
+    AccessWidth, BreakpointKind, Lenient, RunState, SessionId, SessionStatus, StopReason,
 };
 use rmcp::model::JsonObject;
 use serde::Serialize;
@@ -22,21 +21,36 @@ use super::short;
 use super::{
     APPROACH_LEAD, HALT_POLL, READ_FLOOR, RunUntilArgs, WaitArgs, arguments, json, status, timeout,
 };
-use crate::failure::{BLOCK_SEARCH, Failure};
+use crate::failure::Failure;
 use crate::hub::{Hub, raced};
 use crate::progress::Progress;
+use crate::state::state_step;
 
 /// Progress message of the halt wait
 const HALT_WAIT: &str = "waiting for halt";
 /// Progress message of the run-until wait
 const CONDITION_WAIT: &str = "waiting for the condition";
 
+/// Words for a breakpoint that the halt of the call found
+///
+/// opi-hub reports a semihosting call as a breakpoint
+const AT_BREAKPOINT: &str =
+    "the call's halt found the target at a breakpoint or a semihosting call";
+
+/// Words for a run by the call before its halt
+pub(super) const RAN: &str = "this call ran the target";
+
 /// One call's deadline and cancel token
 pub(crate) struct Poll<'a> {
     deadline: Instant,
-    read_end: Instant, // Every opi-hub read of the call ends here
+    read_end: Instant,      // Every opi-hub read of the call ends here
+    moved: Mutex<Duration>, // Time both ends moved by
     timeout_ms: u64,
     cancel: &'a CancellationToken,
+    changed: AtomicBool,       // Run, halt or breakpoint set sent by this call
+    ran: AtomicBool,           // Run sent by this call and accepted
+    at_breakpoint: AtomicBool, // Halt of this call found a breakpoint
+    ran_on: AtomicBool,        // Run accepted after that
 }
 
 /// How a poll loop ended
@@ -54,7 +68,12 @@ impl<'a> Poll<'a> {
             deadline: now + timeout,
             read_end: now + timeout.max(READ_FLOOR),
             timeout_ms: millis(timeout),
+            moved: Mutex::new(Duration::ZERO),
             cancel,
+            changed: AtomicBool::new(false),
+            ran: AtomicBool::new(false),
+            at_breakpoint: AtomicBool::new(false),
+            ran_on: AtomicBool::new(false),
         }
     }
 
@@ -69,7 +88,12 @@ impl<'a> Poll<'a> {
             deadline,
             read_end,
             timeout_ms: millis(timeout),
+            moved: Mutex::new(Duration::ZERO),
             cancel,
+            changed: AtomicBool::new(false),
+            ran: AtomicBool::new(false),
+            at_breakpoint: AtomicBool::new(false),
+            ran_on: AtomicBool::new(false),
         }
     }
 
@@ -80,29 +104,80 @@ impl<'a> Poll<'a> {
             deadline: now,
             read_end: now + READ_FLOOR,
             timeout_ms: self.timeout_ms,
+            moved: Mutex::new(Duration::ZERO),
             cancel: self.cancel,
+            changed: AtomicBool::new(false),
+            ran: AtomicBool::new(false),
+            at_breakpoint: AtomicBool::new(false),
+            ran_on: AtomicBool::new(false),
         }
+    }
+
+    /// What the call did before its halt found this stop
+    ///
+    /// None when the core has not stopped
+    pub(super) fn did_before(&self, stop: &SessionStatus) -> Option<&'static str> {
+        match stop.run_state {
+            RunState::Halted | RunState::LockedUp if self.ran.load(Ordering::Relaxed) => {
+                Some("this call ran the target; it stopped before the breakpoint was set")
+            }
+            RunState::Halted | RunState::LockedUp => Some(
+                "the target stopped before this call set its breakpoint; nothing was set or run",
+            ),
+            RunState::Running
+            | RunState::Recovering
+            | RunState::Detached
+            | RunState::Unknown(_) => None,
+        }
+    }
+
+    /// Words for a breakpoint found by the halt of the call and run on
+    pub(super) fn ran_on(&self) -> Option<String> {
+        self.ran_on
+            .load(Ordering::Relaxed)
+            .then(|| format!("{AT_BREAKPOINT} and ran it on"))
+    }
+
+    /// The failure, with the state read after it if the call changed the core
+    ///
+    /// A breakpoint found by the halt of the call is named first
+    /// The breakpoint of the call is cleared before it
+    /// No read after a hub stop, a key refusal or an unknown effect
+    pub(super) async fn left(&self, hub: &Hub, session_id: SessionId, failure: Failure) -> Failure {
+        if !self.changed.load(Ordering::Relaxed) {
+            return failure;
+        }
+        let known = clears_after(&failure) && !failure.uncertain();
+        let status = if known {
+            status_now(hub, self, session_id).await.ok().flatten()
+        } else {
+            None
+        };
+        let state = state_step(status.as_ref().map(|status| &status.run_state), false);
+        let found = if let Some(ran_on) = self.ran_on() {
+            format!("{ran_on}; ")
+        } else if !self.at_breakpoint.load(Ordering::Relaxed) {
+            String::new()
+        } else if self.ran.load(Ordering::Relaxed) {
+            format!("{RAN}; {AT_BREAKPOINT}; ")
+        } else if known {
+            format!("{AT_BREAKPOINT}; nothing was run; ")
+        } else {
+            format!("{AT_BREAKPOINT}; ")
+        };
+        failure.with_core(format!("{found}target {}", state.words))
     }
 
     /// Poll started once the hub connection is up, None once cancelled
     ///
-    /// Connect ends by `CONNECT_BOUND` plus the read window
+    /// The connect has its own limits, no window of the call ends it
     pub(super) async fn connected(
         hub: &Hub,
         timeout: Duration,
         cancel: &'a CancellationToken,
     ) -> Result<Option<Self>, Failure> {
-        if cancel.is_cancelled() {
-            return Ok(None);
-        }
-        let end = Instant::now() + CONNECT_BOUND + timeout.max(READ_FLOOR);
-        tokio::select! {
-            () = cancel.cancelled() => return Ok(None),
-            connected = tokio::time::timeout_at(end, hub.connected()) => {
-                connected.unwrap_or_else(|_| Err(timed_out(millis(timeout))))?;
-            }
-        }
-        Ok(Some(Self::new(timeout, cancel)))
+        let connected = raced(cancel, hub.connected()).await.transpose()?;
+        Ok(connected.map(|()| Self::new(timeout, cancel)))
     }
 
     /// opi-hub read cut at read end, not sent once it has passed
@@ -110,7 +185,7 @@ impl<'a> Poll<'a> {
         &self,
         read: impl Future<Output = Result<T, Failure>>,
     ) -> impl Future<Output = Result<T, Failure>> {
-        cut_at(self.read_end, self.timeout_ms, read)
+        cut_at(self.read_end(), self.timeout_ms, read)
     }
 
     /// opi-hub wait cut at read end and raced with cancel, None once cancelled
@@ -135,17 +210,27 @@ impl<'a> Poll<'a> {
 
     /// Deadline of the call
     pub(super) fn deadline(&self) -> Instant {
-        self.deadline
+        self.deadline + *locked(&self.moved)
     }
 
     /// End of every hub read of the call
     pub(super) fn read_end(&self) -> Instant {
-        self.read_end
+        self.read_end + *locked(&self.moved)
+    }
+
+    /// Move both ends by the time of a step no window cuts
+    pub(super) fn move_by(&self, took: Duration) {
+        *locked(&self.moved) += took;
+    }
+
+    /// True once this call has run the target
+    pub(super) fn ran(&self) -> bool {
+        self.ran.load(Ordering::Relaxed)
     }
 
     /// True once the deadline has passed
     pub(super) fn expired(&self) -> bool {
-        Instant::now() >= self.deadline
+        Instant::now() >= self.deadline()
     }
 
     /// Step now, then each `HALT_POLL` until it breaks or the call ends
@@ -162,7 +247,7 @@ impl<'a> Poll<'a> {
                 ControlFlow::Break(value) => return Ok(Polled::Ended(value)),
                 ControlFlow::Continue(value) => value,
             };
-            let left = self.deadline.saturating_duration_since(Instant::now());
+            let left = self.deadline().saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return Ok(Polled::TimedOut(last));
             }
@@ -193,19 +278,15 @@ pub(super) fn cancelled() -> Value {
 
 /// New hub connection and the time it took, None once cancelled
 ///
-/// Ends by `CONNECT_BOUND` plus `READ_FLOOR`, not at a read end
+/// opi-client ends the connect, no window of the call does
 /// Caller moves its read end by that time
 pub(super) async fn connect(
     hub: &Hub,
-    timeout_ms: u64,
     cancel: &CancellationToken,
 ) -> Result<Option<(Client, Duration)>, Failure> {
     let start = Instant::now();
-    let end = start + CONNECT_BOUND + READ_FLOOR;
-    let connected = raced(cancel, cut_at(end, timeout_ms, hub.connect())).await;
-    Ok(connected
-        .transpose()?
-        .map(|client| (client, start.elapsed())))
+    let connected = raced(cancel, hub.connect()).await.transpose()?;
+    Ok(connected.map(|client| (client, start.elapsed())))
 }
 
 /// opi-hub read cut at its read end, not sent once it has passed
@@ -224,7 +305,7 @@ pub(super) async fn cut_at<T>(
         .unwrap_or_else(|_| Err(timed_out(timeout_ms)))
 }
 
-/// A hub read, or the connect before it, cut at its end
+/// A hub read cut at its end
 fn timed_out(timeout_ms: u64) -> Failure {
     Failure::TimedOut {
         timeout_ms,
@@ -234,7 +315,10 @@ fn timed_out(timeout_ms: u64) -> Failure {
 
 /// An RTT read cut while the hub searched RAM for the block
 pub(super) fn search_cut(timeout_ms: u64) -> Failure {
-    timed_out(timeout_ms).noted(BLOCK_SEARCH)
+    Failure::Searching {
+        timeout_ms,
+        floor_ms: millis(READ_FLOOR),
+    }
 }
 
 /// Duration in whole milliseconds, the unit of a call timeout
@@ -280,9 +364,10 @@ pub(super) async fn wait_halt(
         return Ok(cancelled());
     };
     let (halted, status) = match wait_stop(hub, &poll, session_id).await? {
-        Polled::Ended(status) => (status.run_state == RunState::Halted, status),
-        Polled::TimedOut(status) => (false, status),
-        Polled::Cancelled => return Ok(cancelled()),
+        StopWait::Stopped(status) => (status.run_state == RunState::Halted, status),
+        StopWait::TimedOut(status) | StopWait::Cut(Some(status)) => (false, status),
+        StopWait::Cut(None) => return Err(timed_out(poll.timeout_ms)),
+        StopWait::Cancelled => return Ok(cancelled()),
     };
     Ok(json(Waited {
         halted,
@@ -299,14 +384,50 @@ pub(super) async fn read_status(
     poll.read(status(hub, session_id)).await
 }
 
-/// Status each `HALT_POLL` until the core stops moving or the call ends
+/// Status for an answer already in hand, None when not known
 ///
-/// A read cut after a status ends as timed out with that status
+/// Read end is `READ_FLOOR` from now, a slow opi-hub waits no longer
+pub(super) async fn status_now(
+    hub: &Hub,
+    poll: &Poll<'_>,
+    session_id: SessionId,
+) -> Result<Option<SessionStatus>, Stop> {
+    match poll.renewed().heard(status(hub, session_id)).await {
+        Some(read) => Ok(read.ok()),
+        None => Err(Stop::Cancelled),
+    }
+}
+
+/// Status after the halt of this call, None once cancelled
+///
+/// Read end of the call, at least `READ_FLOOR` from now
+/// The answer needs it, so a failure is kept
+pub(super) async fn status_after_halt(
+    hub: &Hub,
+    poll: &Poll<'_>,
+    session_id: SessionId,
+) -> Option<Result<SessionStatus, Failure>> {
+    let read_end = poll.read_end().max(Instant::now() + READ_FLOOR);
+    let read = cut_at(read_end, poll.timeout_ms, status(hub, session_id));
+    Box::pin(raced(poll.cancel, read)).await
+}
+
+/// How a wait for the core to stop ended
+pub(super) enum StopWait {
+    Stopped(SessionStatus),
+    /// Still moving at the deadline
+    TimedOut(SessionStatus),
+    /// A read was cut, the last status before it can be old
+    Cut(Option<SessionStatus>),
+    Cancelled,
+}
+
+/// Status each `HALT_POLL` until the core stops moving or the call ends
 pub(super) async fn wait_stop(
     hub: &Hub,
     poll: &Poll<'_>,
     session_id: SessionId,
-) -> Result<Polled<SessionStatus>, Failure> {
+) -> Result<StopWait, Failure> {
     // Last status read, the end when a later read is cut
     let held = Mutex::new(None);
     let held = &held;
@@ -322,20 +443,22 @@ pub(super) async fn wait_stop(
         })
         .await;
     match polled {
-        Err(failure @ Failure::TimedOut { .. }) => match locked(held).take() {
-            Some(status) => Ok(Polled::TimedOut(status)),
-            None => Err(failure),
-        },
-        polled => polled,
+        Ok(Polled::Ended(status)) => Ok(StopWait::Stopped(status)),
+        Ok(Polled::TimedOut(status)) => Ok(StopWait::TimedOut(status)),
+        Ok(Polled::Cancelled) => Ok(StopWait::Cancelled),
+        Err(Failure::TimedOut { .. }) => Ok(StopWait::Cut(locked(held).take())),
+        Err(failure) => Err(failure),
     }
 }
 
 /// True when one breakpoint clear is tried after the failure
 ///
-/// Connection up, noted or not, never a hub stop or key refusal
+/// Connection up, also after a drop, never a hub stop or key refusal
 pub(super) fn clears_after(failure: &Failure) -> bool {
     match failure {
-        Failure::Noted(failure, _) => clears_after(failure),
+        Failure::Noted(failure, _)
+        | Failure::AfterADrop(failure)
+        | Failure::WithCore(failure, _) => clears_after(failure),
         failure => matches!(
             failure,
             Failure::Client(error)
@@ -352,23 +475,94 @@ pub(super) async fn change(
     breakpoint: u64,
     change: Change,
 ) -> Result<(), Stop> {
-    let sent = hub
-        .send_change(poll.cancel(), |client| async move {
-            let session = client.session(session_id);
-            match change {
-                Change::Run => session.run().await,
-                Change::Halt => session.halt(None).await,
-                Change::Set => {
-                    session
-                        .set_breakpoint(breakpoint, BreakpointKind::Hardware)
-                        .await
-                }
-                Change::Clear => session.clear_breakpoint(breakpoint).await,
+    if !matches!(change, Change::Clear) {
+        poll.changed.store(true, Ordering::Relaxed);
+    }
+    hub.send_change(poll.cancel(), |client| async move {
+        let session = client.session(session_id);
+        match change {
+            Change::Run => session.run().await,
+            Change::Halt => session.halt(None).await,
+            Change::Set => {
+                session
+                    .set_breakpoint(breakpoint, BreakpointKind::Hardware)
+                    .await
             }
-        })
+            Change::Clear => session.clear_breakpoint(breakpoint).await,
+        }
+    })
+    .await
+    .map_err(|failure| hub.refused(failure, session_id))?
+    .ok_or(Stop::Cancelled)?;
+    if matches!(change, Change::Run) {
+        poll.ran.store(true, Ordering::Relaxed);
+        if poll.at_breakpoint.load(Ordering::Relaxed) {
+            poll.ran_on.store(true, Ordering::Relaxed);
+        }
+    }
+    Ok(())
+}
+
+/// Halt a running core, Break when it had stopped by itself
+///
+/// A breakpoint goes on, a semihosting call reads as one
+/// The next run answers that call
+/// A failed read leaves the reason not known
+pub(super) async fn halt(
+    hub: &Hub,
+    poll: &Poll<'_>,
+    session_id: SessionId,
+) -> Result<ControlFlow<SessionStatus, SessionStatus>, Stop> {
+    change(hub, poll, session_id, 0, Change::Halt).await?;
+    let status = status_after_halt(hub, poll, session_id)
         .await
-        .map_err(|failure| hub.refused(failure, session_id))?;
-    sent.map(drop).ok_or(Stop::Cancelled)
+        .ok_or(Stop::Cancelled)?
+        .map_err(Failure::effect_unknown)?;
+    let at_breakpoint = status.run_state == RunState::Halted
+        && status.stop_reason == Some(Lenient::Known(StopReason::Breakpoint));
+    poll.at_breakpoint.store(at_breakpoint, Ordering::Relaxed);
+    let goes_on = at_breakpoint
+        || status.run_state == RunState::Halted
+            && status.stop_reason == Some(Lenient::Known(StopReason::UserHalt));
+    Ok(if goes_on {
+        ControlFlow::Continue(status)
+    } else {
+        ControlFlow::Break(status)
+    })
+}
+
+/// Set the breakpoint, once refused a core that was running is run again
+///
+///   resume: the core ran when the call started
+/// Not run again from a breakpoint that the halt of the call found
+/// No run is sent when the effect of the set is not known
+pub(super) async fn set(
+    hub: &Hub,
+    poll: &Poll<'_>,
+    session_id: SessionId,
+    breakpoint: u64,
+    resume: bool,
+) -> Result<(), Stop> {
+    let refused = match change(hub, poll, session_id, breakpoint, Change::Set).await {
+        Err(Stop::Failed(failure)) if clears_after(&failure) && !failure.uncertain() => failure,
+        set => return set,
+    };
+    if poll.at_breakpoint.load(Ordering::Relaxed) {
+        return Err(Stop::Failed(refused));
+    }
+    if !resume {
+        return Err(Stop::Failed(if poll.ran.load(Ordering::Relaxed) {
+            refused.with_core(RAN.to_owned())
+        } else {
+            refused
+        }));
+    }
+    // The state read for the answer tells if a refused run left it halted
+    let run = change(hub, poll, session_id, breakpoint, Change::Run).await;
+    Err(Stop::Failed(match run {
+        Err(Stop::Failed(lost)) if lost.uncertain() => refused.effect_unknown(),
+        _ => refused,
+    }))
 }
 
 /// Core still moving, running or the hub recovering it
@@ -437,6 +631,7 @@ struct End {
     word: Option<Word>,
     overshot: bool,
     cut: bool, // Ended by cut read, never met
+    summary: Option<String>,
 }
 
 impl End {
@@ -446,6 +641,7 @@ impl End {
             word,
             overshot: false,
             cut: false,
+            summary: None,
         }
     }
 }
@@ -457,8 +653,18 @@ struct RanUntil {
     overshot: bool,
     hits: u32,
     word: Option<String>,
-    halted: bool,
-    status: Value,
+    halted: Option<bool>,  // None when the state is not known
+    status: Option<Value>, // None when the last read failed
+    #[serde(skip_serializing_if = "Option::is_none")]
+    summary: Option<String>, // Only when the halt of the call found a stop
+}
+
+/// Last reads of the call, the end when a later read is cut
+#[derive(Clone, Default)]
+struct Seen {
+    status: Option<SessionStatus>,
+    word: Option<Word>,
+    summary: Option<String>,
 }
 
 /// One run until call
@@ -472,7 +678,7 @@ struct RunUntil<'a> {
     at_least: u64,
     breakpoint_set: AtomicBool, // Set by this call
     hits: AtomicU32,
-    seen: Mutex<(Option<SessionStatus>, Option<Word>)>, // Last status and word read
+    seen: Mutex<Seen>,
     detail: bool,
 }
 
@@ -520,11 +726,11 @@ pub(super) async fn run_until(
         at_least,
         breakpoint_set: AtomicBool::new(false),
         hits: AtomicU32::new(0),
-        seen: Mutex::new((None, None)),
+        seen: Mutex::default(),
         detail,
     };
     let outcome = match call.start().await {
-        Ok(end) => call.finish(end).await,
+        Ok(end) => Box::pin(call.finish(end)).await,
         Err(Stop::Failed(failure))
             if call.breakpoint_set.load(Ordering::Relaxed) && clears_after(&failure) =>
         {
@@ -533,7 +739,7 @@ pub(super) async fn run_until(
             Err(Stop::Failed(failure))
         }
         Err(Stop::Failed(failure @ Failure::TimedOut { .. })) => match call.seen() {
-            Some(end) => call.finish(end).await,
+            Some(end) => Box::pin(call.finish(end)).await,
             None => Err(Stop::Failed(failure)),
         },
         Err(stop) => Err(stop),
@@ -541,7 +747,7 @@ pub(super) async fn run_until(
     match outcome {
         Ok(reply) => Ok(reply),
         Err(Stop::Cancelled) => Ok(cancelled()),
-        Err(Stop::Failed(failure)) => Err(failure),
+        Err(Stop::Failed(failure)) => Err(call.poll.left(hub, session_id, failure).await),
     }
 }
 
@@ -552,7 +758,7 @@ impl RunUntil<'_> {
             return Err(Stop::Cancelled);
         }
         let status = read_status(self.hub, &self.poll, self.session_id).await?;
-        locked(&self.seen).0 = Some(status.clone());
+        locked(&self.seen).status = Some(status.clone());
         Ok(status)
     }
 
@@ -585,15 +791,20 @@ impl RunUntil<'_> {
             .fold(0_u64, |value, byte| value << 8 | u64::from(*byte));
         let hex = hex_words(&block.data, width).into_iter().next();
         let word = Word { value, hex };
-        locked(&self.seen).1 = Some(word.clone());
+        locked(&self.seen).word = Some(word.clone());
         Ok(word)
     }
 
     /// End from last status and word read, None before any status
     fn seen(&self) -> Option<End> {
-        let (status, word) = locked(&self.seen).clone();
+        let Seen {
+            status,
+            word,
+            summary,
+        } = locked(&self.seen).clone();
         status.map(|status| End {
             cut: true,
+            summary,
             ..End::new(status, word)
         })
     }
@@ -622,15 +833,15 @@ impl RunUntil<'_> {
                         ..End::new(status, Some(word))
                     })
                 } else if word.value + 1 == self.at_least {
-                    self.fine(status, word).await
+                    self.fine(status, word, false).await
                 } else if self.poll.expired() {
                     Ok(End::new(status, Some(word)))
                 } else {
                     self.change(Change::Run).await?;
-                    self.coarse(Some(word)).await
+                    self.coarse(Some(word), false).await
                 }
             }
-            RunState::Running | RunState::Recovering => self.coarse(None).await,
+            RunState::Running | RunState::Recovering => self.coarse(None, true).await,
             RunState::Detached | RunState::LockedUp | RunState::Unknown(_) => {
                 Ok(End::new(status, None))
             }
@@ -638,7 +849,9 @@ impl RunUntil<'_> {
     }
 
     /// Poll running word and halt within lead
-    async fn coarse(&self, word: Option<Word>) -> Result<End, Stop> {
+    ///
+    ///   resume: the core ran when the call started
+    async fn coarse(&self, word: Option<Word>, resume: bool) -> Result<End, Stop> {
         // Last rate point and last word read
         let last = Mutex::new((None, word));
         let last = &last;
@@ -673,18 +886,31 @@ impl RunUntil<'_> {
             .await?;
         match polled {
             Polled::Ended((_, _, true)) => {
-                self.change(Change::Halt).await?;
-                let status = self.status().await?;
+                let halted = halt(self.hub, &self.poll, self.session_id).await?;
+                let (ControlFlow::Continue(status) | ControlFlow::Break(status)) = &halted;
+                let summary = match &halted {
+                    ControlFlow::Continue(_) => None,
+                    ControlFlow::Break(stop) => self
+                        .poll
+                        .did_before(stop)
+                        .map(|did| format!("{}; {did}", state_step(Some(&stop.run_state), false))),
+                };
+                {
+                    let mut seen = locked(&self.seen);
+                    seen.status = Some(status.clone());
+                    seen.summary.clone_from(&summary);
+                }
                 let word = self.word().await?;
-                if status.run_state != RunState::Halted {
-                    Ok(End::new(status, Some(word)))
-                } else if word.value >= self.at_least {
-                    Ok(End {
-                        overshot: true,
+                let reached = word.value >= self.at_least;
+                match halted {
+                    ControlFlow::Continue(status) if !reached => {
+                        self.fine(status, word, resume).await
+                    }
+                    ControlFlow::Continue(status) | ControlFlow::Break(status) => Ok(End {
+                        overshot: reached && status.run_state == RunState::Halted,
+                        summary,
                         ..End::new(status, Some(word))
-                    })
-                } else {
-                    self.fine(status, word).await
+                    }),
                 }
             }
             Polled::Ended((status, word, false)) | Polled::TimedOut((status, word, _)) => {
@@ -695,13 +921,22 @@ impl RunUntil<'_> {
     }
 
     /// Run breakpoint hits until word reached
-    async fn fine(&self, status: SessionStatus, word: Word) -> Result<End, Stop> {
+    ///
+    ///   resume: run the core again when the breakpoint is refused
+    async fn fine(&self, status: SessionStatus, word: Word, resume: bool) -> Result<End, Stop> {
         let mut end = End::new(status, Some(word));
         // Nothing set or run past the deadline
         if self.poll.expired() {
             return Ok(end);
         }
-        self.change(Change::Set).await?;
+        set(
+            self.hub,
+            &self.poll,
+            self.session_id,
+            self.breakpoint,
+            resume,
+        )
+        .await?;
         self.breakpoint_set.store(true, Ordering::Relaxed);
         loop {
             // Nothing run past the deadline
@@ -710,11 +945,12 @@ impl RunUntil<'_> {
             }
             self.change(Change::Run).await?;
             let status = match wait_stop(self.hub, &self.poll, self.session_id).await? {
-                Polled::Ended(status) => status,
-                Polled::TimedOut(status) => return Ok(End { status, ..end }),
-                Polled::Cancelled => return Err(Stop::Cancelled),
+                StopWait::Stopped(status) => status,
+                StopWait::TimedOut(status) => return Ok(End { status, ..end }),
+                StopWait::Cut(_) => return Ok(End { cut: true, ..end }),
+                StopWait::Cancelled => return Err(Stop::Cancelled),
             };
-            locked(&self.seen).0 = Some(status.clone());
+            locked(&self.seen).status = Some(status.clone());
             let hit = status.run_state == RunState::Halted
                 && status.stop_reason == Some(Lenient::Known(StopReason::Breakpoint));
             end.status = status;
@@ -736,14 +972,23 @@ impl RunUntil<'_> {
         if self.breakpoint_set.load(Ordering::Relaxed) {
             self.change(Change::Clear).await?;
         }
+        let status = if end.cut {
+            // Last status can be from before a run or halt of this call
+            status_now(self.hub, &self.poll, self.session_id).await?
+        } else {
+            Some(end.status)
+        };
         let value = end.word.as_ref().map(|word| word.value);
         Ok(json(RanUntil {
             met: !end.overshot && !end.cut && value.is_some_and(|value| value >= self.at_least),
             overshot: end.overshot,
             hits: self.hits.load(Ordering::Relaxed),
             word: end.word.and_then(|word| word.hex),
-            halted: end.status.run_state == RunState::Halted,
-            status: answered(&end.status, self.detail),
+            halted: status
+                .as_ref()
+                .map(|status| status.run_state == RunState::Halted),
+            status: status.map(|status| answered(&status, self.detail)),
+            summary: end.summary.or_else(|| self.poll.ran_on()),
         }))
     }
 }

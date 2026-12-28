@@ -137,13 +137,15 @@ async fn read_within(
         wait_ms: RttWaitMs::default(),
         idle_ms: None,
     };
-    let cut = Cut {
-        at: Instant::now() + within,
+    let end = Instant::now() + within;
+    let mut cut = Cut {
+        at: end,
+        deadline: end,
         timeout_ms: poll::millis(within),
         then,
     };
     match reading
-        .read(hub, params, cut, &CancellationToken::new())
+        .read(hub, params, &mut cut, &CancellationToken::new())
         .await
     {
         Ok(Some(_)) => Ok(()),

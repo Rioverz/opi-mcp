@@ -450,8 +450,9 @@ fn stop_params() -> Value {
 const STOPPED: &str = "opi-hub stopped: forced=false by connection 3 (cli) authority=operator";
 
 /// Reply of the stopping stub to a request it answers
-fn stub_reply(method: &str, answers: &[(&str, Value)], negotiate: &Value) -> Value {
-    let answer = answers.iter().find(|(name, _)| *name == method);
+fn stub_reply(method: &str, nth: usize, answers: &[(&str, Value)], negotiate: &Value) -> Value {
+    let named = || answers.iter().filter(|(name, _)| *name == method);
+    let answer = named().nth(nth - 1).or_else(|| named().next_back());
     match method {
         _ if answer.is_some() => json!({"result": answer.unwrap().1}),
         "hub.negotiate" => json!({"result": negotiate}),
@@ -474,7 +475,8 @@ fn stub_reply(method: &str, answers: &[(&str, Value)], negotiate: &Value) -> Val
 /// `gone`: after the stop each connection is dropped after TLS, before
 /// the upgrade (no hub runs)
 /// `plain`: that request closes with no notice (a drop)
-/// `answers`: results for methods the stub has no answer of its own for
+/// `answers`: results for methods the stub has no answer of its own for,
+/// one named again answers in turn, its last from then on
 /// `notices`: notices sent in one burst just before the stop notice
 struct StoppingHub {
     url: String,
@@ -580,7 +582,7 @@ impl StoppingHub {
                             while let Some(Ok(_)) = socket.next().await {}
                             return;
                         }
-                        let mut reply = stub_reply(&method, &answers, &negotiate);
+                        let mut reply = stub_reply(&method, nth, &answers, &negotiate);
                         reply["jsonrpc"] = json!("2.0");
                         reply["id"] = request["id"].clone();
                         if socket.send(Message::text(reply.to_string())).await.is_err() {
@@ -736,6 +738,43 @@ async fn an_rtt_read_cut_by_a_hub_stop_fails_with_the_cause_once_and_the_next_on
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_rtt_read_whose_hub_stops_after_text_answers_the_text_with_the_cause() {
+    // The first reply ended by its wait, so the call reads on into the stop
+    let reply = json!({"text": "tick 0\n", "next": 7, "lost": 0, "epoch": 1,
+        "stopped": "timeout", "attached": true});
+    let answers = vec![("rtt.read", reply)];
+    let hub = StoppingHub::start_with("rtt.read", 2, false, None, answers, 0).await;
+    let mut mcp = Mcp::at(&hub.url);
+    mcp.initialize().await;
+    let arguments = json!({"session_id": UNKNOWN, "timeout_ms": 1000});
+    let answer = mcp.ok("opi_rtt_read", arguments).await;
+    assert_eq!(answer["text"], "tick 0\n", "{answer}");
+    assert_eq!(answer["next"], 7, "{answer}");
+    assert_eq!(answer["ended_by"], STOPPED, "{answer}");
+    assert_eq!(hub.sent("rtt.read"), 2, "the read was sent again");
+    assert!(mcp.close().await.success());
+}
+
+// The cursor moved past bytes that gave no text, so only the text can tell
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_rtt_read_whose_hub_stops_after_an_empty_reply_fails_with_the_cause() {
+    let reply = json!({"text": "", "next": 7, "lost": 0, "epoch": 1,
+        "stopped": "timeout", "attached": true});
+    let answers = vec![("rtt.read", reply)];
+    let hub = StoppingHub::start_with("rtt.read", 2, false, None, answers, 0).await;
+    let mut mcp = Mcp::at(&hub.url);
+    mcp.initialize().await;
+    let arguments = json!({"session_id": UNKNOWN, "timeout_ms": 1000, "from": 0});
+    let result = mcp.call("opi_rtt_read", arguments).await;
+    assert!(result.is_error(), "{}", result.0);
+    let failure = result.json();
+    assert_eq!(failure["message"], STOPPED, "{failure}");
+    assert_eq!(failure["action"], "retry_later", "{failure}");
+    assert_eq!(hub.sent("rtt.read"), 2, "the read was sent again");
+    assert!(mcp.close().await.success());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_resent_read_that_meets_a_hub_stop_fails_with_the_cause_and_connects_again() {
     // First read meets a plain close, the resend meets the stop
     let hub = StoppingHub::start_with(
@@ -802,9 +841,10 @@ async fn a_hub_stop_during_the_read_after_the_flash_keeps_the_flash_and_its_own_
     assert_eq!(error["message"], STOPPED, "{error}");
     assert_eq!(error["action"], "retry_later", "{error}");
     assert_eq!(error["flash"], expected, "{error}");
-    let step = error["next_step"].as_str().unwrap_or_default();
-    assert!(step.contains("same tool"), "{error}");
-    assert!(!step.contains("control block"), "{error}");
+    assert_eq!(
+        error["next_step"], "the image was written: opi_session_attach, then opi_rtt_read",
+        "{error}"
+    );
     assert_eq!(hub.sent("rtt.read"), 1, "the read was sent again");
     assert!(mcp.close().await.success());
 }
@@ -896,7 +936,12 @@ async fn a_run_until_stopped_after_its_breakpoint_fails_with_the_cause_and_sends
         )
         .await;
     assert!(result.is_error(), "{}", result.0);
-    assert_eq!(result.json()["message"], STOPPED, "{}", result.0);
+    assert_eq!(
+        result.json()["message"],
+        format!("{STOPPED}; target state not known"),
+        "{}",
+        result.0
+    );
     assert_eq!(hub.sent("debug.set_breakpoint"), 1);
     assert_eq!(hub.sent("debug.run"), 1);
     // Nothing sent after the stop: no clear, no second connection
@@ -933,7 +978,12 @@ async fn a_run_to_stopped_after_its_run_fails_with_the_cause_and_sends_no_clear(
         )
         .await;
     assert!(result.is_error(), "{}", result.0);
-    assert_eq!(result.json()["message"], STOPPED, "{}", result.0);
+    assert_eq!(
+        result.json()["message"],
+        format!("{STOPPED}; target state not known"),
+        "{}",
+        result.0
+    );
     assert_eq!(hub.sent("debug.set_breakpoint"), 1);
     assert_eq!(hub.sent("debug.run"), 1);
     // Nothing sent after the stop: no clear, no second connection
@@ -946,7 +996,9 @@ async fn a_run_to_stopped_after_its_run_fails_with_the_cause_and_sends_no_clear(
 async fn a_run_to_whose_end_clear_meets_a_hub_stop_fails_with_the_cause_and_clears_once() {
     // Running: halt, breakpoint, run, the wait times out, the end clear
     // meets the stop
-    let status = stub_status("running");
+    let running = stub_status("running");
+    let mut halted = stub_status("halted");
+    halted["stop_reason"] = json!("user_halt");
     let ack = ack();
     let hub = StoppingHub::start_with(
         "debug.clear_breakpoint",
@@ -954,7 +1006,9 @@ async fn a_run_to_whose_end_clear_meets_a_hub_stop_fails_with_the_cause_and_clea
         false,
         None,
         vec![
-            ("session.status", status),
+            ("session.status", running.clone()),
+            ("session.status", halted),
+            ("session.status", running),
             ("debug.halt", ack.clone()),
             ("debug.set_breakpoint", ack.clone()),
             ("debug.run", ack),

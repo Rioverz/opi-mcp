@@ -7,8 +7,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use common::{
-    FLASH, Frames, Mcp, NEVER, Note, PROGRESS_INTERVAL, Progressed, RAM, SCHEDULING, WORD, attach,
-    attached, attached_id, count, flash_on, held_bench_with, hub, merged, raw_image,
+    FLASH, Frames, HOLD_LONG, Mcp, NEVER, Note, PROGRESS_INTERVAL, Progressed, RAM, SCHEDULING,
+    WORD, attach, attached, attached_id, count, flash_on, held_bench_with, hub, merged, raw_image,
     rtt_rig_reading, scenario_chip, url,
 };
 use serde_json::{Value, json};
@@ -208,6 +208,23 @@ async fn a_wait_for_halt_reports_time_waited_against_its_timeout() {
         .await;
     assert_wait(&call, "waiting for halt", WAIT_MS);
     assert_eq!(call.result.json()["halted"], false, "{}", call.result.0);
+    assert!(mcp.close().await.success());
+}
+
+// The session pick waits here, so no read has started
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_rtt_read_with_no_session_reports_the_time_its_pick_waits() {
+    let (_hub, frames, mut mcp) = held_bench_with(&["success"], Mcp::at).await;
+    frames.hold("session.list", "", HOLD_LONG);
+    let call = mcp
+        .progressed_one("opi_rtt_read", json!({"timeout_ms": WAIT_MS}), "read")
+        .await;
+    assert!(call.result.is_error(), "{}", call.result.0);
+    assert_eq!(count(&frames.sent(), "rtt.read"), 0);
+    let first = call.notes.first().expect("a note while the pick waits");
+    assert_eq!(first.message, "reading RTT text", "{first:?}");
+    assert_eq!(first.total, Some(WAIT_MS), "{first:?}");
+    frames.release();
     assert!(mcp.close().await.success());
 }
 

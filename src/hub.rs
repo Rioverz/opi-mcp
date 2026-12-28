@@ -8,8 +8,8 @@ use std::sync::{Arc, Mutex};
 
 use opi_client::{Client, ClientError, Event, Events};
 use opi_protocol::{
-    ControlHow, ErrorCode, HubStatus, Lenient, Method, OperationPhase, SessionControlChangedParams,
-    SessionId, SessionOperationParams,
+    ControlHow, ErrorCode, HubBounds, HubStatus, Lenient, Method, OperationPhase,
+    SessionControlChangedParams, SessionId, SessionOperationParams,
 };
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -374,9 +374,13 @@ impl Hub {
             .await
             .ok()
             .map(|status| HubId::new(status.pid, status.uptime_ms, std::time::Instant::now()));
-        let (snapshot, events) = client
-            .subscribe()
+        // A new connection controls no session, so this is a short call
+        let Some(short) = HubBounds::FROZEN.call_bound(Method::HubStatus) else {
+            unreachable!("hub.status has a call limit");
+        };
+        let (snapshot, events) = tokio::time::timeout(short.limit, client.subscribe())
             .await
+            .unwrap_or(Err(ClientError::Timeout))
             .map_err(|error| Failure::connect(self.endpoint.to_string(), error))?;
         self.feed.subscribed(snapshot.event_seq, hub);
         let lost = Arc::new(AtomicBool::new(false));
@@ -502,11 +506,19 @@ fn operation(sessions: &Mutex<Sessions>, params: &SessionOperationParams) {
 }
 
 /// Client error as tool failure, drop counts as lost
-pub(crate) fn failure(error: ClientError) -> Failure {
+fn failure(error: ClientError) -> Failure {
     if dropped(&error) {
         Failure::Lost
     } else {
         Failure::Client(error)
+    }
+}
+
+/// Client error of a read on its own connection, a drop loses no control
+pub(crate) fn read_failure(error: ClientError) -> Failure {
+    match failure(error) {
+        Failure::Lost => Failure::ReadLost,
+        failure => failure,
     }
 }
 

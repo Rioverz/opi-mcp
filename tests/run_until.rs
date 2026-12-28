@@ -6,11 +6,12 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use common::{
-    AT_LEAST, AT_LEAST_DATA, BP, CHANGE_BOUND, FAULTS, Frames, HALT_BOUND, HALT_POLL, HITS,
-    HOLD_CHANGE, HOLD_LONG, LONG_WAIT_MS, Mcp, PROBE, QUIET, READ_END_BOUND, READ_WAIT_MS, Relay,
-    SHORT_WAIT_MS, TARGET, ToolResult, WORD, attached, client, commands, id, log_lines, logged_hub,
-    once_free, relay_bench, session_status_of, short_session, tool_named, until_logged,
-    until_recovering, url, word_moves_in_the_fine_phase,
+    AT_LEAST, AT_LEAST_DATA, BP, BREAKPOINTS, CHANGE_BOUND, FAULTS, Frames, HALT_BOUND, HALT_POLL,
+    HITS, HOLD_CHANGE, HOLD_LONG, LONG_WAIT_MS, Mcp, PROBE, QUIET, READ_END_BOUND, READ_WAIT_MS,
+    Relay, SHORT_WAIT_MS, TARGET, ToolResult, UNKNOWN, WORD, assert_refusal_with_core, attached,
+    cancel_in_the_status_after_the_halt, client, commands, count, id, log_lines, logged_hub,
+    once_free, relay_bench, session_status_of, short_session, take_every_breakpoint, tool_named,
+    until_logged, until_recovering, until_statuses, url, word_moves_in_the_fine_phase,
 };
 use opi_hub::HubServerTask;
 use serde_json::{Value, json};
@@ -29,6 +30,8 @@ const REFUSES_AFTER_SET: [&str; 4] = [
 const RUN_REFUSED: &str = "target_operation_failed";
 /// Timeout of the tests that count steps before it, on a busy host
 const COUNTED_WAIT_MS: u64 = 2000;
+/// Word 9 as `opi_memory_write` takes it, one below `AT_LEAST`
+const ONE_BELOW: &str = "09000000";
 /// Word 15 as the hub sends memory: base64 of its little-endian bytes
 const FIFTEEN: &str = "DwAAAA==";
 
@@ -913,20 +916,582 @@ async fn a_breakpoint_set_that_ends_past_the_deadline_runs_nothing_and_is_cleare
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_cut_status_after_the_coarse_halt_is_never_met() {
+async fn a_cut_status_after_the_coarse_halt_ends_the_call() {
     let (mut bench, frames) = held_bench(&["success"], json!({})).await;
-    // Start and first coarse statuses pass, the post-halt one is held
+    // Start and first coarse statuses pass, every later one is held
     frames.hold_after("session.status", &bench.session, 2, HOLD_LONG);
-    let (ran, took) = bench.run_until(bench.until(0, READ_WAIT_MS)).await;
+    let mark = frames.mark();
+    let started = Instant::now();
+    let ran = bench
+        .mcp
+        .call("opi_debug_run_until", bench.until(0, READ_WAIT_MS))
+        .await;
+    let took = started.elapsed();
     assert!(took < READ_END_BOUND, "{took:?}");
-    assert_eq!(
-        commands(&bench.log, "halt"),
-        1,
-        "{ran} {:?}",
-        log_lines(&bench.log)
+    assert!(ran.is_error(), "{}", ran.0);
+    let error = ran.json();
+    assert_eq!(error["target_state_uncertain"], true, "{error}");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.ends_with("; target state not known"), "{error}");
+    nothing_set_or_run(&frames, mark);
+    bench.close().await;
+}
+
+/// The call halted the core and went no further
+fn nothing_set_or_run(frames: &Frames, mark: usize) {
+    let sent = frames.since(mark);
+    assert_eq!(count(&sent, "debug.halt"), 1, "{sent:?}");
+    for method in ["debug.set_breakpoint", "debug.run"] {
+        assert_eq!(count(&sent, method), 0, "{sent:?}");
+    }
+}
+
+/// A core that ran at the start and halted for the reason by itself
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_found_at_the_halt_of_the_call_ends_it() {
+    // What the status after the halt says, and whether the core has stopped
+    for (member, value, stopped) in [
+        ("stop_reason", "fault", true),
+        ("stop_reason", "watchpoint", true),
+        ("stop_reason", "not_a_known_reason", true),
+        ("run_state", "locked_up", true),
+        ("run_state", "recovering", false),
+    ] {
+        let (mut bench, frames) = held_bench(&BREAKPOINTS, json!({})).await;
+        let session = bench.session.clone();
+        bench
+            .mcp
+            .ok("opi_debug_halt", json!({"session_id": session}))
+            .await;
+        bench.write(ONE_BELOW).await;
+        bench
+            .mcp
+            .ok("opi_debug_run", json!({"session_id": session}))
+            .await;
+        // The late answer to the halt leaves time to arm the reason
+        frames.hold_once("debug.halt", &session, HOLD_CHANGE);
+        let mark = frames.mark();
+        let call = bench
+            .mcp
+            .send_call("opi_debug_run_until", bench.until(AT_LEAST, LONG_WAIT_MS))
+            .await;
+        frames.until_sent(mark, "debug.halt").await;
+        frames.answer_with(
+            "session.status",
+            &session,
+            Value::Null,
+            member,
+            json!(value),
+        );
+        let ran = bench.mcp.call_answer(call, "opi_debug_run_until").await;
+        assert!(!ran.is_error(), "{value}: {}", ran.0);
+        let ran = ran.json();
+        assert_eq!(ran["met"], false, "{ran}");
+        assert_eq!(ran["halted"], member == "stop_reason", "{ran}");
+        assert_eq!(ran["status"][member], value, "{ran}");
+        let nothing_done = ran["summary"].as_str().is_some_and(|summary| {
+            summary.ends_with(
+                "; the target stopped before this call set its breakpoint; nothing was set or run",
+            )
+        });
+        assert_eq!(nothing_done, stopped, "{ran}");
+        assert_eq!(ran.get("summary").is_some(), stopped, "{ran}");
+        nothing_set_or_run(&frames, mark);
+        let status = session_status_of(&bench.url, &session).await;
+        assert_eq!(status["run_state"], "halted", "{status}");
+        bench.close().await;
+    }
+}
+
+/// Words for a breakpoint that the halt of the call found
+const AT_BREAKPOINT: &str =
+    "the call's halt found the target at a breakpoint or a semihosting call";
+
+/// How a breakpoint set of the call ends
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum SetEnd {
+    Accepted,
+    Refused,
+    Lost,
+}
+
+/// Call that runs a halted core and finds it stopped for the reason at its halt
+///
+/// Returns the plain refusal of a breakpoint when the set is refused, the
+/// answer and the frames the call sent
+async fn stop_at_the_halt_after_a_run(
+    reason: &str,
+    set: SetEnd,
+) -> (Value, ToolResult, Vec<String>) {
+    let (mut bench, frames) = held_bench(&BREAKPOINTS, json!({})).await;
+    let session = bench.session.clone();
+    let named = json!({"session_id": session});
+    bench.mcp.ok("opi_debug_halt", named).await;
+    let plain = match set {
+        SetEnd::Accepted => Value::Null,
+        SetEnd::Refused => take_every_breakpoint(&mut bench.mcp, &session, json!(BP)).await,
+        SetEnd::Lost => {
+            frames.drop_on("debug.set_breakpoint", &session);
+            Value::Null
+        }
+    };
+    bench.write("00000000").await;
+    frames.hold_once("debug.halt", &session, HOLD_CHANGE);
+    let mark = frames.mark();
+    let call = bench
+        .mcp
+        .send_call("opi_debug_run_until", bench.until(AT_LEAST, LONG_WAIT_MS))
+        .await;
+    frames.until_sent(mark, "debug.run").await;
+    // One below the value, so the call halts the core it ran
+    let nine = json!("CQAAAA==");
+    frames.answer_with("debug.read_memory", &session, json!(WORD), "data", nine);
+    frames.until_sent(mark, "debug.halt").await;
+    frames.answer_with(
+        "session.status",
+        &session,
+        Value::Null,
+        "stop_reason",
+        json!(reason),
     );
+    let ran = bench.mcp.call_answer(call, "opi_debug_run_until").await;
+    let requests = frames.since(mark);
+    bench.close().await;
+    (plain, ran, requests)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fault_found_at_the_halt_after_a_run_says_the_call_ran_the_target() {
+    let (_, ran, sent) = stop_at_the_halt_after_a_run("fault", SetEnd::Accepted).await;
+    assert!(!ran.is_error(), "{}", ran.0);
+    let ran = ran.json();
+    assert_eq!(
+        ran["summary"],
+        "target halted: opi_debug_stop_reason says why; this call ran the target; it stopped \
+         before the breakpoint was set",
+        "{ran}"
+    );
+    assert_eq!(count(&sent, "debug.run"), 1, "{sent:?}");
+    assert_eq!(count(&sent, "debug.set_breakpoint"), 0, "{sent:?}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_set_at_the_halt_after_a_run_names_the_run_and_that_stop() {
+    let core = format!("this call ran the target; {AT_BREAKPOINT}");
+    for set in [SetEnd::Refused, SetEnd::Lost] {
+        let (plain, ran, sent) = stop_at_the_halt_after_a_run("breakpoint", set).await;
+        assert!(ran.is_error(), "{set:?}: {}", ran.0);
+        let error = ran.json();
+        if set == SetEnd::Refused {
+            assert_refusal_with_core(&error, &plain, &format!("{core}; target halted"));
+        } else {
+            let message = error["message"].as_str().unwrap();
+            let end = format!("; {core}; target state not known");
+            assert!(message.ends_with(&end), "{error}");
+        }
+        assert_eq!(count(&sent, "debug.run"), 1, "{set:?}: {sent:?}");
+    }
+}
+
+/// What the call meets after its own halt found a stop
+#[derive(Clone, Copy, Debug)]
+enum AfterStop {
+    WordHeld,
+    WordRefused,
+    WordReached,
+    SetLost,
+    StatusRefusedAfterRun,
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn what_the_halt_of_the_call_found_is_told_once_a_later_step_ends_it() {
+    for (reason, after) in [
+        ("fault", AfterStop::WordHeld),
+        ("breakpoint", AfterStop::WordRefused),
+        ("breakpoint", AfterStop::WordReached),
+        ("breakpoint", AfterStop::SetLost),
+        ("breakpoint", AfterStop::StatusRefusedAfterRun),
+    ] {
+        let (mut bench, frames) = running_bench().await;
+        let session = bench.session.clone();
+        // The late answer to the halt leaves time to arm what follows
+        frames.hold_once("debug.halt", &session, HOLD_CHANGE);
+        let mark = frames.mark();
+        let call = bench
+            .mcp
+            .send_call("opi_debug_run_until", bench.until(AT_LEAST, LONG_WAIT_MS))
+            .await;
+        frames.until_sent(mark, "debug.halt").await;
+        frames.answer_with(
+            "session.status",
+            &session,
+            Value::Null,
+            "stop_reason",
+            json!(reason),
+        );
+        let word = "debug.read_memory";
+        let refuse = |method| {
+            frames.rewrite_on(method, &session, "session_id", json!(id(UNKNOWN)));
+        };
+        match after {
+            AfterStop::WordHeld => frames.hold(word, &session, HOLD_LONG),
+            AfterStop::WordRefused => refuse(word),
+            AfterStop::WordReached => {
+                let reached = json!(AT_LEAST_DATA);
+                frames.answer_with(word, &session, json!(WORD), "data", reached);
+            }
+            AfterStop::SetLost => frames.drop_on("debug.set_breakpoint", &session),
+            AfterStop::StatusRefusedAfterRun => {
+                frames.until_sent(mark, "debug.run").await;
+                refuse("session.status");
+            }
+        }
+        let ran = bench.mcp.call_answer(call, "opi_debug_run_until").await;
+        // The end of the error, None for an answer
+        let core = match after {
+            AfterStop::WordHeld | AfterStop::WordReached => None,
+            AfterStop::WordRefused => Some("; nothing was run; target halted"),
+            AfterStop::SetLost => Some("; target state not known"),
+            AfterStop::StatusRefusedAfterRun => Some(" and ran it on; target running"),
+        };
+        assert_eq!(ran.is_error(), core.is_some(), "{after:?}: {}", ran.0);
+        let ran = ran.json();
+        if let Some(core) = core {
+            let message = ran["message"].as_str().unwrap();
+            let end = format!("; {AT_BREAKPOINT}{core}");
+            assert!(message.ends_with(&end), "{after:?}: {ran}");
+        } else {
+            assert_eq!(ran["met"], false, "{after:?}: {ran}");
+            assert_eq!(ran["status"]["stop_reason"], reason, "{after:?}: {ran}");
+            nothing_set_or_run(&frames, mark);
+        }
+        if matches!(after, AfterStop::WordHeld) {
+            let summary = ran["summary"].as_str().unwrap();
+            assert!(summary.ends_with("; nothing was set or run"), "{ran}");
+        }
+        if matches!(after, AfterStop::WordReached) {
+            assert_eq!(ran["overshot"], true, "{ran}");
+            assert!(ran.get("summary").is_none(), "{ran}");
+        }
+        bench.close().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_breakpoint_found_at_the_halt_of_the_call_goes_on() {
+    for every_unit_taken in [false, true] {
+        let (mut bench, frames) = held_bench(&BREAKPOINTS, json!({})).await;
+        let session = bench.session.clone();
+        let named = json!({"session_id": session});
+        bench.mcp.ok("opi_debug_halt", named.clone()).await;
+        if every_unit_taken {
+            take_every_breakpoint(&mut bench.mcp, &session, json!(BP)).await;
+        }
+        bench.write(ONE_BELOW).await;
+        bench.mcp.ok("opi_debug_run", named).await;
+        frames.hold_once("debug.halt", &session, HOLD_CHANGE);
+        let mark = frames.mark();
+        let call = bench
+            .mcp
+            .send_call("opi_debug_run_until", bench.until(AT_LEAST, LONG_WAIT_MS))
+            .await;
+        frames.until_sent(mark, "debug.halt").await;
+        let breakpoint = json!("breakpoint");
+        frames.answer_with(
+            "session.status",
+            &session,
+            Value::Null,
+            "stop_reason",
+            breakpoint,
+        );
+        let ran = bench.mcp.call_answer(call, "opi_debug_run_until").await;
+        let sent = frames.since(mark);
+        // A refused breakpoint leaves the core at that breakpoint
+        let (runs, state) = if every_unit_taken {
+            (0, "halted")
+        } else {
+            (1, "running")
+        };
+        for (method, times) in [
+            ("debug.halt", 1),
+            ("debug.set_breakpoint", 1),
+            ("debug.run", runs),
+        ] {
+            assert_eq!(count(&sent, method), times, "{method}: {sent:?}");
+        }
+        assert_eq!(ran.is_error(), every_unit_taken, "{}", ran.0);
+        let status = session_status_of(&bench.url, &session).await;
+        assert_eq!(status["run_state"], state, "{status}");
+        let ran = ran.json();
+        if every_unit_taken {
+            let message = ran["message"].as_str().unwrap();
+            let core = format!("; {AT_BREAKPOINT}; nothing was run; target halted");
+            assert!(message.ends_with(&core), "{ran}");
+        } else {
+            assert_eq!(
+                ran["summary"],
+                format!("{AT_BREAKPOINT} and ran it on"),
+                "{ran}"
+            );
+        }
+        bench.close().await;
+    }
+}
+
+/// Running breakpoint bench one below the value, so the call halts first
+async fn running_bench() -> (Bench, Frames) {
+    let (mut bench, frames) = held_bench(&BREAKPOINTS, json!({})).await;
+    let named = json!({"session_id": bench.session});
+    bench.mcp.ok("opi_debug_halt", named.clone()).await;
+    bench.write(ONE_BELOW).await;
+    bench.mcp.ok("opi_debug_run", named).await;
+    (bench, frames)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_halt_answered_past_the_deadline_is_not_met_and_says_halted() {
+    let (mut bench, frames) = running_bench().await;
+    frames.hold_once("debug.halt", &bench.session, HOLD_CHANGE);
+    let mark = frames.mark();
+    let (ran, _) = bench.run_until(bench.until(AT_LEAST, READ_WAIT_MS)).await;
     assert_eq!(ran["met"], false, "{ran}");
-    assert_eq!(ran["overshot"], false, "{ran}");
+    assert_eq!(ran["halted"], true, "{ran}");
+    assert_eq!(ran["status"]["stop_reason"], "user_halt", "{ran}");
+    nothing_set_or_run(&frames, mark);
+    bench.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cancel_in_the_status_after_the_halt_ends_the_call_at_once() {
+    let (mut bench, frames) = running_bench().await;
+    let session = bench.session.clone();
+    let arguments = bench.until(AT_LEAST, LONG_WAIT_MS);
+    let tool = "opi_debug_run_until";
+    cancel_in_the_status_after_the_halt(&mut bench.mcp, &frames, &session, tool, arguments).await;
+    bench.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn held_statuses_after_the_run_leave_the_state_unknown() {
+    let (mut bench, frames) = fine_bench().await;
+    // Only the start status passes
+    frames.hold_after("session.status", &bench.session, 1, HOLD_LONG);
+    let (ran, _) = bench.run_until(bench.until(AT_LEAST, READ_WAIT_MS)).await;
+    assert_eq!(commands(&bench.log, "run"), 1, "{ran}");
+    assert_eq!(ran["met"], false, "{ran}");
+    for member in ["halted", "status"] {
+        assert_eq!(ran.get(member), Some(&Value::Null), "{member}: {ran}");
+    }
+    bench.close().await;
+}
+
+/// Fine phase on a core with no breakpoint unit left
+///
+///   start: word at the start, little-endian hex
+/// Returns the plain refusal of a breakpoint, the error, the run state
+/// after it and the runs the call sent
+async fn refused_set(running: bool, start: &str) -> (Value, Value, Value, usize) {
+    let (mut bench, frames) = held_bench(&BREAKPOINTS, json!({})).await;
+    let session = bench.session.clone();
+    let plain = take_every_breakpoint(&mut bench.mcp, &session, json!(BP)).await;
+    bench.write(start).await;
+    if running {
+        bench
+            .mcp
+            .ok("opi_debug_run", json!({"session_id": session}))
+            .await;
+    }
+    let mark = frames.mark();
+    let id = bench
+        .mcp
+        .send_call("opi_debug_run_until", bench.until(AT_LEAST, LONG_WAIT_MS))
+        .await;
+    if start != ONE_BELOW {
+        // The word moves one below the value once the call ran the core
+        frames.until_sent(mark, "debug.run").await;
+        frames.answer_with(
+            "debug.read_memory",
+            &session,
+            json!(WORD),
+            "data",
+            json!("CQAAAA=="),
+        );
+    }
+    let ran = bench.mcp.call_answer(id, "opi_debug_run_until").await;
+    assert!(ran.is_error(), "{}", ran.0);
+    let runs = count(&frames.since(mark), "debug.run");
+    assert_eq!(commands(&bench.log, "breakpoint_clear"), 0);
+    let status = session_status_of(&bench.url, &session).await;
+    bench.close().await;
+    (plain, ran.json(), status["run_state"].clone(), runs)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_breakpoint_set_with_no_known_outcome_says_the_state_is_not_known() {
+    let (mut bench, frames) = held_bench(&BREAKPOINTS, json!({})).await;
+    bench.write(ONE_BELOW).await;
+    let session = bench.session.clone();
+    bench
+        .mcp
+        .ok("opi_debug_run", json!({"session_id": session}))
+        .await;
+    frames.drop_on("debug.set_breakpoint", &session);
+    let mark = frames.mark();
+    let ran = bench
+        .mcp
+        .call("opi_debug_run_until", bench.until(AT_LEAST, LONG_WAIT_MS))
+        .await;
+    assert!(ran.is_error(), "{}", ran.0);
+    let error = ran.json();
+    assert_eq!(error["target_state_uncertain"], true, "{error}");
+    let message = error["message"].as_str().unwrap();
+    assert!(message.ends_with("; target state not known"), "{error}");
+    assert_eq!(count(&frames.since(mark), "debug.run"), 0);
+    let status = session_status_of(&bench.url, &session).await;
+    assert_eq!(status["run_state"], "halted", "{status}");
+    bench.close().await;
+}
+
+/// What fails once the core halted at the breakpoint of the call
+#[derive(Clone, Copy, Debug)]
+enum AfterHit {
+    WordRead,
+    ClearRefused,
+    ClearLost,
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failure_after_a_hit_says_the_state_read_then() {
+    for fails in [
+        AfterHit::WordRead,
+        AfterHit::ClearRefused,
+        AfterHit::ClearLost,
+    ] {
+        let (mut bench, frames) = fine_bench().await;
+        let session = bench.session.clone();
+        // The late answer to the run leaves time to arm the next request
+        frames.hold_once("debug.run", &session, HOLD_CHANGE);
+        let mark = frames.mark();
+        let call = bench
+            .mcp
+            .send_call("opi_debug_run_until", bench.until(AT_LEAST, LONG_WAIT_MS))
+            .await;
+        frames.until_sent(mark, "debug.run").await;
+        let reached = || {
+            frames.answer_with(
+                "debug.read_memory",
+                &session,
+                json!(WORD),
+                "data",
+                json!(AT_LEAST_DATA),
+            );
+        };
+        let refuse = |method| {
+            frames.rewrite_on(method, &session, "session_id", json!(id(UNKNOWN)));
+        };
+        match fails {
+            AfterHit::WordRead => refuse("debug.read_memory"),
+            AfterHit::ClearRefused => {
+                reached();
+                refuse("debug.clear_breakpoint");
+            }
+            AfterHit::ClearLost => {
+                reached();
+                frames.drop_on("debug.clear_breakpoint", &session);
+            }
+        }
+        let ran = bench.mcp.call_answer(call, "opi_debug_run_until").await;
+        assert!(ran.is_error(), "{fails:?}: {}", ran.0);
+        let error = ran.json();
+        let message = error["message"].as_str().unwrap();
+        // A lost clear leaves no connection to read the state on
+        let core = match fails {
+            AfterHit::WordRead | AfterHit::ClearRefused => "; target halted",
+            AfterHit::ClearLost => "; target state not known",
+        };
+        assert!(message.ends_with(core), "{fails:?}: {error}");
+        assert_eq!(count(&frames.since(mark), "debug.run"), 1, "{fails:?}");
+        let status = session_status_of(&bench.url, &session).await;
+        assert_eq!(status["run_state"], "halted", "{fails:?}: {status}");
+        bench.close().await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_breakpoint_runs_a_core_that_ran_and_says_so() {
+    let (plain, error, state, runs) = refused_set(true, ONE_BELOW).await;
+    assert_refusal_with_core(&error, &plain, "target running");
+    assert_eq!((state, runs), (json!("running"), 1));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_breakpoint_runs_a_core_that_was_recovering_at_the_start() {
+    let (mut bench, frames) = held_bench(&BREAKPOINTS, json!({})).await;
+    let session = bench.session.clone();
+    let plain = take_every_breakpoint(&mut bench.mcp, &session, json!(BP)).await;
+    bench.write(ONE_BELOW).await;
+    bench
+        .mcp
+        .ok("opi_debug_run", json!({"session_id": session}))
+        .await;
+    let recovering = json!("recovering");
+    frames.answer_with(
+        "session.status",
+        &session,
+        Value::Null,
+        "run_state",
+        recovering,
+    );
+    let mark = frames.mark();
+    let call = bench
+        .mcp
+        .send_call("opi_debug_run_until", bench.until(AT_LEAST, LONG_WAIT_MS))
+        .await;
+    until_statuses(&frames, mark, 2).await;
+    frames.unanswer("session.status", &session);
+    let ran = bench.mcp.call_answer(call, "opi_debug_run_until").await;
+    assert!(ran.is_error(), "{}", ran.0);
+    assert_refusal_with_core(&ran.json(), &plain, "target running");
+    assert_eq!(count(&frames.since(mark), "debug.run"), 1);
+    let status = session_status_of(&bench.url, &session).await;
+    assert_eq!(status["run_state"], "running", "{status}");
+    bench.close().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_breakpoint_leaves_a_core_halted_at_the_start_halted_and_says_so() {
+    // The second start is run and halted by the call before the set
+    for (start, own_runs, core) in [
+        (ONE_BELOW, 0, "target halted"),
+        ("00000000", 1, "this call ran the target; target halted"),
+    ] {
+        let (plain, error, state, runs) = refused_set(false, start).await;
+        assert_refusal_with_core(&error, &plain, core);
+        assert_eq!((state, runs), (json!("halted"), own_runs), "{start}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_run_refused_on_a_session_held_before_a_drop_clears_the_breakpoint_once() {
+    let (mut bench, frames) = held_bench(&REFUSES_AFTER_SET, json!({})).await;
+    let session = bench.session.clone();
+    bench
+        .mcp
+        .ok("opi_debug_halt", json!({"session_id": session}))
+        .await;
+    bench.write(ONE_BELOW).await;
+    frames.cut();
+    let ran = bench
+        .mcp
+        .call("opi_debug_run_until", bench.until(AT_LEAST, LONG_WAIT_MS))
+        .await;
+    assert!(ran.is_error(), "{}", ran.0);
+    let error = ran.json();
+    assert_eq!(error["data"]["code"], RUN_REFUSED, "{error}");
+    let note = error["note"].as_str().unwrap_or_default();
+    assert!(note.contains("took control of this session"), "{error}");
+    assert_eq!(commands(&bench.log, "breakpoint_set"), 1);
+    assert_eq!(commands(&bench.log, "breakpoint_clear"), 1);
     bench.close().await;
 }
 

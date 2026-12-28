@@ -1,12 +1,12 @@
 use std::ops::ControlFlow;
 
-use opi_protocol::RttStopped;
+use opi_protocol::{RttStopped, RunState, SessionStatus};
 use serde_json::{Value, json};
 
-use super::{HALT_HINT, flashed_summary, split, text_reply};
+use super::{flashed_summary, read_reply, split};
 use crate::tools::rtt::{DEFAULT_READ_BYTES, Gathered, reply};
 use crate::tools::spec;
-use crate::tools::tests::{UNKNOWN_SESSION, properties};
+use crate::tools::tests::{UNKNOWN_SESSION, properties, session_on};
 
 /// Most characters of the tool description
 const MAX_DESCRIPTION: usize = 500;
@@ -60,6 +60,46 @@ fn the_summary_counts_the_flash_warnings() {
         flashed_summary(&json!({"outcome": "verified", "warnings": ["a"]})),
         "flashed, verified, 1 warning in flash.warnings"
     );
+}
+
+#[test]
+fn the_summary_of_a_read_names_the_state_that_was_read_and_its_step() {
+    let flashed = json!({"outcome": "verified", "bytes_written": 64});
+    for (state, words, step) in [
+        (
+            Some(RunState::Halted),
+            "halted",
+            "opi_debug_stop_reason says why",
+        ),
+        (
+            Some(RunState::LockedUp),
+            "locked up",
+            "opi_debug_halt, then opi_debug_stack_trace; \
+             if it has no frames, opi_debug_stop_reason with registers true",
+        ),
+        (
+            Some(RunState::Recovering),
+            "recovering",
+            "opi_debug_stop_reason shortly",
+        ),
+        (Some(RunState::Detached), "detached", "opi_session_attach"),
+        (
+            Some(RunState::Unknown("frozen".into())),
+            "state not known",
+            "opi_debug_stop_reason",
+        ),
+        (None, "state not known", "opi_debug_stop_reason"),
+    ] {
+        let status = state.map(|run_state| SessionStatus {
+            run_state,
+            ..session_on("probe", None, Value::Null)
+        });
+        let reply = read_reply(flashed.clone(), Gathered::default(), status.as_ref());
+        assert_eq!(
+            reply["summary"],
+            format!("flashed 64 bytes, verified; target {words}: {step}")
+        );
+    }
 }
 
 /// Refusal of a valid call with the member set to the value
@@ -162,25 +202,6 @@ fn with_no_floor_every_epoch_is_taken() {
     );
     assert_eq!(gathered.text, "tick 0\n");
     assert_eq!(gathered.skipped, 0);
-}
-
-#[test]
-fn only_a_found_the_core_runs_on_after_names_halt_when_halt_is_off() {
-    let flashed = json!({"bytes": 64, "outcome": "verified"});
-    let running = json!({"found": true, "summary": "\"tick 1\" seen; target running"});
-    let stopped = json!({"found": true, "stop_reason": "request",
-        "summary": "\"tick 1\" seen; halted at 0x8000100"});
-    let not_found = json!({"found": false, "summary": "\"tick 1\" not seen"});
-    let summary = |answer: &Value, halt: bool| {
-        text_reply(flashed.clone(), answer.clone(), halt)["summary"]
-            .as_str()
-            .unwrap()
-            .to_owned()
-    };
-    assert!(summary(&running, false).ends_with(HALT_HINT));
-    for (answer, halt) in [(&running, true), (&stopped, false), (&not_found, false)] {
-        assert!(!summary(answer, halt).contains(HALT_HINT), "{answer}");
-    }
 }
 
 #[test]

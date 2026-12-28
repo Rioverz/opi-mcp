@@ -314,9 +314,18 @@ const SPECS: [Spec; 27] = [
                       left when the call is cancelled or the hub connection is lost. \
                       opi_breakpoint_clear removes it. Returns met, overshot, hits, the last word, \
                       halted and the session status; overshot means the word was already past the \
-                      value when first read at a halt. opi-hub reads end by timeout_ms (at least 1 s); \
-                      a run, halt or breakpoint change is never cut, so the call can take up to \
-                      two opi-hub call bounds longer. The status is short by default; detail true \
+                      value when first read at a halt; halted and the status are null when the last \
+                      status read failed. A fault or another stop that is not a breakpoint, found \
+                      by the call's own halt, ends the call; summary says so, also when a \
+                      breakpoint was found there and run past. summary tells what that halt found and \
+                      what the call did; halted and the status are the last read. met true says nothing \
+                      about the state of the core; met is false when overshot. \
+                      An error may add a status read of up to 1 s. \
+                      When the breakpoint is refused, a target that was running is run again, \
+                      unless that halt found it at a breakpoint. opi-hub reads end by timeout_ms (at least 1 s); \
+                      after a cut read the status is read once more, for at most 1 s; a run, \
+                      halt or breakpoint change is never cut, so the call can take up to two \
+                      opi-hub call bounds longer. The status is short by default; detail true \
                       gives the hub's whole status.",
         effect: Effect::Change,
         idempotent: false,
@@ -343,8 +352,10 @@ const SPECS: [Spec; 27] = [
                       change means the target's RTT attached again, and text never spans two \
                       epochs. from \
                       defaults to next, which continues after this server's last opi_rtt_read of the \
-                      session and channel and is oldest on the first call; oldest is the oldest \
-                      text opi-hub kept; latest reads only what comes next; a number is a byte \
+                      session and channel and is oldest on the first call; on the channel of opi_flash_and_run, \
+                      next leaves out text from before the flash; from oldest gives it; \
+                      oldest is the oldest text opi-hub kept; latest reads only what comes \
+                      next; a number is a byte \
                       offset. Returns text, next, lost, epoch, stopped and attached, and busy when \
                       set: next is the offset after the text, lost the bytes the hub no longer \
                       had, and attached is false while the hub waits for the target's RTT control \
@@ -380,8 +391,7 @@ const SPECS: [Spec; 27] = [
                       --allow-read folders, at most 256 MiB: the function holding the pc and the \
                       offset into it, null when none, and aliases for other names of its range. \
                       registers true adds every core register by name. Never halts or runs the \
-                      target; when it is not halted, summary names the next step, or the run state \
-                      when opi-mcp knows none.",
+                      target; when it is not halted, summary names the state and the next step.",
         effect: Effect::Inspect,
         idempotent: false,
         schema: schema::<stop::StopArgs>,
@@ -407,10 +417,16 @@ const SPECS: [Spec; 27] = [
         description: "Runs the target to a function (symbol, needs elf) or an instruction \
                       address, for at most timeout_ms, and says where it stopped: reached plus \
                       opi_debug_stop_reason's fields. A running target is halted briefly first; one \
-                      halted at the address goes round once. elf: inside the --allow-read \
+                      halted at the address goes round once. A fault or another stop that is not a \
+                      breakpoint, found by the call's own halt, ends the call. When the breakpoint \
+                      is refused, a target that was running is run again, unless that halt found \
+                      it at a breakpoint. elf: inside the --allow-read \
                       folders, at most 256 MiB. The breakpoint is cleared at the end, also one \
-                      set there before; not after a cancel or a lost opi-hub. On timeout the target \
-                      keeps running.",
+                      set there before; not after a cancel or a lost opi-hub. After a timeout the \
+                      target can be running or halted: one that was running at the last read can have \
+                      reached the breakpoint just before the clear, so read the state before you resume. \
+                      halted is null when its state is not known. An error may add a \
+                      status read of up to 1 s.",
         effect: Effect::Change,
         idempotent: false,
         schema: schema::<run_to::RunToArgs>,
@@ -422,10 +438,14 @@ const SPECS: [Spec; 27] = [
                       holds text (plain, 1 to 256 bytes), at most timeout_ms; counts output the \
                       opi-hub gets after the start, on a halted one also earlier text. Returns found, \
                       text (newest max_bytes to the matching line end; skipped: bytes left out), \
-                      next, lost, epoch, attached, summary. Found: halts the core, adds \
+                      next, lost, epoch, attached, summary, and ended_by when a read failed after \
+                      some text. Found: halts the core, adds \
                       opi_debug_stop_reason's fields and halt_ms (halt false: runs on). Stops first: \
-                      found false plus opi_debug_stop_reason's fields; a breakpoint stop may lose the \
-                      last lines.",
+                      found false plus opi_debug_stop_reason's fields; a breakpoint stop may miss the \
+                      last lines: opi_rtt_read gets them. With halt false, on a timeout or a busy channel \
+                      the state is read once more, which can take up to 1 s more; on the last two \
+                      halted is null when that read fails. Text found by the first read of a halted \
+                      start sends no halt and has that state read too.",
         effect: Effect::Change,
         idempotent: false,
         schema: schema::<run_to_text::RunToTextArgs>,
@@ -433,13 +453,14 @@ const SPECS: [Spec; 27] = [
     },
     Spec {
         name: "opi_flash_and_run",
-        description: "Flashes as opi_flash_program (its arguments, image of any size; the \
-                      reset after the write runs the image), then reads RTT text of the epochs after the flash only: as \
-                      opi_rtt_read (max_bytes, idle_ms), or with text until it shows (halt true: \
-                      halts on it). timeout_ms counts from the flash's answer. Returns \
-                      flash (that tool's result), the RTT fields, skipped (older bytes left \
-                      out) and summary. After a raw or hex image, or an ELF without _SEGGER_RTT, \
-                      the first epoch can hold old image text.",
+        description: "Flashes as opi_flash_program (its arguments; its reset runs the image), then \
+                      reads RTT text of the epochs after it only: as opi_rtt_read (max_bytes, \
+                      idle_ms), or with text until it shows (halt true: halts on it). timeout_ms \
+                      counts from the flash's answer; a last state read adds up to 1 s. Returns \
+                      flash (its result), RTT fields, skipped (bytes left out), summary, \
+                      ended_by if a read failed after text. \
+                      After a raw or hex image or an ELF without _SEGGER_RTT, the first epoch can \
+                      hold old image text.",
         effect: Effect::Destroy,
         idempotent: false,
         schema: flash_run::schema,
@@ -871,7 +892,7 @@ async fn events_read(
     cancel: &CancellationToken,
 ) -> Result<Value, Failure> {
     let EventsArgs { limit } = arguments(arguments_)?;
-    // Fresh connection waits on unbounded subscribe
+    // A new connection can take long, a cancel ends the wait
     let Some(()) = Box::pin(raced(cancel, hub.connected())).await.transpose()? else {
         return Ok(poll::cancelled());
     };

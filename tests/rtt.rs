@@ -6,11 +6,11 @@ use std::path::Path;
 use std::time::Duration;
 
 use common::{
-    BLOCK_A, BLOCK_B, GATHER_END, GATHER_END_BOUND, HELD_READ_MS, HOLD_LONG, Mcp, PROBE, Relay,
-    SHORT_WAIT_MS, TARGET, TICKS, UNKNOWN, WAITING, attached, block_a_read,
-    block_a_then_held_unsubscribe, cancel_in_the_hold, client, commands, count, drained, id,
-    logged_rtt_hub, merged, pick_held_by_a_write, picking, rtt_hub, rtt_rig, status, unanswered,
-    unowned_session, until_closed, url,
+    BLOCK_A, BLOCK_B, GATHER_END, GATHER_END_BOUND, HELD_READ_MS, HOLD_CHANGE, HOLD_LONG,
+    LONG_WAIT_MS, Mcp, PROBE, Relay, SHORT_WAIT_MS, TARGET, TICKS, UNKNOWN, WAITING, attached,
+    block_a_read, block_a_then_held_unsubscribe, cancel_in_the_hold, client, commands, count,
+    drained, id, logged_rtt_hub, merged, pick_held_by_a_write, picking, rtt_hub, rtt_rig, status,
+    unanswered, unowned_session, until_closed, url,
 };
 use opi_client::Client;
 use opi_protocol::{
@@ -895,7 +895,7 @@ async fn a_cancel_in_the_pick_sends_nothing_after_it() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_pick_held_by_another_call_is_cut_as_a_timeout_with_no_text() {
+async fn a_pick_held_by_another_call_is_cut_as_a_timeout_error() {
     let (mut rig, _) = picking("opi_rtt_read").await;
     // Held past the read end, so the pick lock is still taken then
     let writing = pick_held_by_a_write(&mut rig, HOLD_LONG).await;
@@ -904,14 +904,49 @@ async fn a_pick_held_by_another_call_is_cut_as_a_timeout_with_no_text() {
         .mcp
         .call("opi_rtt_read", json!({"timeout_ms": SHORT_WAIT_MS}))
         .await;
-    let elapsed = started.elapsed();
-    assert!(elapsed >= GATHER_END, "{elapsed:?}");
-    assert!(elapsed < GATHER_END_BOUND, "{elapsed:?}");
-    let read = result.json();
-    assert!(!result.is_error(), "{read}");
-    assert_eq!(read["stopped"], "timeout", "{read}");
-    assert_eq!(read["text"], "", "{read}");
+    common::assert_pick_timed_out(&result, started.elapsed());
     let written = rig.mcp.call_answer(writing, "opi_memory_write").await;
     assert!(!written.is_error(), "{}", written.0);
+    assert!(rig.mcp.close().await.success());
+}
+
+/// The attach is a change, so it is waited for past the pick's window; the read's window starts after it
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_attach_that_takes_the_whole_pick_window_still_gives_the_text() {
+    let (mut rig, _) = picking("opi_rtt_read").await;
+    rig.frames.hold_once("session.attach", "", HOLD_CHANGE);
+    let started = Instant::now();
+    let answer = rig
+        .mcp
+        .call("opi_rtt_read", json!({"timeout_ms": SHORT_WAIT_MS}))
+        .await;
+    let took = started.elapsed();
+    let window = Duration::from_millis(SHORT_WAIT_MS);
+    assert!(!answer.is_error(), "{}", answer.0);
+    let gathered = answer.json();
+    assert_eq!(gathered["text"], TICKS, "{gathered}");
+    assert_eq!(gathered["stopped"], "timeout", "{gathered}");
+    assert!(took >= HOLD_CHANGE + window, "{took:?}: {gathered}");
+    assert!(rig.mcp.close().await.success());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_dropped_twice_is_sent_once_more_only() {
+    let mut rig = common::rtt_rig(&["rtt"]).await;
+    rig.frames.hold("rtt.read", &rig.session, HOLD_LONG);
+    let mark = rig.frames.mark();
+    let arguments = json!({"session_id": rig.session, "timeout_ms": LONG_WAIT_MS});
+    let read = rig.mcp.send_call("opi_rtt_read", arguments).await;
+    rig.frames.until_sent(mark, "rtt.read").await;
+    let resent = rig.frames.mark();
+    rig.frames.cut();
+    rig.frames.until_sent(resent, "rtt.read").await;
+    rig.frames.cut();
+    let result = rig.mcp.call_answer(read, "opi_rtt_read").await;
+    assert!(result.is_error(), "{}", result.0);
+    let error = result.json();
+    assert_eq!(error["message"], common::READ_LOST, "{error}");
+    assert_eq!(error["action"], "retry_later", "{error}");
+    assert_eq!(count(&rig.frames.since(mark), "rtt.read"), 2);
     assert!(rig.mcp.close().await.success());
 }
