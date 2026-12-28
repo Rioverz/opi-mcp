@@ -73,6 +73,38 @@ async fn every_tool_the_default_list_marks_as_changing_is_refused_without_a_conn
     assert!(mcp.close().await.success());
 }
 
+/// Instructions of the handshake and the names of the listed tools
+async fn greeting(mut mcp: Mcp) -> (String, Vec<String>) {
+    let info = mcp.initialize().await;
+    let instructions = info["instructions"].as_str().unwrap_or_default().to_owned();
+    let tools = mcp.tools().await;
+    let names = tools
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(mcp.close().await.success());
+    (instructions, names)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_instructions_are_short_and_name_only_tools_their_mode_lists() {
+    let dead = dead_url();
+    let default = greeting(Mcp::at(&dead)).await;
+    let reading = greeting(read_only_server(&dead)).await;
+    for (text, listed) in [&default, &reading] {
+        assert!((1..=2000).contains(&text.chars().count()), "{text}");
+        let named: Vec<&str> = text
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .filter(|word| word.starts_with("opi_"))
+            .collect();
+        assert!(!named.is_empty(), "{text}");
+        for tool in named {
+            assert!(listed.iter().any(|name| name == tool), "{tool}: {text}");
+        }
+    }
+    assert_ne!(default.0, reading.0);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_write_flash_reset_halt_or_attach_is_refused_and_the_target_keeps_its_bytes() {
     let (_hub, frames, mut mcp) = held_bench_with(&["success"], read_only_server).await;
