@@ -22,7 +22,7 @@ use super::rtt::{
 };
 use super::{READ_FLOOR, arguments, json, poll, timeout, timeout_schema};
 use crate::failure::{Failure, session_gone};
-use crate::hub::{Hub, failure, raced};
+use crate::hub::{Hub, raced, read_failure};
 use crate::progress::Progress;
 
 /// Name of the tool, its pick never attaches
@@ -245,7 +245,7 @@ pub(super) async fn read(
         Some(Err(_)) => return Err(call.timed_out().noted(READ_HELD)),
         None => return Ok(poll::cancelled()),
     };
-    let Some((client, took)) = poll::connect(hub, call.timeout_ms, cancel).await? else {
+    let Some((client, took)) = poll::connect(hub, cancel).await? else {
         return Ok(poll::cancelled());
     };
     call.deadline += took;
@@ -297,7 +297,7 @@ async fn gather(
             client
                 .call::<SemihostingRead>(params)
                 .await
-                .map_err(failure)
+                .map_err(read_failure)
         };
         let cut = poll::cut_at(call.read_end, call.timeout_ms, read);
         let reply = match raced(cancel, cut).await {

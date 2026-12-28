@@ -16,13 +16,17 @@ fn a_timeout_names_the_next_step_by_the_last_state() {
     for (last, summary) in [
         (
             Some(RunState::Running),
-            "still running after 500 ms: opi_debug_halt then opi_debug_stop_reason",
+            "target running after 500 ms: opi_debug_halt, then opi_debug_stop_reason; \
+             or opi_debug_wait_halt if a breakpoint is set",
         ),
         (
             Some(RunState::Recovering),
-            "still recovering after 500 ms: opi_debug_stop_reason shortly",
+            "target recovering after 500 ms: opi_debug_stop_reason shortly",
         ),
-        (None, "no status within 500 ms: opi_debug_stop_reason"),
+        (
+            None,
+            "target state not known after 500 ms: opi_debug_stop_reason",
+        ),
     ] {
         assert_eq!(timed_out(last.as_ref(), 500), summary);
     }
@@ -61,18 +65,17 @@ fn a_refused_clear_names_the_address_and_the_tool() {
 fn a_refusal_after_a_drop_clears_as_the_bare_refusal() {
     let refusal = || Failure::Client(ClientError::Closed);
     let argument = || Failure::argument("elf", "outside");
-    assert!(refused(&refusal()));
-    assert!(refused(&refusal().after_a_drop()));
-    assert!(!refused(&argument()));
-    assert!(!refused(&argument().after_a_drop()));
+    assert!(clears_after(&refusal()));
+    assert!(clears_after(&refusal().after_a_drop()));
+    assert!(!clears_after(&argument()));
+    assert!(!clears_after(&argument().after_a_drop()));
 }
 
 #[test]
 fn a_noted_refusal_clears_as_the_bare_refusal() {
     let refusal = || Failure::Client(ClientError::Closed).noted(PICK_AGAIN);
-    assert!(refused(&refusal()));
     assert!(clears_after(&refusal()));
-    assert!(!refused(
+    assert!(!clears_after(
         &Failure::argument("elf", "outside").noted(PICK_AGAIN)
     ));
 }
@@ -112,8 +115,6 @@ fn an_access_refusal_tries_no_clear() {
         }))
     };
     assert!(!clears_after(&refusal()));
-    assert!(!refused(&refusal()));
-    assert!(!refused(&refusal().after_a_drop()));
+    assert!(!clears_after(&refusal().after_a_drop()));
     assert!(!clears_after(&refusal().noted(PICK_AGAIN)));
-    assert!(!refused(&refusal().noted(PICK_AGAIN)));
 }

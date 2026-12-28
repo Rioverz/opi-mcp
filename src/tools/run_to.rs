@@ -1,5 +1,7 @@
 //! Run to a function or address: set, run, wait, clear, stop info
 
+use std::ops::ControlFlow;
+
 use opi_protocol::{RunState, SessionId, SessionStatus};
 use opi_symbols::{Kind as SymbolKind, Symbols};
 use rmcp::model::JsonObject;
@@ -11,7 +13,8 @@ use tokio_util::sync::CancellationToken;
 use super::address::{Address, hex_value};
 use super::pick::{Pick, session_schema};
 use super::poll::{
-    Change, Poll, Polled, Stop, cancelled, change, clears_after, millis, read_status, wait_stop,
+    Change, Poll, Stop, StopWait, cancelled, change, clears_after, halt, millis, read_status,
+    running, set, status_now, wait_stop,
 };
 use super::stop::status_info;
 use super::{arguments, json, symbols, timeout, timeout_schema};
@@ -19,6 +22,7 @@ use crate::failure::{Failure, nothing_run};
 use crate::hub::Hub;
 use crate::progress::Progress;
 use crate::reads::ReadFolders;
+use crate::state::state_step;
 
 /// Progress message of the run to a location
 const RUN_TO_WAIT: &str = "running to the location";
@@ -56,8 +60,10 @@ enum End {
     NoRun,
     /// The core stopped moving
     Stopped(SessionStatus),
-    /// Still moving at the deadline, or no status read in the wait
-    TimedOut(Option<SessionStatus>),
+    /// Still moving at the deadline
+    TimedOut(SessionStatus),
+    /// A status read was cut
+    Cut,
 }
 
 /// One run to call
@@ -123,10 +129,10 @@ pub(super) async fn run_to(
         timeout_ms,
         symbols,
     };
-    match call.run().await {
+    match Box::pin(call.run()).await {
         Ok(reply) => Ok(Value::Object(reply)),
         Err(Stop::Cancelled) => Ok(cancelled()),
-        Err(Stop::Failed(failure)) => Err(failure),
+        Err(Stop::Failed(failure)) => Err(call.poll.left(hub, session_id, failure).await),
     }
 }
 
@@ -144,7 +150,7 @@ fn function_address(symbols: &Symbols, name: &str) -> Result<u64, Failure> {
         [address] => Ok(address),
         [] => Err(Failure::argument(
             "symbol",
-            format!("no function {name} in the ELF; opi_elf_symbols lists names"),
+            format!("no function {name} in the ELF; give the exact name of a function"),
         )),
         _ => {
             let listed: Vec<String> = addresses.into_iter().map(hex_value).collect();
@@ -162,19 +168,38 @@ impl RunTo<'_> {
             return Err(Stop::Cancelled);
         }
         let start = read_status(self.hub, &self.poll, self.session_id).await?;
-        match start.run_state {
-            RunState::Halted => {}
-            RunState::Running => self.change(Change::Halt).await?,
+        let (start, resume) = match start.run_state {
+            RunState::Halted => (start, false),
+            // Halted first: a set on a running RISC-V core is not shown to work
+            RunState::Running => match halt(self.hub, &self.poll, self.session_id).await? {
+                ControlFlow::Continue(halted) => (halted, true),
+                ControlFlow::Break(stopped) => {
+                    let info = self.stop_info(&stopped).await;
+                    let Some(did) = self.poll.did_before(&stopped) else {
+                        return info;
+                    };
+                    return match info {
+                        Ok(mut reply) => {
+                            add_to_summary(&mut reply, &format!("; {did}"));
+                            Ok(reply)
+                        }
+                        Err(Stop::Failed(failure)) => {
+                            Err(Stop::Failed(failure.with_core(did.to_owned())))
+                        }
+                        Err(stop) => Err(stop),
+                    };
+                }
+            },
             RunState::Recovering
             | RunState::Detached
             | RunState::LockedUp
             | RunState::Unknown(_) => return self.stop_info(&start).await,
-        }
+        };
         // Nothing set or run past the deadline
         if self.poll.expired() {
             return Ok(no_run_reply(&start, self.timeout_ms));
         }
-        self.change(Change::Set).await?;
+        set(self.hub, &self.poll, self.session_id, self.address, resume).await?;
         let end = match self.after_set().await {
             Ok(end) => end,
             Err(Stop::Failed(failure)) if clears_after(&failure) => {
@@ -188,10 +213,17 @@ impl RunTo<'_> {
         let mut reply = match end {
             End::NoRun => no_run_reply(&start, self.timeout_ms),
             End::Stopped(status) => self.stop_info(&status).await?,
-            End::TimedOut(status) => timed_out_reply(status.as_ref(), self.timeout_ms),
+            End::TimedOut(status) => timed_out_reply(Some(&status), self.timeout_ms),
+            End::Cut => match status_now(self.hub, &self.poll, self.session_id).await? {
+                Some(status) if !running(&status) => self.stop_info(&status).await?,
+                status => timed_out_reply(status.as_ref(), self.timeout_ms),
+            },
         };
-        if remains && let Some(Value::String(summary)) = reply.get_mut("summary") {
-            summary.push_str(&may_remain(self.address));
+        if remains {
+            add_to_summary(&mut reply, &may_remain(self.address));
+        }
+        if let Some(ran_on) = self.poll.ran_on() {
+            add_to_summary(&mut reply, &format!("; {ran_on}"));
         }
         Ok(reply)
     }
@@ -204,10 +236,10 @@ impl RunTo<'_> {
         }
         self.change(Change::Run).await?;
         match wait_stop(self.hub, &self.poll, self.session_id).await {
-            Ok(Polled::Ended(status)) => Ok(End::Stopped(status)),
-            Ok(Polled::TimedOut(status)) => Ok(End::TimedOut(Some(status))),
-            Ok(Polled::Cancelled) => Err(Stop::Cancelled),
-            Err(Failure::TimedOut { .. }) => Ok(End::TimedOut(None)),
+            Ok(StopWait::Stopped(status)) => Ok(End::Stopped(status)),
+            Ok(StopWait::TimedOut(status)) => Ok(End::TimedOut(status)),
+            Ok(StopWait::Cut(_)) => Ok(End::Cut),
+            Ok(StopWait::Cancelled) => Err(Stop::Cancelled),
             Err(failure) => Err(Stop::Failed(failure)),
         }
     }
@@ -216,7 +248,7 @@ impl RunTo<'_> {
     async fn clear(&self) -> Result<bool, Stop> {
         match self.change(Change::Clear).await {
             Ok(()) => Ok(false),
-            Err(Stop::Failed(failure)) if refused(&failure) => Ok(true),
+            Err(Stop::Failed(failure)) if clears_after(&failure) => Ok(true),
             Err(stop) => Err(stop),
         }
     }
@@ -242,11 +274,10 @@ impl RunTo<'_> {
     }
 }
 
-/// opi-hub refusal with the connection up, also one after a drop
-fn refused(failure: &Failure) -> bool {
-    match failure {
-        Failure::AfterADrop(failure) => clears_after(failure),
-        failure => clears_after(failure),
+/// Words at the end of the summary of the reply
+fn add_to_summary(reply: &mut Map<String, Value>, words: &str) {
+    if let Some(Value::String(summary)) = reply.get_mut("summary") {
+        summary.push_str(words);
     }
 }
 
@@ -268,7 +299,10 @@ fn no_run_reply(start: &SessionStatus, timeout_ms: u64) -> Map<String, Value> {
 /// Reply when the core still moved at the deadline, or no status was read
 fn timed_out_reply(last: Option<&SessionStatus>, timeout_ms: u64) -> Map<String, Value> {
     let mut reply = Map::new();
-    reply.insert("halted".into(), Value::Bool(false));
+    reply.insert(
+        "halted".into(),
+        last.map_or(Value::Null, |_| Value::Bool(false)),
+    );
     reply.insert("reached".into(), Value::Bool(false));
     reply.insert(
         "stop_reason".into(),
@@ -285,23 +319,9 @@ pub(super) fn no_run(timeout_ms: u64) -> String {
     format!("{}; opi_debug_run lets it run", nothing_run(timeout_ms))
 }
 
-/// Timeout summary by the last state read, naming the next step
+/// Timeout summary by the last state read, None when not known
 fn timed_out(last: Option<&RunState>, timeout_ms: u64) -> String {
-    match last {
-        Some(RunState::Running) => {
-            format!(
-                "still running after {timeout_ms} ms: opi_debug_halt then opi_debug_stop_reason"
-            )
-        }
-        Some(RunState::Recovering) => {
-            format!("still recovering after {timeout_ms} ms: opi_debug_stop_reason shortly")
-        }
-        None => format!("no status within {timeout_ms} ms: opi_debug_stop_reason"),
-        // A wait times out only while the core moves
-        Some(RunState::Halted | RunState::Detached | RunState::LockedUp | RunState::Unknown(_)) => {
-            format!("{timeout_ms} ms passed: opi_debug_stop_reason")
-        }
-    }
+    state_step(last, false).after(timeout_ms)
 }
 
 fn may_remain(address: u64) -> String {

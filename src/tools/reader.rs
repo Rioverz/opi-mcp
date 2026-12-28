@@ -13,8 +13,9 @@ use tokio::time::{Instant, timeout_at};
 use tokio_util::sync::CancellationToken;
 
 use super::poll;
+use super::rtt::Floor;
 use crate::failure::{Failure, coded, session_gone};
-use crate::hub::{Hub, RttLast, dropped, failure, gone, raced};
+use crate::hub::{Hub, RttLast, gone, raced, read_failure};
 
 /// Reader connection of one session channel for RTT reads
 #[derive(Debug)]
@@ -25,6 +26,8 @@ pub(crate) struct RttReader {
     last: Mutex<Option<RttLast>>,
     // Control block the agent last named, sent on every subscribe
     block: Mutex<Option<u64>>,
+    // Lowest epoch of the image last flashed through this reader
+    floor: Mutex<Floor>,
     // Set when a reading was dropped without its end
     stale: AtomicBool,
 }
@@ -37,6 +40,7 @@ impl RttReader {
             client: tokio::sync::Mutex::new(None),
             last: Mutex::new(None),
             block: Mutex::new(None),
+            floor: Mutex::new(Floor::None),
             stale: AtomicBool::new(false),
         }
     }
@@ -73,8 +77,16 @@ impl RttReader {
             client,
             fresh: None,
             subscribed: None,
+            answered: false,
+            asked: false,
             ended: false,
         })
+    }
+
+    fn floor(&self) -> std::sync::MutexGuard<'_, Floor> {
+        self.floor
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn block(&self) -> Option<u64> {
@@ -135,8 +147,12 @@ pub(super) enum Connection {
 }
 
 /// End of one read, the timeout its cut answers and what it leaves
+///
+/// Both ends move by a connect before any read of the call was answered
 pub(super) struct Cut {
     pub(super) at: Instant,
+    /// No reconnect starts past it once a read was answered
+    pub(super) deadline: Instant,
     pub(super) timeout_ms: u64,
     pub(super) then: Connection,
 }
@@ -155,29 +171,31 @@ pub(super) enum Epoch {
 pub(super) struct RttReading<'a> {
     reader: &'a RttReader,
     client: tokio::sync::MutexGuard<'a, Option<Client>>,
-    // Connected ahead of the first read, not subscribed yet
+    // Connected for the next read, not subscribed yet
     fresh: Option<Box<Client>>,
     // Epoch of the first subscribe answer of this call
     subscribed: Option<u64>,
+    // A read of this call was answered
+    answered: bool,
+    // opi-hub was sent the last read, not only its subscribe
+    asked: bool,
     // Set by the end of the reading, so its drop marks nothing
     ended: bool,
 }
 
 impl RttReading<'_> {
-    /// Connect ahead of the first read, the time it took
+    /// Connect for the next read, which subscribes on it
     ///
-    ///   return: None once cancelled, zero with a connection held
-    /// The next read subscribes on it
+    ///   return: time it took, zero when connected, None once cancelled
     pub(super) async fn connect(
         &mut self,
         hub: &Hub,
-        timeout_ms: u64,
         cancel: &CancellationToken,
     ) -> Result<Option<Duration>, Failure> {
-        if self.client.is_some() {
+        if self.client.is_some() || self.fresh.is_some() {
             return Ok(Some(Duration::ZERO));
         }
-        let Some((client, took)) = poll::connect(hub, timeout_ms, cancel).await? else {
+        let Some((client, took)) = poll::connect(hub, cancel).await? else {
             return Ok(None);
         };
         self.fresh = Some(Box::new(client));
@@ -187,29 +205,62 @@ impl RttReading<'_> {
     /// One read cut at its end and raced with cancel
     ///
     ///   return: None when cancelled (reading closed)
+    /// Connects first when needed and once more after a drop
+    /// A connect before the first answer moves the cut by its time
+    /// Later none starts past the deadline, and the drop is the answer
     /// Session refused as unknown or detached drops its readers
     pub(super) async fn read(
         &mut self,
         hub: &Hub,
         params: RttReadParams,
-        cut: Cut,
+        cut: &mut Cut,
         cancel: &CancellationToken,
     ) -> Result<Option<RttText>, Failure> {
-        // Boxed so the tool future stays small while the cut holds it
-        let read = Box::pin(self.read_once(hub, params, cancel));
-        let reply = poll::cut_at(cut.at, cut.timeout_ms, read).await;
+        let mut reconnected = false;
+        let reply = loop {
+            let Some(took) = self.connect(hub, cancel).await? else {
+                return Ok(None);
+            };
+            if !self.answered {
+                cut.at += took;
+                cut.deadline += took;
+            } else if reconnected && Instant::now() >= cut.at {
+                break Err(Failure::ReadLost);
+            }
+            self.asked = false;
+            // Boxed so the tool future stays small while the cut holds it
+            let read = Box::pin(self.read_once(hub, params.clone(), cancel));
+            let reply = poll::cut_at(cut.at, cut.timeout_ms, read).await;
+            let ended = self.answered && Instant::now() >= cut.deadline;
+            if reconnected || ended || !matches!(reply, Err(Failure::ReadLost)) {
+                break reply;
+            }
+            reconnected = true;
+        };
         // A late reply never lands on the next read
         if matches!(reply, Err(Failure::TimedOut { .. })) && cut.then == Connection::Close {
             self.close().await;
         }
+        self.answered |= matches!(reply, Ok(Some(_)));
         reply
     }
 
-    /// True when the next read subscribes with no known block
+    /// Failure of a cut read that opi-hub was never sent, None when it was
     ///
-    /// The hub then searches all RAM for it first
-    pub(super) fn searches(&self) -> bool {
-        self.client.is_none() && self.reader.block().is_none()
+    /// Names the RAM search when the subscribe was cut with no known block
+    pub(super) fn unsent(&self, cut: Failure) -> Option<Failure> {
+        if self.asked {
+            return None;
+        }
+        let subscribing = self.client.is_none() && self.fresh.is_none();
+        Some(match cut {
+            Failure::TimedOut { timeout_ms, .. }
+                if subscribing && self.reader.block().is_none() =>
+            {
+                poll::search_cut(timeout_ms)
+            }
+            cut => cut,
+        })
     }
 
     /// Keep the cursor of an answered call
@@ -219,6 +270,16 @@ impl RttReading<'_> {
             .last
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(last);
+    }
+
+    /// Keep the floor of a finished flash for the calls after this one
+    pub(super) fn keep_floor(&self, floor: Floor) {
+        *self.reader.floor() = floor;
+    }
+
+    /// Floor of the last flash, Subscribed until a read subscribes
+    pub(super) fn kept_floor(&self) -> Floor {
+        *self.reader.floor()
     }
 
     /// Name the control block, a different one ends the subscription
@@ -283,6 +344,10 @@ impl RttReading<'_> {
         if !hub.rtt_current(self.reader) {
             self.close().await;
         }
+        // Connected for a read that was never sent
+        if let Some(fresh) = self.fresh.take() {
+            fresh.close().await;
+        }
         self.ended = true;
     }
 
@@ -301,7 +366,7 @@ impl RttReading<'_> {
         cancel: &CancellationToken,
     ) -> Result<Option<RttText>, Failure> {
         let session_id = params.session_id;
-        let Some(reply) = Box::pin(raced(cancel, self.send(hub, params))).await else {
+        let Some(reply) = Box::pin(raced(cancel, self.send(params))).await else {
             self.close().await;
             return Ok(None);
         };
@@ -317,23 +382,20 @@ impl RttReading<'_> {
         }
     }
 
-    // One rtt.read, subscribed first, sent once more after a drop
-    async fn send(&mut self, hub: &Hub, params: RttReadParams) -> Result<RttText, Failure> {
-        let mut resent = false;
-        loop {
-            let client = self.subscribed(hub).await?;
-            match client.call::<RttRead>(params.clone()).await {
-                Ok(text) => return Ok(text),
-                Err(error) if dropped(&error) && !resent => {
+    // One rtt.read, subscribed first, a drop closes the connection
+    async fn send(&mut self, params: RttReadParams) -> Result<RttText, Failure> {
+        self.subscribed().await?;
+        self.asked = true;
+        let Some(client) = self.client.as_ref() else {
+            unreachable!("subscribed keeps the connection");
+        };
+        match client.call::<RttRead>(params).await {
+            Ok(text) => Ok(text),
+            Err(error) => {
+                if gone(&error) || coded(&error, HubStateReason::RttNotSubscribed.as_str()) {
                     self.close().await;
-                    resent = true;
                 }
-                Err(error) => {
-                    if gone(&error) || coded(&error, HubStateReason::RttNotSubscribed.as_str()) {
-                        self.close().await;
-                    }
-                    return Err(failure(error));
-                }
+                Err(read_failure(error))
             }
         }
     }
@@ -351,7 +413,7 @@ impl RttReading<'_> {
         let subscribed = client
             .call::<RttSubscribe>(self.subscribe_params())
             .await
-            .map_err(failure)?;
+            .map_err(read_failure)?;
         self.subscribed.get_or_insert(subscribed.epoch);
         Ok(Some(subscribed.epoch))
     }
@@ -364,26 +426,27 @@ impl RttReading<'_> {
     }
 
     // Subscribed connection, a refused subscribe closes the new one
-    async fn subscribed(&mut self, hub: &Hub) -> Result<&Client, Failure> {
-        let client = if let Some(client) = self.client.take() {
-            client
-        } else {
-            let client = match self.fresh.take() {
-                Some(client) => *client,
-                None => hub.connect().await?,
+    async fn subscribed(&mut self) -> Result<(), Failure> {
+        if self.client.is_none() {
+            let Some(client) = self.fresh.take() else {
+                unreachable!("read connects before it sends");
             };
             match client.call::<RttSubscribe>(self.subscribe_params()).await {
                 Ok(subscribed) => {
                     self.subscribed.get_or_insert(subscribed.epoch);
+                    let mut floor = self.reader.floor();
+                    if *floor == Floor::Subscribed {
+                        *floor = Floor::Epoch(subscribed.epoch);
+                    }
                 }
                 Err(error) => {
                     client.close().await;
-                    return Err(failure(error));
+                    return Err(read_failure(error));
                 }
             }
-            client
-        };
-        Ok(self.client.insert(client))
+            *self.client = Some(*client);
+        }
+        Ok(())
     }
 
     fn subscribe_params(&self) -> RttSubscribeParams {

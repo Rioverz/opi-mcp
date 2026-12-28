@@ -133,6 +133,8 @@ pub const CHANGE_BOUND: Duration =
     Duration::from_millis(READ_WAIT_MS).saturating_add(HUB_DEADLINE.saturating_mul(2));
 /// Breakpoint scenario whose core runs until halted
 pub const BREAKPOINTS: [&str; 1] = ["pinned-breakpoints"];
+/// Breakpoint units of the scripted worker in that scenario
+const BREAKPOINT_UNITS: u64 = 4;
 /// Breakpoint scenario, each status halts core at a breakpoint
 pub const HITS: [&str; 3] = ["pinned-breakpoints", "--self-halt", "breakpoint"];
 /// Success scenario, each status halts the core at a breakpoint
@@ -805,6 +807,9 @@ struct Answer {
     value: Value,
 }
 
+/// Message of a read whose connection was lost, nothing in it to do again
+pub const READ_LOST: &str = "the connection to opi-hub was lost during a read";
+
 /// WebSocket relay before opi-hub, holds chosen replies whole
 #[derive(Debug)]
 pub struct Frames {
@@ -1024,8 +1029,13 @@ impl Frames {
 
     /// Wait until a method request is sent from the mark on
     pub async fn until_sent(&self, mark: usize, method: &str) {
+        self.until_sent_times(mark, method, 1).await;
+    }
+
+    /// Wait until a method request is sent that many times from the mark on
+    pub async fn until_sent_times(&self, mark: usize, method: &str, times: usize) {
         let start = std::time::Instant::now();
-        while count(&self.since(mark), method) == 0 {
+        while count(&self.since(mark), method) < times {
             assert!(
                 start.elapsed() < ANSWER_BOUND,
                 "{method} not sent in {ANSWER_BOUND:?}: {:?}",
@@ -1044,10 +1054,22 @@ impl Frames {
             .push((method.to_owned(), session.to_owned()));
     }
 
+    /// Lose the next read of session and the one sent again after it
+    pub fn lose_a_read(&self, session: &str) {
+        self.drop_on("rtt.read", session);
+        self.drop_on("rtt.read", session);
+    }
+
     /// Set a params member of the next method call on session, the
     /// request logged as the server sent it
     pub fn rewrite_on(&self, method: &str, session: &str, member: &str, value: Value) {
         self.arm_rewrite(method, session, member, value, true);
+    }
+
+    /// opi-hub refuses the next pc read of session: the register name it
+    /// gets is no string
+    pub fn refuse_a_pc_read(&self, session: &str) {
+        self.rewrite_on("debug.read_register", session, "name", Value::Null);
     }
 
     /// Set a top-level request member, such as `start_within_ms`, of the
@@ -1287,6 +1309,9 @@ pub fn merged(mut base: Value, extra: &Value) -> Value {
     base
 }
 
+/// State and step of a text tool whose last status read was cut
+pub const STATE_NOT_KNOWN: &str = "target state not known: opi_debug_stop_reason";
+
 /// Call the tool with the reply after skip matching requests held long:
 /// it answers not found, with the summary, inside the read end bound
 pub async fn held_ends_on_time(
@@ -1299,11 +1324,29 @@ pub async fn held_ends_on_time(
 ) {
     rig.frames.hold_after(method, &rig.session, skip, HOLD_LONG);
     let started = Instant::now();
-    let reply = rig.mcp.ok(tool, arguments).await;
-    let elapsed = started.elapsed();
+    let mark = rig.frames.mark();
+    let id = rig.mcp.send_call(tool, arguments).await;
+    // The wait starts just before the held request, a flash is over by then
+    rig.frames.until_sent_times(mark, method, skip + 1).await;
+    let held = Instant::now();
+    let result = rig.mcp.call_answer(id, tool).await;
+    let (elapsed, whole) = (held.elapsed(), started.elapsed());
+    assert!(!result.is_error(), "{}", result.0);
+    assert_form(tool, &result);
+    let reply = result.json();
     assert_eq!(reply["found"], false, "{reply}");
     assert_eq!(reply["summary"], summary);
-    assert!(elapsed < READ_END_BOUND, "{method}: {elapsed:?}");
+    // By design the answer reads the status once more, for at most 1 s, and
+    // that read is held too; the wait starts one poll before its status read
+    let (bound, halted) = if method == "session.status" {
+        let more = Duration::from_millis(READ_FLOOR_MS).saturating_sub(HALT_POLL);
+        (READ_END_BOUND + more, Value::Null)
+    } else {
+        (READ_END_BOUND, json!(false))
+    };
+    assert_eq!(reply.get("halted"), Some(&halted), "{reply}");
+    assert!(elapsed < bound, "{method}: {elapsed:?}");
+    assert!(whole < HOLD_LONG, "{method}: {whole:?}");
     rig.frames.release();
     assert!(rig.mcp.close().await.success());
 }
@@ -1664,6 +1707,20 @@ pub fn unnamed(tool: &str, timeout_ms: u64) -> Value {
     call
 }
 
+/// Pick ended at the read end as a timeout error, with no text
+pub fn assert_pick_timed_out(result: &ToolResult, elapsed: Duration) {
+    assert!(
+        elapsed >= Duration::from_millis(READ_FLOOR_MS),
+        "{elapsed:?}"
+    );
+    assert!(elapsed < READ_END_BOUND, "{elapsed:?}");
+    let error = result.json();
+    assert!(result.is_error(), "{error}");
+    assert_eq!(error["action"], "retry_later", "{error}");
+    assert_eq!(error["timeout_ms"], SHORT_WAIT_MS, "{error}");
+    assert!(error.get("text").is_none(), "{error}");
+}
+
 /// A pick on a held session list is cut at the read end of the call
 ///
 /// Nothing sent after the list: no attach, acquire or later call
@@ -1674,26 +1731,8 @@ pub async fn pick_cut_at_the_read_end(tool: &str) {
     let started = Instant::now();
     let result = rig.mcp.call(tool, unnamed(tool, SHORT_WAIT_MS)).await;
     let elapsed = started.elapsed();
-    if tool == "opi_rtt_read" {
-        // Cut as a cut open: timeout with no text
-        assert!(elapsed >= GATHER_END, "{elapsed:?}");
-        assert!(elapsed < GATHER_END_BOUND, "{elapsed:?}");
-        let read = result.json();
-        assert!(!result.is_error(), "{read}");
-        assert_eq!(read["stopped"], "timeout", "{read}");
-        assert_eq!(read["text"], "", "{read}");
-    } else {
-        assert!(
-            elapsed >= Duration::from_millis(READ_FLOOR_MS),
-            "{elapsed:?}"
-        );
-        assert!(elapsed < READ_END_BOUND, "{elapsed:?}");
-        let error = result.json();
-        assert!(result.is_error(), "{error}");
-        assert_eq!(error["action"], "retry_later", "{error}");
-        assert_eq!(error["timeout_ms"], SHORT_WAIT_MS, "{error}");
-        assert!(error.get("note").is_none(), "{error}");
-    }
+    assert_pick_timed_out(&result, elapsed);
+    assert!(result.json().get("note").is_none(), "{}", result.0);
     assert_eq!(rig.frames.since(mark), ["session.list"]);
     rig.frames.release();
     assert!(rig.mcp.close().await.success());
@@ -1797,6 +1836,54 @@ pub async fn cancel_already_held(rig: &mut Rig, waiting: i64) {
     let sent = rig.frames.since(after);
     assert!(sent.is_empty(), "sent after the cancel: {sent:?}");
     assert_eq!(commands(&rig.log, "flash_program"), 0);
+}
+
+/// Send a call and hold the status it reads after its halt: the mark, call id
+pub async fn send_into_the_status_after_the_halt(
+    mcp: &mut Mcp,
+    frames: &Frames,
+    session: &str,
+    (tool, arguments): (&str, Value),
+    hold: Duration,
+) -> (usize, i64) {
+    // The late answer to the halt leaves time to hold the status after it
+    frames.hold_once("debug.halt", session, HOLD_CHANGE);
+    let mark = frames.mark();
+    let id = mcp.send_call(tool, arguments).await;
+    frames.until_sent(mark, "debug.halt").await;
+    let polled = count(&frames.since(mark), "session.status");
+    frames.hold_once("session.status", session, hold);
+    until_statuses(frames, mark, polled + 1).await;
+    (mark, id)
+}
+
+/// Cancel in that status read ends the call at once, nothing set or run
+pub async fn cancel_in_the_status_after_the_halt(
+    mcp: &mut Mcp,
+    frames: &Frames,
+    session: &str,
+    tool: &str,
+    arguments: Value,
+) {
+    let (_, id) =
+        send_into_the_status_after_the_halt(mcp, frames, session, (tool, arguments), HOLD_LONG)
+            .await;
+    let after = frames.mark();
+    let cancelled = Instant::now();
+    mcp.cancel(id).await;
+    // The session is busy until the cancelled call ends
+    let next = once_free(mcp, "opi_debug_halt", json!({"session_id": session})).await;
+    let elapsed = cancelled.elapsed();
+    assert!(!next.is_error(), "{}", next.0);
+    assert!(
+        elapsed < Duration::from_millis(READ_FLOOR_MS),
+        "{elapsed:?}"
+    );
+    unanswered(mcp, id, tool).await;
+    let sent = frames.since(after);
+    for method in ["debug.set_breakpoint", "debug.run"] {
+        assert_eq!(count(&sent, method), 0, "{sent:?}");
+    }
 }
 
 /// Next read reply, on time, with the cancelled call silent
@@ -2624,6 +2711,60 @@ impl ElfBench {
             .await;
         (self, session)
     }
+}
+
+/// Halt the core and take every breakpoint unit of the scripted worker
+///
+/// Returns opi-hub's refusal of one more breakpoint, at the address
+pub async fn take_every_breakpoint(mcp: &mut Mcp, session: &str, address: Value) -> Value {
+    mcp.ok("opi_debug_halt", json!({"session_id": session}))
+        .await;
+    for unit in 0..BREAKPOINT_UNITS {
+        let taken = FLASH + 0x800 + unit * 4;
+        mcp.ok(
+            "opi_breakpoint_set",
+            json!({"session_id": session, "address": taken}),
+        )
+        .await;
+    }
+    let refused = refused_breakpoint(mcp, session, address).await;
+    assert_eq!(
+        refused["data"]["code"], "breakpoint_units_exhausted",
+        "{refused}"
+    );
+    refused
+}
+
+/// Wait until count status reads have gone to opi-hub since the mark
+pub async fn until_statuses(frames: &Frames, mark: usize, wanted: usize) {
+    let started = Instant::now();
+    while count(&frames.since(mark), "session.status") < wanted {
+        assert!(started.elapsed() < ANSWER_BOUND, "{:?}", frames.since(mark));
+        tokio::time::sleep(HALT_POLL / 10).await;
+    }
+}
+
+/// opi-hub's refusal of a breakpoint at the address
+pub async fn refused_breakpoint(mcp: &mut Mcp, session: &str, address: Value) -> Value {
+    let refused = mcp
+        .call(
+            "opi_breakpoint_set",
+            json!({"session_id": session, "address": address}),
+        )
+        .await;
+    assert!(refused.is_error(), "{}", refused.0);
+    refused.json()
+}
+
+/// The error is the plain refusal of the breakpoint and names the core
+pub fn assert_refusal_with_core(error: &Value, plain: &Value, core: &str) {
+    let message = plain["message"].as_str().unwrap();
+    assert_eq!(error["message"], format!("{message}; {core}"), "{error}");
+    for member in ["reason", "action", "target_state_uncertain", "next_step"] {
+        assert_eq!(error[member], plain[member], "{member}: {error}");
+    }
+    assert!(error["next_step"].is_string(), "{error}");
+    assert!(error.get("note").is_none(), "{error}");
 }
 
 /// Calls the tool until its summary starts with the prefix

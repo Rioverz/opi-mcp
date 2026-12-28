@@ -19,15 +19,19 @@ use tokio_util::sync::CancellationToken;
 
 use super::address::Address;
 use super::pick::{Pick, session_schema};
-use super::poll::{Change, Poll, Stop, cancelled, change, millis, read_status, running};
+use super::poll::{
+    Change, Poll, RAN, Stop, cancelled, change, millis, read_status, running, status_after_halt,
+    status_now,
+};
 use super::reader::{self, Connection, Cut, Opened, RttReader, RttReading};
-use super::rtt::{Floor, check_max_bytes, default_read_bytes, max_bytes_schema, plan};
+use super::rtt::{Floor, check_max_bytes, default_read_bytes, left_until, max_bytes_schema, plan};
 use super::run_to::no_run;
 use super::stop::status_info;
-use super::{HALT_POLL, arguments, timeout, timeout_schema};
+use super::{HALT_POLL, arguments, json, timeout, timeout_schema};
 use crate::failure::{Failure, block_search_cut};
 use crate::hub::{Hub, RttLast};
 use crate::progress::Progress;
+use crate::state::state_step;
 use search::Found;
 
 /// Progress message of a wait for text
@@ -98,7 +102,7 @@ pub(super) enum End {
     Found(Found, Option<SessionStatus>, Option<Instant>),
     /// Core stopped moving first
     Stopped(SessionStatus),
-    /// Deadline or a read cut, target left as it was
+    /// Deadline or a read cut, no status with it
     TimedOut,
     /// Start state neither halted nor running, nothing read or sent
     NotStarted(SessionStatus),
@@ -108,15 +112,13 @@ pub(super) enum End {
     NoRun,
     /// Halted start read cut during the RTT block search, nothing run
     Searched,
+    /// Failure after text was read, the ms to it and the stop seen before it
+    Failed(Failure, u64, Option<SessionStatus>),
 }
 
 /// End of a call cut before the run, the target left as it was
-fn cut_before_run(halted: bool, searched: bool) -> End {
-    match (halted, searched) {
-        (true, true) => End::Searched,
-        (true, false) => End::NoRun,
-        (false, _) => End::TimedOut,
-    }
+fn cut_before_run(halted: bool) -> End {
+    if halted { End::NoRun } else { End::TimedOut }
 }
 
 /// One run to text call
@@ -128,7 +130,9 @@ pub(super) struct RunToText<'a> {
     control_block: Option<u64>,
     timeout_ms: u64,
     cancel: &'a CancellationToken,
+    started: Instant,
     halt: bool,
+    running_hint: &'static str, // Summary end when seen and running on
 }
 
 /// Run until the text shows on RTT, answer with it
@@ -155,7 +159,8 @@ pub(super) async fn run_to_text(
         return Ok(cancelled());
     };
     progress.waiting(TEXT_WAIT, millis(timeout));
-    let Some(session_id) = pick.session_in(session_id, &poll).await? else {
+    let picked = pick.session_before_a_read(session_id, &poll).await?;
+    let Some(session_id) = picked else {
         return Ok(cancelled());
     };
     let call = RunToText::new(
@@ -190,13 +195,23 @@ impl<'a> RunToText<'a> {
             control_block,
             timeout_ms,
             cancel,
+            started: Instant::now(),
             halt: false,
+            running_hint: "",
         }
     }
 
     /// The call halts the core on a match seen running
     pub(super) fn with_halt(self, halt: bool) -> Self {
         Self { halt, ..self }
+    }
+
+    /// Summary end when the text was seen and the core read as running
+    pub(super) fn with_running_hint(self, running_hint: &'static str) -> Self {
+        Self {
+            running_hint,
+            ..self
+        }
     }
 
     async fn started(&self, mut search: Search) -> Result<Value, Failure> {
@@ -232,7 +247,7 @@ impl<'a> RunToText<'a> {
             }
             // Cut block change, nothing run and target left as it was
             Opened::Cut => {
-                let end = cut_before_run(halted, false);
+                let end = cut_before_run(halted);
                 return self.reply(end, &search, reader.last(), halted, None).await;
             }
             Opened::Cancelled => return Ok(cancelled()),
@@ -263,7 +278,7 @@ impl<'a> RunToText<'a> {
                 reading.end(self.hub).await;
                 return match stop {
                     Stop::Cancelled => Ok(cancelled()),
-                    Stop::Failed(failure) => Err(failure),
+                    Stop::Failed(failure) => Err(self.without_text(failure)),
                 };
             }
         };
@@ -277,7 +292,8 @@ impl<'a> RunToText<'a> {
             | End::NotStarted(_)
             | End::Busy
             | End::NoRun
-            | End::Searched => search.last,
+            | End::Searched
+            | End::Failed(..) => search.last,
         };
         if let Some(kept) = kept {
             reading.keep(kept);
@@ -286,7 +302,10 @@ impl<'a> RunToText<'a> {
         let last = kept.or_else(|| reader.last());
         let (found, seen) = match end {
             End::Found(found, None, Some(seen)) if self.halt => (found, seen),
-            end => return self.reply(end, search, last, halted, None).await,
+            end => {
+                let answer = self.reply(end, search, last, halted, None).await;
+                return answer.map_err(|failure| self.without_text(failure));
+            }
         };
         let members = found_members(true, found.text.clone(), found.skipped, search, last);
         match change(self.hub, &self.poll, self.session_id, 0, Change::Halt).await {
@@ -294,19 +313,25 @@ impl<'a> RunToText<'a> {
             Err(Stop::Cancelled) => return Ok(cancelled()),
             Err(Stop::Failed(failure)) => return Err(failure.after_match(members, None)),
         }
-        if self.poll.cancelled() {
-            return Ok(cancelled());
-        }
         let halt_ms = u64::try_from(seen.elapsed().as_millis()).unwrap_or(u64::MAX);
-        // Status read gets its own read end, the call end may have passed
-        let answer = match read_status(self.hub, &self.poll.renewed(), self.session_id).await {
-            Ok(status) => {
+        let answer = match status_after_halt(self.hub, &self.poll, self.session_id).await {
+            None => return Ok(cancelled()),
+            Some(Ok(status)) => {
                 let end = End::Found(found, Some(status), None);
                 self.reply(end, search, last, halted, Some(halt_ms)).await
             }
-            Err(failure) => Err(failure),
+            Some(Err(failure)) => Err(failure),
         };
         answer.map_err(|failure| failure.after_match(members, Some(halt_ms)))
+    }
+
+    /// Failure with no text to answer with, naming a run by this call
+    fn without_text(&self, failure: Failure) -> Failure {
+        if self.poll.ran() {
+            failure.with_core(RAN.to_owned()).after_run()
+        } else {
+            failure
+        }
     }
 
     /// Start offset, the run of a halted start, then read and poll to an end
@@ -316,11 +341,14 @@ impl<'a> RunToText<'a> {
         search: &mut Search,
         halted: bool,
     ) -> Result<End, Stop> {
-        let searches = reading.searches();
         let latest = self.params(RttFrom::Word(RttFromWord::Latest), wait_now(), whole_read());
-        let Some(reply) = self.read(reading, latest).await? else {
-            // Start read cut, nothing run
-            return Ok(cut_before_run(halted, searches));
+        // A cut start read ran nothing
+        let reply = match self.read(reading, latest).await {
+            Ok(Some(reply)) => reply,
+            Ok(None) => return Ok(cut_before_run(halted)),
+            Err(Stop::Failed(Failure::Searching { .. })) if halted => return Ok(End::Searched),
+            Err(Stop::Failed(Failure::TimedOut { .. })) if halted => return Ok(End::NoRun),
+            Err(stop) => return Err(stop),
         };
         if let Some(found) = search.add(&reply, None) {
             // A halted start ran nothing
@@ -331,7 +359,10 @@ impl<'a> RunToText<'a> {
             if self.poll.expired() {
                 return Ok(End::NoRun);
             }
+            let run = Instant::now();
             change(self.hub, &self.poll, self.session_id, 0, Change::Run).await?;
+            // No window cuts the run, so its time is not in the window
+            self.poll.move_by(run.elapsed());
         }
         let latest = RttFrom::Word(RttFromWord::Latest);
         self.wait_running(reading, search, latest, Floor::None)
@@ -342,7 +373,35 @@ impl<'a> RunToText<'a> {
     ///
     ///   first: read used before any reply
     /// Text below the floor is never searched
+    /// A failure after text was read is an end with that text
     pub(super) async fn wait_running(
+        &self,
+        reading: &mut RttReading<'_>,
+        search: &mut Search,
+        first: RttFrom,
+        floor: Floor,
+    ) -> Result<End, Stop> {
+        match self.watch(reading, search, first, floor).await {
+            Err(Stop::Failed(failure)) => self.failed(search, failure, None).map_err(Stop::Failed),
+            end => end,
+        }
+    }
+
+    /// End of a failed read, the failure itself with no text to answer
+    fn failed(
+        &self,
+        search: &Search,
+        failure: Failure,
+        stopped: Option<SessionStatus>,
+    ) -> Result<End, Failure> {
+        if search.kept().0.is_empty() {
+            return Err(failure);
+        }
+        let ms = millis(self.started.elapsed());
+        Ok(End::Failed(failure, ms, stopped))
+    }
+
+    async fn watch(
         &self,
         reading: &mut RttReading<'_>,
         search: &mut Search,
@@ -350,11 +409,9 @@ impl<'a> RunToText<'a> {
         mut floor: Floor,
     ) -> Result<End, Stop> {
         let mut polled = Instant::now();
+        let mut answered = false;
         loop {
-            let left = self
-                .poll
-                .deadline()
-                .saturating_duration_since(Instant::now());
+            let left = left_until(self.poll.deadline(), answered);
             let Some(plan) = plan(left.min(HALT_POLL), 0, MAX_RTT_READ_BYTES, None) else {
                 return Ok(End::TimedOut);
             };
@@ -364,6 +421,7 @@ impl<'a> RunToText<'a> {
             else {
                 return Ok(End::TimedOut);
             };
+            answered = true;
             if let Some(epoch) = floor.settle(reading) {
                 search.floor(epoch);
             }
@@ -389,11 +447,18 @@ impl<'a> RunToText<'a> {
                 continue;
             }
             // Take what opi-hub already has before answering with the stop
-            let Some((reply, start)) = self
+            let last = self
                 .read_on(reading, search, first, wait_now(), whole_read())
-                .await?
-            else {
-                return Ok(End::Stopped(status));
+                .await;
+            let (reply, start) = match last {
+                Ok(Some(read)) => read,
+                Ok(None) => return Ok(End::Stopped(status)),
+                Err(Stop::Failed(failure)) => {
+                    return self
+                        .failed(search, failure, Some(status))
+                        .map_err(Stop::Failed);
+                }
+                Err(stop) => return Err(stop),
             };
             return Ok(match search.add(&reply, start) {
                 Some(found) => End::Found(found, Some(status), None),
@@ -419,21 +484,30 @@ impl<'a> RunToText<'a> {
     }
 
     /// One read cut at the read end, None when cut (the reading closed)
+    ///
+    /// A cut before opi-hub had the read is a failure
     async fn read(
         &self,
         reading: &mut RttReading<'_>,
         params: RttReadParams,
     ) -> Result<Option<RttText>, Stop> {
         // Closed on a cut, so a late reply never lands on the next read
-        let cut = Cut {
+        let mut cut = Cut {
             at: self.poll.read_end(),
+            deadline: self.poll.deadline(),
             timeout_ms: self.timeout_ms,
             then: Connection::Close,
         };
-        match reading.read(self.hub, params, cut, self.cancel).await {
+        let read_end = cut.at;
+        let read = reading.read(self.hub, params, &mut cut, self.cancel).await;
+        self.poll.move_by(cut.at - read_end);
+        match read {
             Ok(Some(reply)) => Ok(Some(reply)),
             Ok(None) => Err(Stop::Cancelled),
-            Err(Failure::TimedOut { .. }) => Ok(None),
+            Err(cut @ Failure::TimedOut { .. }) => match reading.unsent(cut) {
+                Some(cut) => Err(Stop::Failed(cut)),
+                None => Ok(None),
+            },
             Err(failure) => Err(Stop::Failed(failure)),
         }
     }
@@ -463,59 +537,95 @@ impl<'a> RunToText<'a> {
         let quoted = Value::from(search.needle.as_str()).to_string();
         let (found, (text, skipped)) = match &end {
             End::Found(found, ..) => (true, (found.text.clone(), found.skipped)),
-            End::Stopped(_) | End::TimedOut => (false, search.kept()),
+            End::Stopped(_) | End::TimedOut | End::Failed(..) => (false, search.kept()),
             End::NotStarted(_) | End::Busy | End::NoRun | End::Searched => {
                 (false, (String::new(), 0))
             }
         };
+        // These ends carry no status
+        let now = match &end {
+            End::Found(_, None, _) | End::TimedOut | End::Busy => {
+                let read = status_now(self.hub, &self.poll, self.session_id);
+                match Box::pin(read).await {
+                    Ok(status) => status.map(|status| status.run_state),
+                    Err(_) => return Ok(cancelled()),
+                }
+            }
+            _ => None,
+        };
+        let state = state_step(now.as_ref(), true);
         let mut reply = Map::new();
         let stop = match &end {
             End::Found(_, Some(status), _) | End::Stopped(status) | End::NotStarted(status) => {
                 let info = status_info(self.hub, self.session_id, status, None, self.cancel);
-                let Some((info, _)) = info.await? else {
-                    return Ok(cancelled());
-                };
-                reply.extend(info);
+                match info.await {
+                    Ok(Some((info, _))) => reply.extend(info),
+                    Ok(None) => return Ok(cancelled()),
+                    // Text taken is answered, after a halt by this call the caller adds it
+                    Err(failure) if halt_ms.is_none() && (!text.is_empty() || skipped > 0) => {
+                        reply.extend(stop_unread(status, &failure));
+                    }
+                    Err(failure) => return Err(failure),
+                }
                 reply
                     .get("summary")
                     .and_then(Value::as_str)
                     .map(str::to_owned)
             }
-            End::Found(_, None, _) | End::TimedOut | End::Busy | End::NoRun | End::Searched => None,
+            End::Found(_, None, _)
+            | End::TimedOut
+            | End::Busy
+            | End::NoRun
+            | End::Searched
+            | End::Failed(..) => None,
         };
         let summary = match (&end, stop) {
             (End::Found(..), Some(stop)) => format!("{quoted} seen; {stop}"),
             (End::Found(..), None) => {
-                format!(
-                    "{quoted} seen; target running: opi_rtt_read for more, opi_debug_halt to stop"
-                )
+                let hint = if now == Some(RunState::Running) {
+                    self.running_hint
+                } else {
+                    ""
+                };
+                format!("{quoted} seen; {state}{hint}")
             }
             // status_info always sets the summary of a status
             (End::Stopped(_) | End::NotStarted(_), stop) => stop.unwrap_or_else(|| unreachable!()),
             (End::TimedOut, _) => {
-                format!(
-                    "{quoted} not seen after {} ms; target running",
-                    self.timeout_ms
-                )
+                format!("{quoted} not seen after {} ms; {state}", self.timeout_ms)
             }
             (End::Busy, _) => format!(
-                "{quoted} not seen: channel {} was read by another call for {} ms; {}",
-                self.channel,
-                self.timeout_ms,
-                if halted {
-                    "nothing was run, the target is halted"
-                } else {
-                    "the target keeps running"
-                }
+                "{quoted} not seen: channel {} was read by another call for {} ms; nothing was run; \
+                 target {}; call again when that read has ended",
+                self.channel, self.timeout_ms, state.words
             ),
             (End::NoRun, _) => no_run(self.timeout_ms),
             (End::Searched, _) => block_search_cut(self.timeout_ms),
+            (End::Failed(failure, ms, stopped), _) => {
+                let cause = if failure.disconnected() {
+                    "the connection to opi-hub was lost"
+                } else {
+                    "the read failed"
+                };
+                let read = stopped.as_ref().map(|status| &status.run_state);
+                let target = state_step(read, true);
+                format!("{quoted} not seen: {cause} after {ms} ms; {target}")
+            }
         };
-        if matches!(end, End::TimedOut | End::Busy | End::NoRun | End::Searched) {
-            reply.insert(
-                "halted".into(),
-                Value::Bool(matches!(end, End::Busy | End::NoRun | End::Searched) && halted),
-            );
+        match end {
+            End::TimedOut | End::Busy => {
+                let halted = now.map(|state| state == RunState::Halted);
+                reply.insert("halted".into(), halted.into());
+            }
+            End::NoRun | End::Searched => {
+                reply.insert("halted".into(), halted.into());
+            }
+            End::Failed(failure, _, stopped) => {
+                let halted = stopped.map(|status| status.run_state == RunState::Halted);
+                reply.insert("halted".into(), halted.into());
+                reply.insert("ended_by".into(), Value::from(failure.message()));
+            }
+            End::Found(..) | End::Stopped(_) | End::NotStarted(_) => {}
         }
         reply.extend(found_members(found, text, skipped, search, last));
         if let Some(halt_ms) = halt_ms {
@@ -524,6 +634,24 @@ impl<'a> RunToText<'a> {
         reply.insert("summary".into(), Value::from(summary));
         Ok(Value::Object(reply))
     }
+}
+
+/// Stop members of an answer whose pc read failed
+fn stop_unread(status: &SessionStatus, failure: &Failure) -> Map<String, Value> {
+    let stop_reason = json(&status.stop_reason);
+    let summary = match stop_reason.as_str() {
+        Some(reason) => format!("halted ({reason}), the pc read failed"),
+        None => "halted, the pc read failed".to_owned(),
+    };
+    Map::from_iter([
+        (
+            "halted".to_owned(),
+            Value::Bool(status.run_state == RunState::Halted),
+        ),
+        ("stop_reason".to_owned(), stop_reason),
+        ("ended_by".to_owned(), Value::from(failure.message())),
+        ("summary".to_owned(), Value::from(summary)),
+    ])
 }
 
 /// Text members of an answer, cursor and flags from last

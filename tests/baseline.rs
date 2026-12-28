@@ -8,14 +8,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use common::{
-    ANSWER_BYTES, AT_LEAST, AT_LEAST_DATA, BP, ElfBench, FILLER, Frames, HALTED, HANDLER,
-    HELD_READ_MS, HITS, IDLE_MS, LONG_WAIT_MS, MAIN_AT, Mcp, NEVER, NOWHERE, PC, RAM,
+    ANSWER_BOUND, ANSWER_BYTES, AT_LEAST, AT_LEAST_DATA, BP, ElfBench, FILLER, Frames, HALTED,
+    HANDLER, HELD_READ_MS, HITS, IDLE_MS, LONG_WAIT_MS, MAIN_AT, Mcp, NEVER, NOWHERE, PC, RAM,
     SECOND_REGION_BASE, SHORT_WAIT_MS, TARGET, TICKS, TOOLS, TWO_PROBES, WAITING, WORD, attached,
-    attached_id, drained, elf_bench, flash_on, golden, hub, merged, raw_image, rtt_rig,
-    rtt_rig_reading, rtt_rig_unattached, scenario_chip, session_with_pc, shape,
-    short_and_whole_attach, url, user_file_hub, write_on,
+    attached_id, drained, elf_bench, flash_on, golden, held_bench, hub, merged, raw_image, rtt_rig,
+    rtt_rig_reading, scenario_chip, session_with_pc, shape, short_and_whole_attach, url,
+    user_file_hub, write_on,
 };
 use serde_json::{Value, json};
+use tokio::time::Instant;
 
 /// Result golden beside the tools golden
 const RESULTS_GOLDEN: &str = "tests/golden/results.json";
@@ -443,13 +444,22 @@ async fn rtt(results: &mut Results) {
 
 /// Semihosting text of the first stream, before the exit
 async fn semihosting(results: &mut Results) {
-    let mut rig = rtt_rig_unattached(&["semihosting-console"], &[]).await;
-    let session = attached(&mut rig.mcp, json!({"semihosting": true})).await;
-    let read = json!({"session_id": session, "timeout_ms": 2000});
-    let text = rig.mcp.ok("opi_semihosting_read", read).await;
+    // This hub reads the core only when asked, so the exit stays unread
+    let (_hub, _frames, mut mcp) = held_bench(&["semihosting-console"]).await;
+    let session = attached(&mut mcp, json!({"semihosting": true})).await;
+    let read = json!({"session_id": session, "timeout_ms": SHORT_WAIT_MS});
+    let start = Instant::now();
+    let text = loop {
+        mcp.ok("opi_session_list", json!({})).await;
+        let text = mcp.ok("opi_semihosting_read", read.clone()).await;
+        if text["text"] != "" {
+            break text;
+        }
+        assert!(start.elapsed() < ANSWER_BOUND, "{text}");
+    };
     assert!(text.get("exit").is_none(), "{text}");
     results.record("opi_semihosting_read", "text", text);
-    assert!(rig.mcp.close().await.success());
+    assert!(mcp.close().await.success());
 }
 
 /// Run-to-text on a flood: found and halted, then found running

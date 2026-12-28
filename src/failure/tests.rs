@@ -18,6 +18,35 @@ use golden::{golden, type_name};
 /// The most characters of any next step, the flash tail included
 const NEXT_STEP_MAX: usize = 160;
 
+/// Most characters of a next step after a finished flash
+const STEP_AFTER_FLASH_MAX: usize = 200;
+
+/// Step after a finished flash of a refusal that asks for a changed call
+const CHANGED_AFTER_FLASH: &str = "the image was written: go on with opi_rtt_read, its arguments \
+     changed as the message says";
+
+/// Step after a finished flash on a target whose state is in doubt
+const CHECK_AFTER_FLASH: &str = "the image was written; opi_debug_stop_reason reads the target's \
+     state, then opi_rtt_read";
+
+/// Step after a finished flash of a failure only a person can judge
+const STOP_AFTER_FLASH: &str =
+    "the image was written; a person reads the message before more calls";
+
+/// Samples of refusals made before a call sends anything, never after its flash
+const REFUSED_BEFORE_A_FLASH: [&str; 5] = [
+    "choice",
+    "receipt",
+    "read_only",
+    "busy",
+    "outcome_uncertain",
+];
+
+/// Step after a finished flash that keeps the step of its action
+fn written(step: &str) -> String {
+    format!("the image was written: {step}, then opi_rtt_read")
+}
+
 /// opi-hub error with the code and, when given, typed data read from JSON
 pub(crate) fn refusal(code: ErrorCode, data: Option<Value>) -> Failure {
     Failure::Client(ClientError::Hub {
@@ -260,6 +289,7 @@ fn own_failures_set_action_and_flag_and_no_reason_origin_or_detail() {
             false,
         ),
         (Failure::Lost, "check_target", true),
+        (Failure::ReadLost, "retry_later", false),
         (Failure::Stopped(ClientError::Closed), "check_target", true),
         (flash(Some("bogus")), "check_target", true),
         (flash(None), "check_target", false),
@@ -481,21 +511,19 @@ fn a_failure_with_a_note_has_no_next_step_and_one_without_has_one() {
         (inner().after_a_drop(), HELD_BEFORE_A_DROP),
         (inner().noted(PICK_AGAIN), PICK_AGAIN),
         (inner().noted(NO_TARGET_NAMED), NO_TARGET_NAMED),
-        // A read after the flash that met the drop keeps the flash too
-        (
-            inner()
-                .after_a_drop()
-                .after_flash(json!({"outcome": "verified"})),
-            HELD_BEFORE_A_DROP,
-        ),
     ] {
         let json = noted.to_json();
         assert_eq!(json["note"], note, "{json}");
         assert!(json.get("next_step").is_none(), "{json}");
-        if let Failure::AfterFlash { .. } = noted {
-            assert_eq!(json["flash"], json!({"outcome": "verified"}), "{json}");
-        }
     }
+    // A read after the flash that met the drop keeps the flash too
+    let json = inner()
+        .after_a_drop()
+        .after_flash(json!({"outcome": "verified"}))
+        .to_json();
+    assert_eq!(json["note"], HELD_BEFORE_A_DROP, "{json}");
+    assert_eq!(json["next_step"], written(ACQUIRE_CONTROL), "{json}");
+    assert_eq!(json["flash"], json!({"outcome": "verified"}), "{json}");
     let plain = inner().to_json();
     assert!(plain.get("note").is_none(), "{plain}");
     assert_eq!(plain["next_step"], step_of("acquire_control", json!({})));
@@ -515,7 +543,7 @@ fn a_second_note_keeps_the_first() {
 }
 
 #[test]
-fn rtt_not_found_after_the_flash_keeps_its_action_text_unless_the_action_is_fix_request() {
+fn rtt_not_found_after_the_flash_names_the_step_of_its_action() {
     let flash = json!({"kept": true});
     let code = WorkerErrorCode::RttNotFound.as_str();
     let rtt = |action: &str| {
@@ -525,9 +553,12 @@ fn rtt_not_found_after_the_flash_keeps_its_action_text_unless_the_action_is_fix_
         )
         .after_flash(flash.clone())
     };
-    for action in ["check_target", "stop"] {
+    for (action, step) in [
+        ("check_target", CHECK_AFTER_FLASH),
+        ("stop", STOP_AFTER_FLASH),
+    ] {
         let json = rtt(action).to_json();
-        assert_eq!(json["next_step"], step_of(action, json!({})), "{json}");
+        assert_eq!(json["next_step"], step, "{json}");
         assert_eq!(json["flash"], flash, "{json}");
         assert_eq!(json["action"], action, "{json}");
     }
@@ -538,6 +569,102 @@ fn rtt_not_found_after_the_flash_keeps_its_action_text_unless_the_action_is_fix_
     );
     assert_eq!(json["flash"], flash, "{json}");
     assert_eq!(json["action"], "fix_request", "{json}");
+}
+
+#[tokio::test]
+async fn no_failure_after_the_flash_says_to_flash_again_or_that_nothing_changed() {
+    let samples = samples().await;
+    assert_eq!(samples.len(), VIEW_ARMS);
+    for (arm, case, failure) in samples {
+        let json = failure
+            .after_flash(json!({"outcome": "verified"}))
+            .to_json();
+        let step = json["next_step"].as_str().unwrap_or_default();
+        assert!(
+            step.starts_with("the image was written"),
+            "{arm}, {case}: {json}"
+        );
+        assert!(
+            step.chars().count() <= STEP_AFTER_FLASH_MAX,
+            "{case}: {step}"
+        );
+        let text = json.to_string();
+        if REFUSED_BEFORE_A_FLASH.contains(&arm) {
+            continue;
+        }
+        for wrong in [
+            "the same tool again",
+            "call again",
+            "without session_id",
+            "nothing was changed",
+        ] {
+            assert!(!text.contains(wrong), "{arm}, {case}: {wrong}: {json}");
+        }
+    }
+}
+
+#[test]
+fn a_failure_after_the_flash_goes_on_by_what_still_stands() {
+    let flash = json!({"outcome": "verified"});
+    let step = |failure: Failure| failure.after_flash(flash.clone()).to_json()["next_step"].clone();
+    let by_action = |action: &str| step(state_refusal("made_up", action, &json!({})));
+    for action in ["retry", "retry_later"] {
+        assert_eq!(by_action(action), READ_ON, "{action}");
+    }
+    assert_eq!(by_action("fix_request"), CHANGED_AFTER_FLASH);
+    for (action, words) in [
+        ("acquire_control", "opi_session_acquire"),
+        ("replug_probe", "a person unplugs and replugs the probe"),
+        ("fix_setup", "a person changes"),
+        ("confirm", "a person starts this server"),
+    ] {
+        let after = by_action(action);
+        assert_eq!(after, written(&step_of(action, json!({}))), "{action}");
+        assert!(after.as_str().unwrap().contains(words), "{after}");
+    }
+    assert_eq!(by_action("reattach"), ATTACH_AND_READ);
+    assert_eq!(by_action("check_target"), CHECK_AFTER_FLASH);
+    assert_eq!(by_action("stop"), STOP_AFTER_FLASH);
+    // A session that is gone comes before the action word
+    for action in ["check_target", "stop"] {
+        let gone = state_refusal("session_detached", action, &json!({}));
+        assert_eq!(step(gone), ATTACH_AND_READ, "{action}");
+    }
+    for (reason, expected) in [
+        (HubStateReason::UnknownSession, ATTACH_AND_READ),
+        (HubStateReason::SessionDetached, ATTACH_AND_READ),
+        (HubStateReason::RttNotSubscribed, READ_ON),
+        (HubStateReason::RttChannelMissing, READ_ON_CHANNEL),
+    ] {
+        assert_eq!(step(fix_refusal(reason.as_str(), &json!({}))), expected);
+    }
+    let timed_out = || Failure::TimedOut {
+        timeout_ms: 10,
+        floor_ms: 10,
+    };
+    assert_eq!(step(timed_out()), READ_ON);
+    let searched = searching().after_flash(flash.clone()).to_json();
+    assert!(searched.get("note").is_none(), "{searched}");
+    let block = searched["next_step"].as_str().unwrap();
+    for word in [
+        "opi_rtt_read",
+        "control_block",
+        "_SEGGER_RTT",
+        "opi_elf_symbols",
+    ] {
+        assert!(block.contains(word), "{word}: {block}");
+    }
+    let no_hub = step(Failure::NoHub {
+        endpoint: "wss://127.0.0.1:1".to_owned(),
+        error: "refused".to_owned(),
+    });
+    assert!(
+        no_hub.as_str().unwrap().contains("opi hub start"),
+        "{no_hub}"
+    );
+    let order = ["opi hub start", "opi_session_attach", "opi_rtt_read"]
+        .map(|word| no_hub.as_str().unwrap().find(word).unwrap());
+    assert!(order.is_sorted(), "{no_hub}");
 }
 
 /// opi-hub `confirm` refusal data of these failed checks
@@ -654,13 +781,14 @@ fn a_gone_session_names_its_step_through_the_wrappers_unless_noted() {
         let wrapped = gone()
             .after_match(found(), None)
             .after_flash(json!({"outcome": "verified"}));
-        assert_eq!(wrapped.to_json()["next_step"], step, "{code} {action}");
-        let noted = gone()
-            .noted(PICK_AGAIN)
-            .after_match(found(), None)
+        let halt = format!("the image was written: {ATTACH}, then opi_debug_halt");
+        assert_eq!(wrapped.to_json()["next_step"], halt, "{code} {action}");
+        let noted = || gone().noted(PICK_AGAIN).after_match(found(), None);
+        assert!(noted().to_json().get("next_step").is_none());
+        let noted = noted()
             .after_flash(json!({"outcome": "verified"}))
             .to_json();
-        assert!(noted.get("next_step").is_none(), "{noted}");
+        assert_eq!(noted["next_step"], halt, "{noted}");
         assert_eq!(noted["note"], PICK_AGAIN, "{noted}");
         assert_eq!(noted["found"], true, "{noted}");
     }
@@ -679,15 +807,27 @@ fn a_gone_session_names_its_step_through_the_wrappers_unless_noted() {
 #[test]
 fn a_reason_refusal_names_its_own_step_through_the_wrappers_unless_noted() {
     let steps = [
-        (HubStateReason::ProbeInSession, IN_SESSION_STEP),
-        (HubStateReason::BreakpointNotSet, NO_BREAKPOINT_STEP),
-        (HubStateReason::RttChannelMissing, NO_CHANNEL_STEP),
-        (HubStateReason::RttNotSubscribed, RESUBSCRIBE_STEP),
+        (
+            HubStateReason::ProbeInSession,
+            IN_SESSION_STEP,
+            CHANGED_AFTER_FLASH,
+        ),
+        (
+            HubStateReason::BreakpointNotSet,
+            NO_BREAKPOINT_STEP,
+            CHANGED_AFTER_FLASH,
+        ),
+        (
+            HubStateReason::RttChannelMissing,
+            NO_CHANNEL_STEP,
+            READ_ON_CHANNEL,
+        ),
+        (HubStateReason::RttNotSubscribed, RESUBSCRIBE_STEP, READ_ON),
     ];
-    for (reason, step) in steps {
+    for (reason, step, after_flash) in steps {
         let code = reason.as_str();
         let wrapped = wrapped_steps(|| fix_refusal(code, &json!({})));
-        assert_eq!(wrapped, [step; 3], "{code}");
+        assert_eq!(wrapped, [step, "opi_debug_halt", after_flash], "{code}");
         let noted = fix_refusal(code, &json!({})).noted(PICK_AGAIN).to_json();
         assert!(noted.get("next_step").is_none(), "{noted}");
         assert!(step.chars().count() <= NEXT_STEP_MAX, "{code}: {step}");
@@ -736,7 +876,10 @@ fn a_core_not_halted_refusal_keeps_its_step_unless_marked() {
     let fix = step_of("fix_request", json!({}));
     // A halt that timed out is not marked
     let wrapped = wrapped_steps(|| fix_refusal(code, &json!({})));
-    assert_eq!(wrapped, [fix.as_str(); 3]);
+    assert_eq!(
+        wrapped,
+        [fix.as_str(), "opi_debug_halt", CHANGED_AFTER_FLASH]
+    );
     let stop = step_of("stop", json!({}));
     let detection = || coded_refusal(ErrorCode::DetectionFailed, code, "stop", &json!({}));
     assert_eq!(detection().to_json()["next_step"], stop);
@@ -767,12 +910,53 @@ fn a_failure_after_the_match_keeps_the_text_and_says_when_the_core_was_halted() 
             .ends_with(HALTED_AFTER_MATCH),
         "{halted}"
     );
-    assert_eq!(halted["next_step"], timed_out().to_json()["next_step"]);
+    assert_eq!(halted["next_step"], "opi_debug_stop_reason says why");
     // Halt itself failed, so the call did not halt the core
     let not_halted = timed_out().after_match(found, None).to_json();
     assert_eq!(not_halted["found"], true, "{not_halted}");
     assert!(not_halted.get("halt_ms").is_none(), "{not_halted}");
     assert_eq!(not_halted["message"], timed_out().to_json()["message"]);
+}
+
+#[test]
+fn a_failure_after_the_match_goes_on_by_what_the_halt_did() {
+    const HALT: &str = "opi_debug_halt";
+    const HALTED: &str = "opi_debug_stop_reason says why";
+    let by_action = |action: &str| state_refusal("made_up", action, &json!({}));
+    let first = |action: &str, then: &str| format!("{}, then {then}", step_of(action, json!({})));
+    let check = |failure: &dyn Fn() -> Failure, halt_ms: Option<u64>, step: &str| {
+        let matched = failure().after_match(found(), halt_ms).to_json();
+        assert_eq!(matched["next_step"], step, "{matched}");
+        let flashed = failure()
+            .after_match(found(), halt_ms)
+            .after_flash(json!({"outcome": "verified"}))
+            .to_json();
+        let written = format!("the image was written: {step}");
+        assert_eq!(flashed["next_step"], written, "{flashed}");
+    };
+    for action in ["retry", "retry_later", "fix_request"] {
+        check(&|| by_action(action), None, HALT);
+        check(&|| by_action(action), Some(12), HALTED);
+    }
+    for action in ["acquire_control", "replug_probe", "fix_setup"] {
+        check(&|| by_action(action), None, &first(action, HALT));
+        check(&|| by_action(action), Some(12), &first(action, HALTED));
+    }
+    // Without a session_id the tool would flash or run again
+    check(
+        &|| by_action("reattach"),
+        None,
+        "opi_session_attach, then opi_debug_halt",
+    );
+    // The halt may have reached the core
+    check(&|| by_action("check_target"), None, "opi_debug_stop_reason");
+    let no_hub = || Failure::NoHub {
+        endpoint: "wss://127.0.0.1:1".to_owned(),
+        error: "refused".to_owned(),
+    };
+    let start = "a person starts opi-hub with `opi hub start` on the hub's machine, then \
+                 opi_session_attach, then opi_debug_halt";
+    check(&no_hub, None, start);
 }
 
 #[test]
@@ -798,6 +982,156 @@ fn a_block_search_cut_names_control_block_within_the_step_bound() {
 }
 
 #[test]
+fn the_core_state_follows_a_message_without_its_full_stop() {
+    for message in ["no free breakpoint", "no free breakpoint."] {
+        let refused = Failure::Client(ClientError::Hub {
+            code: ErrorCode::InvalidState,
+            message: message.to_owned(),
+            data: None,
+            raw_data: None,
+        });
+        let json = refused.with_core("target halted".to_owned()).to_json();
+        assert_eq!(json["message"], "no free breakpoint; target halted");
+    }
+}
+
+#[test]
+fn a_refusal_with_a_lost_change_after_it_asks_for_a_read_first() {
+    for (action, expected) in [
+        ("retry", "check_target"),
+        ("retry_later", "check_target"),
+        ("fix_request", "check_target"),
+        ("acquire_control", "acquire_control"),
+    ] {
+        let refused = || state_refusal("made_up", action, &json!({}));
+        assert!(!refused().uncertain(), "{action}");
+        let failure = refused().effect_unknown();
+        assert!(failure.uncertain(), "{action}");
+        let json = failure.to_json();
+        assert_eq!(json["action"], expected, "{json}");
+        assert_eq!(json["target_state_uncertain"], true, "{json}");
+        assert_eq!(json["message"], refused().to_json()["message"], "{json}");
+        assert_eq!(json["next_step"], step_of(expected, json!({})), "{json}");
+    }
+}
+
+#[test]
+fn a_gone_session_with_a_lost_change_keeps_its_own_step() {
+    for (code, step) in [
+        ("unknown_session", PICK_STEP),
+        ("session_detached", REATTACH),
+    ] {
+        let json = state_refusal(code, "fix_request", &json!({}))
+            .effect_unknown()
+            .to_json();
+        assert_eq!(json["action"], "fix_request", "{json}");
+        assert_eq!(json["next_step"], step, "{json}");
+        assert_eq!(json["target_state_uncertain"], true, "{json}");
+    }
+}
+
+#[test]
+fn a_failure_after_the_call_ran_the_target_never_says_to_call_again() {
+    for (reason, action, expected) in [
+        ("made_up", "retry", "check_target"),
+        ("made_up", "retry_later", "check_target"),
+        ("rtt_channel_missing", "fix_request", "check_target"),
+        ("rtt_not_subscribed", "retry", "check_target"),
+        ("made_up", "acquire_control", "acquire_control"),
+    ] {
+        let refused = || state_refusal(reason, action, &json!({}));
+        let json = refused().after_run().to_json();
+        assert_eq!(json["action"], expected, "{json}");
+        assert_eq!(json["target_state_uncertain"], false, "{json}");
+        assert_eq!(json["message"], refused().to_json()["message"], "{json}");
+        assert_eq!(json["next_step"], step_of(expected, json!({})), "{json}");
+    }
+    assert!(Failure::Lost.after_run().uncertain());
+}
+
+/// Next step of a failure once the call ran the target, never the call
+/// again
+fn step_after_run(failure: Failure) -> String {
+    let json = failure
+        .with_core("this call ran the target".to_owned())
+        .after_run()
+        .to_json();
+    let step = json["next_step"].as_str().unwrap_or_default().to_owned();
+    for again in ["call again", "same tool again", "without session_id"] {
+        assert!(!json.to_string().contains(again), "{again}: {json}");
+    }
+    assert!(step.contains("opi_debug_stop_reason"), "{json}");
+    step
+}
+
+#[test]
+fn a_lost_session_or_hub_after_the_call_ran_the_target_is_attached_first() {
+    for reason in ["unknown_session", "session_detached"] {
+        let json = state_refusal(reason, "fix_request", &json!({}))
+            .after_run()
+            .to_json();
+        assert_eq!(json["action"], "fix_request", "{json}");
+        let step = format!("{ATTACH}, then opi_debug_stop_reason");
+        assert_eq!(json["next_step"], step, "{json}");
+    }
+    let no_hub = Failure::NoHub {
+        endpoint: "wss://127.0.0.1:1".to_owned(),
+        error: "refused".to_owned(),
+    };
+    for (failure, first) in [
+        (state_refusal("made_up", "reattach", &json!({})), ATTACH),
+        (Failure::Stopped(ClientError::Closed), ATTACH),
+        (no_hub, START_AND_ATTACH),
+    ] {
+        let step = step_after_run(failure);
+        assert_eq!(step, format!("{first}, then opi_debug_stop_reason"));
+    }
+}
+
+#[test]
+fn a_held_session_lost_after_the_call_ran_the_target_has_a_step_and_no_note() {
+    let attach = format!("{ATTACH}, then opi_debug_stop_reason");
+    let taken = || {
+        coded_refusal(
+            ErrorCode::NoController,
+            "made_up",
+            "acquire_control",
+            &json!({}),
+        )
+    };
+    for (failure, step) in [
+        (
+            state_refusal("unknown_session", "fix_request", &json!({})),
+            attach.as_str(),
+        ),
+        (
+            state_refusal("session_detached", "fix_request", &json!({})),
+            attach.as_str(),
+        ),
+        (taken(), ACQUIRE_CONTROL),
+    ] {
+        let json = failure
+            .noted(PICK_AGAIN)
+            .with_core("this call ran the target".to_owned())
+            .after_run()
+            .to_json();
+        assert!(json.get("note").is_none(), "{json}");
+        assert_eq!(json["next_step"], step, "{json}");
+    }
+    let json = taken().after_a_drop().after_run().to_json();
+    assert_eq!(json["note"], HELD_BEFORE_A_DROP, "{json}");
+    assert_eq!(json["next_step"], ACQUIRE_CONTROL, "{json}");
+}
+
+#[test]
+fn a_cut_block_search_after_the_call_ran_the_target_reads_on_with_the_block() {
+    let step = step_after_run(searching());
+    let state_read = step.find("opi_debug_stop_reason");
+    assert!(state_read < step.find("opi_rtt_read"), "{step}");
+    assert!(step.contains("control_block"), "{step}");
+}
+
+#[test]
 fn a_tool_read_only_mode_hides_is_a_setup_step_for_a_person() {
     let failure = Failure::ReadOnly("opi_memory_write");
     let json = failure.to_json();
@@ -814,7 +1148,7 @@ fn a_tool_read_only_mode_hides_is_a_setup_step_for_a_person() {
 const ERRORS_GOLDEN: &str = "tests/golden/errors.json";
 
 /// View arms of the error golden
-const VIEW_ARMS: usize = 31;
+const VIEW_ARMS: usize = 36;
 
 /// Most time the one-shot stub hub may take
 const STUB_BOUND: Duration = Duration::from_secs(5);
@@ -868,11 +1202,16 @@ fn entry(failure: &Failure) -> &'static str {
             "client.access.retry_later"
         }
         Failure::Lost => "lost",
+        Failure::ReadLost => "read_lost",
         Failure::Stopped(_) => "stopped",
         Failure::Connect { .. } => "connect",
         Failure::NoHub { .. } => "no_hub",
         Failure::Argument { .. } => "argument",
         Failure::TimedOut { .. } => "timed_out",
+        Failure::Searching { .. } => "searching",
+        Failure::WithCore(..) => "with_core",
+        Failure::EffectUnknown(_) => "effect_unknown",
+        Failure::AfterRun(_) => "after_run",
         Failure::Flash {
             unknown_outcome: None,
             ..
@@ -1033,6 +1372,31 @@ fn sample_receipt() -> Value {
     json!({"target": "t", "checks": ["regions_overlap"], "probe": "p"})
 }
 
+/// Read cut at its end
+fn timed_out() -> Failure {
+    Failure::TimedOut {
+        timeout_ms: 10,
+        floor_ms: 10,
+    }
+}
+
+/// RTT read cut while opi-hub searched RAM for the block
+fn searching() -> Failure {
+    Failure::Searching {
+        timeout_ms: 10,
+        floor_ms: 10,
+    }
+}
+
+/// More than one session to pick from
+fn choice() -> Failure {
+    Failure::Choice {
+        argument: "session_id",
+        message: "more than one session".to_owned(),
+        candidates: vec![json!({"session_id": "sess-1"})],
+    }
+}
+
 /// Samples of the server's own failure arms and the wrappers
 fn own_samples() -> Vec<(&'static str, &'static str, Failure)> {
     let flash = |unknown_outcome: Option<&str>| Failure::Flash {
@@ -1043,6 +1407,11 @@ fn own_samples() -> Vec<(&'static str, &'static str, Failure)> {
     vec![
         ("lost", "connection lost during a change", Failure::Lost),
         (
+            "read_lost",
+            "connection lost during a read",
+            Failure::ReadLost,
+        ),
+        (
             "stopped",
             "Hub stop cut a change",
             Failure::Stopped(ClientError::Closed),
@@ -1052,23 +1421,24 @@ fn own_samples() -> Vec<(&'static str, &'static str, Failure)> {
             "bad argument",
             Failure::argument("data", "not hex"),
         ),
+        ("timed_out", "read timed out", timed_out()),
+        ("searching", "RTT read cut in the RAM search", searching()),
         (
-            "timed_out",
-            "read timed out",
-            Failure::TimedOut {
-                timeout_ms: 10,
-                floor_ms: 10,
-            },
+            "with_core",
+            "refused breakpoint, core state read after it",
+            known().with_core("target halted".to_owned()),
         ),
         (
-            "choice",
-            "more than one session to pick from",
-            Failure::Choice {
-                argument: "session_id",
-                message: "more than one session".to_owned(),
-                candidates: vec![json!({"session_id": "sess-1"})],
-            },
+            "after_run",
+            "opi-hub refusal after this call ran the target",
+            known().after_run(),
         ),
+        (
+            "effect_unknown",
+            "refused breakpoint, the run after it lost",
+            known().effect_unknown(),
+        ),
+        ("choice", "more than one session to pick from", choice()),
         (
             "receipt",
             "receipt that does not match the session",

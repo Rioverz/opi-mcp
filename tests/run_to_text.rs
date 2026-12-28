@@ -7,9 +7,10 @@ use std::time::{Duration, Instant};
 use common::{
     ANSWER_BYTES, BLOCK_B, CRASHES, ElfBench, FILLER, Frames, HOLD_CHANGE, HOLD_LONG, LOCKS,
     LONG_WAIT_MS, Mcp, NEVER, QUIET, READ_END_BOUND, READ_FLOOR_MS, Rig, SHORT_WAIT_MS, TICKS,
-    UNKNOWN, block_a_then_held_unsubscribe, call_until, cancel_in_the_hold, client, commands,
-    count, dead_url, drained, logged_rtt_hub, next_read_on_time_and_no_answer, read_block_a,
-    refused, rtt_rig, scripted_session, send_into_the_hold, unanswered, until_closed,
+    UNKNOWN, block_a_then_held_unsubscribe, call_until, cancel_in_the_hold,
+    cancel_in_the_status_after_the_halt, client, commands, count, dead_url, drained,
+    logged_rtt_hub, next_read_on_time_and_no_answer, read_block_a, refused, rtt_rig,
+    scripted_session, send_into_the_hold, unanswered, until_closed, until_statuses,
 };
 use opi_protocol::ForceApproval;
 use serde_json::{Value, json};
@@ -72,8 +73,11 @@ fn line_number(line: &str) -> Option<u64> {
     line.get(..10)?.parse().ok()
 }
 
+/// State and step of a text tool on a core read as running
+const RUNNING: &str = "target running: opi_rtt_read for more, opi_debug_halt to stop";
+
 fn timed_out_summary(text: &str, timeout_ms: u64) -> String {
-    format!("\"{text}\" not seen after {timeout_ms} ms; target running")
+    format!("\"{text}\" not seen after {timeout_ms} ms; {RUNNING}")
 }
 
 fn no_run_summary(timeout_ms: u64) -> String {
@@ -447,6 +451,17 @@ async fn a_cancel_during_the_halt_sends_nothing_more() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cancel_in_the_status_after_the_halt_ends_the_call_at_once() {
+    let mut rig = rtt_rig(&["rtt-flood"]).await;
+    rig.newest_line().await;
+    let arguments = rig.arguments(FILLER, LONG_WAIT_MS);
+    let tool = "opi_debug_run_to_text";
+    let (frames, session) = (&rig.frames, &rig.session);
+    cancel_in_the_status_after_the_halt(&mut rig.mcp, frames, session, tool, arguments).await;
+    assert!(rig.mcp.close().await.success());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_text_never_printed_times_out_and_leaves_it_running() {
     let mut rig = rtt_rig(&["rtt-flood"]).await;
     let started = Instant::now();
@@ -460,6 +475,31 @@ async fn a_text_never_printed_times_out_and_leaves_it_running() {
     assert_eq!(reply["summary"], timed_out_summary(NEVER, SHORT_WAIT_MS));
     assert!(took < READ_END_BOUND, "{took:?}");
     assert_eq!(commands(&rig.log, "halt"), 0);
+    assert!(rig.mcp.close().await.success());
+}
+
+/// With no text to answer with, the error names the run and the lost read
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_lost_after_the_run_with_no_text_says_that_the_target_ran() {
+    let mut rig = rtt_rig(&["rtt"]).await;
+    rig.halt().await;
+    rig.frames.hold_once("debug.run", &rig.session, QUIET);
+    let mark = rig.frames.mark();
+    let id = rig
+        .mcp
+        .send_call("opi_debug_run_to_text", rig.arguments(NEVER, LONG_WAIT_MS))
+        .await;
+    rig.frames.until_sent(mark, "debug.run").await;
+    rig.frames.lose_a_read(&rig.session);
+    let result = rig.mcp.call_answer(id, "opi_debug_run_to_text").await;
+    assert!(result.is_error(), "{}", result.0);
+    let text = result.text();
+    assert!(text.contains(common::READ_LOST), "{text}");
+    assert!(text.contains("this call ran the target"), "{text}");
+    let error = result.json();
+    assert_eq!(error["action"], "check_target", "{error}");
+    let step = error["next_step"].to_string();
+    assert!(step.contains("opi_debug_stop_reason"), "{step}");
     assert!(rig.mcp.close().await.success());
 }
 
@@ -491,6 +531,103 @@ async fn a_fault_before_the_text_answers_with_the_stop() {
     stops_first("fault").await;
 }
 
+/// Stop with its reason and the text read before it, the pc read refused
+fn assert_stop_without_pc(reply: &Value) {
+    assert_eq!(reply["halted"], true, "{reply}");
+    assert_eq!(reply["stop_reason"], "breakpoint", "{reply}");
+    assert_ne!(reply["text"], "", "{reply}");
+    assert!(reply["ended_by"].is_string(), "{reply}");
+    assert!(reply["summary"].is_string(), "{reply}");
+    for absent in ["pc", "halt_ms"] {
+        assert!(reply.get(absent).is_none(), "{absent}: {reply}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_pc_read_after_the_stop_keeps_the_text() {
+    let mut rig = rtt_rig(&["rtt-flood", "--self-halt", "breakpoint"]).await;
+    rig.frames.refuse_a_pc_read(&rig.session);
+    let reply = rig
+        .mcp
+        .ok("opi_debug_run_to_text", rig.arguments(NEVER, LONG_WAIT_MS))
+        .await;
+    assert_eq!(reply["found"], false, "{reply}");
+    assert_stop_without_pc(&reply);
+    assert!(rig.mcp.close().await.success());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_pc_read_after_a_match_in_the_last_lines_keeps_the_match() {
+    let mut rig = rtt_rig(&["rtt-flood", "--self-halt", "breakpoint"]).await;
+    let passed = needle(rig.newest_line().await);
+    // The first status is of the start, the second one sees the stop
+    rig.frames
+        .hold_after("session.status", &rig.session, 1, QUIET);
+    let mark = rig.frames.mark();
+    let id = rig
+        .mcp
+        .send_call(
+            "opi_debug_run_to_text",
+            rig.arguments(&passed, LONG_WAIT_MS),
+        )
+        .await;
+    rig.frames.until_sent_times(mark, "session.status", 2).await;
+    // Only the read after the stop is asked for the oldest text, which
+    // holds the line
+    rig.frames
+        .rewrite_on("rtt.read", &rig.session, "from", json!("oldest"));
+    rig.frames.refuse_a_pc_read(&rig.session);
+    let result = rig.mcp.call_answer(id, "opi_debug_run_to_text").await;
+    let reply = result.json();
+    assert!(!result.is_error(), "{reply}");
+    assert_eq!(reply["found"], true, "{reply}");
+    assert_stop_without_pc(&reply);
+    assert_eq!(count(&rig.frames.since(mark), "debug.halt"), 0);
+    assert!(rig.mcp.close().await.success());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_pc_read_after_the_halt_of_a_match_fails_with_the_match() {
+    let mut rig = rtt_rig(&["rtt-flood"]).await;
+    let wanted = needle(rig.newest_line().await + AHEAD_LINES);
+    rig.frames.refuse_a_pc_read(&rig.session);
+    let result = rig
+        .mcp
+        .call(
+            "opi_debug_run_to_text",
+            rig.arguments(&wanted, LONG_WAIT_MS),
+        )
+        .await;
+    let error = result.json();
+    assert!(result.is_error(), "{error}");
+    assert_eq!(error["found"], true, "{error}");
+    assert!(error["text"].as_str().unwrap().contains(&wanted), "{error}");
+    assert!(error["halt_ms"].is_u64(), "{error}");
+    assert!(rig.mcp.close().await.success());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_pc_read_after_the_stop_with_no_text_says_that_the_target_ran() {
+    let mut rig = rtt_rig(&["rtt", "--self-halt", "breakpoint"]).await;
+    drained(&mut rig.mcp, &rig.session).await;
+    rig.frames.refuse_a_pc_read(&rig.session);
+    let result = rig
+        .mcp
+        .call("opi_debug_run_to_text", rig.arguments(NEVER, LONG_WAIT_MS))
+        .await;
+    assert!(result.is_error(), "{}", result.0);
+    let error = result.json();
+    assert!(error.get("text").is_none(), "{error}");
+    assert!(
+        result.text().contains("this call ran the target"),
+        "{error}"
+    );
+    assert_eq!(error["action"], "check_target", "{error}");
+    let step = error["next_step"].as_str().unwrap();
+    assert!(step.contains("opi_debug_stop_reason"), "{step}");
+    assert!(rig.mcp.close().await.success());
+}
+
 /// Nothing read or changed after the mark, at relay and worker
 fn assert_untouched(frames: &Frames, mark: usize, log: &std::path::Path) {
     let sent = frames.since(mark);
@@ -515,7 +652,11 @@ async fn a_locked_up_start_reads_and_changes_nothing() {
         )
         .await;
     assert_eq!(reply["found"], false, "{reply}");
-    assert_eq!(reply["summary"], "locked up: opi_debug_reset restarts it");
+    assert_eq!(
+        reply["summary"],
+        "locked up: opi_debug_halt, then opi_debug_stack_trace; \
+         if it has no frames, opi_debug_stop_reason with registers true"
+    );
     assert_untouched(&frames, mark, &bench.log);
     // Only the run of opi_debug_run
     assert_eq!(commands(&bench.log, "run"), 1);
@@ -538,12 +679,47 @@ async fn a_detached_start_reads_and_changes_nothing() {
     assert_eq!(reply["found"], false, "{reply}");
     assert_eq!(
         reply["summary"],
-        "detached (worker_start_failed): attach again with opi_session_attach"
+        "detached (worker_start_failed): opi_session_attach"
     );
     assert_untouched(&frames, mark, &bench.log);
     assert_eq!(commands(&bench.log, "run"), 0);
     opener.close().await;
     assert!(bench.mcp.close().await.success());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_match_in_the_start_read_of_a_halted_start_sends_no_halt_and_reads_the_state() {
+    let mut rig = rtt_rig(&["rtt"]).await;
+    drained(&mut rig.mcp, &rig.session).await;
+    rig.halt().await;
+    // The start read asks for the newest text; asked for the oldest, the
+    // hub answers it with the text from before the halt
+    rig.frames
+        .rewrite_on("rtt.read", &rig.session, "from", json!("oldest"));
+    let mark = rig.frames.mark();
+    let reply = rig
+        .mcp
+        .ok(
+            "opi_debug_run_to_text",
+            rig.arguments("tick 1", LONG_WAIT_MS),
+        )
+        .await;
+    assert_eq!(reply["found"], true, "{reply}");
+    assert_eq!(reply["text"], TICKS, "{reply}");
+    assert!(reply.get("halt_ms").is_none(), "{reply}");
+    assert_eq!(
+        reply["summary"],
+        "\"tick 1\" seen; target halted: opi_debug_stop_reason says why"
+    );
+    // The state at the start, the one read, the state for the answer
+    assert_eq!(
+        rig.frames.since(mark),
+        ["session.status", "rtt.read", "session.status"]
+    );
+    assert_eq!(commands(&rig.log, "run"), 0);
+    // Only the halt before the call
+    assert_eq!(commands(&rig.log, "halt"), 1);
+    assert!(rig.mcp.close().await.success());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -751,11 +927,76 @@ async fn a_busy_reader_runs_nothing() {
     assert_eq!(reply["halted"], true, "{reply}");
     assert_eq!(
         reply["summary"],
-        "\"ready\" not seen: channel 0 was read by another call for 500 ms; nothing was run, \
-         the target is halted"
+        "\"ready\" not seen: channel 0 was read by another call for 500 ms; nothing was run; \
+         target halted; call again when that read has ended"
     );
     assert_eq!(count(&rig.frames.since(mark), "debug.run"), 0);
     assert_eq!(commands(&rig.log, "run"), 0);
+    rig.mcp.call_answer(holding, "opi_rtt_read").await;
+    assert!(rig.mcp.close().await.success());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_core_that_stopped_behind_a_busy_reader_is_not_called_running() {
+    let mut rig = rtt_rig(&["rtt"]).await;
+    drained(&mut rig.mcp, &rig.session).await;
+    let holding = rig
+        .mcp
+        .send_call(
+            "opi_rtt_read",
+            json!({"session_id": rig.session, "timeout_ms": 3000}),
+        )
+        .await;
+    tokio::time::sleep(QUIET).await;
+    let mark = rig.frames.mark();
+    let arguments = rig.arguments(NEVER, SHORT_WAIT_MS);
+    let call = rig.mcp.send_call("opi_debug_run_to_text", arguments).await;
+    // The start status says running, the one for the answer halted
+    until_statuses(&rig.frames, mark, 1).await;
+    tokio::time::sleep(Duration::from_millis(SHORT_WAIT_MS / 2)).await;
+    rig.frames.answer_with(
+        "session.status",
+        &rig.session,
+        Value::Null,
+        "run_state",
+        json!("halted"),
+    );
+    let reply = rig.mcp.call_answer(call, "opi_debug_run_to_text").await;
+    assert!(!reply.is_error(), "{}", reply.0);
+    let reply = reply.json();
+    assert_eq!(reply["halted"], true, "{reply}");
+    assert_eq!(
+        reply["summary"],
+        format!(
+            "\"{NEVER}\" not seen: channel 0 was read by another call for {SHORT_WAIT_MS} ms; \
+             nothing was run; target halted; call again when that read has ended"
+        )
+    );
+    rig.mcp.call_answer(holding, "opi_rtt_read").await;
+    assert!(rig.mcp.close().await.success());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_busy_reader_and_a_held_status_leave_the_state_unknown() {
+    let mut rig = rtt_rig(&["rtt"]).await;
+    drained(&mut rig.mcp, &rig.session).await;
+    let read = json!({"session_id": rig.session, "timeout_ms": 3000});
+    let holding = rig.mcp.send_call("opi_rtt_read", read).await;
+    tokio::time::sleep(QUIET).await;
+    // The start status passes, the one for the answer is held
+    rig.frames
+        .hold_after("session.status", &rig.session, 1, common::HOLD_LONG);
+    let arguments = rig.arguments(NEVER, SHORT_WAIT_MS);
+    let reply = rig.mcp.ok("opi_debug_run_to_text", arguments).await;
+    assert_eq!(reply.get("halted"), Some(&Value::Null), "{reply}");
+    assert_eq!(
+        reply["summary"],
+        format!(
+            "\"{NEVER}\" not seen: channel 0 was read by another call for {SHORT_WAIT_MS} ms; \
+             nothing was run; target state not known; call again when that read has ended"
+        )
+    );
+    rig.frames.release();
     rig.mcp.call_answer(holding, "opi_rtt_read").await;
     assert!(rig.mcp.close().await.success());
 }
@@ -765,7 +1006,12 @@ async fn held_ends_on_time(method: &str, skip: usize) {
     let mut rig = rtt_rig(&["rtt-flood"]).await;
     rig.newest_line().await;
     let arguments = rig.arguments(NEVER, SHORT_WAIT_MS);
-    let summary = timed_out_summary(NEVER, SHORT_WAIT_MS);
+    let state = if method == "session.status" {
+        common::STATE_NOT_KNOWN
+    } else {
+        RUNNING
+    };
+    let summary = format!("\"{NEVER}\" not seen after {SHORT_WAIT_MS} ms; {state}");
     common::held_ends_on_time(
         rig,
         method,
@@ -795,6 +1041,7 @@ async fn a_held_run_is_waited_for_not_cut() {
     rig.newest_line().await;
     rig.halt().await;
     rig.frames.hold("debug.run", &rig.session, HOLD_CHANGE);
+    let mark = rig.frames.mark();
     let started = Instant::now();
     let reply = rig
         .mcp
@@ -804,6 +1051,13 @@ async fn a_held_run_is_waited_for_not_cut() {
     assert_eq!(reply["found"], false, "{reply}");
     assert!(took >= HOLD_CHANGE, "{took:?}");
     assert_eq!(commands(&rig.log, "run"), 1);
+    // The wait on the run is not in the timeout, so a read follows it
+    let sent = rig.frames.since(mark);
+    let run = sent
+        .iter()
+        .position(|method| method == "debug.run")
+        .unwrap();
+    assert!(count(&sent[run..], "rtt.read") >= 1, "{sent:?}");
     assert!(rig.mcp.close().await.success());
 }
 

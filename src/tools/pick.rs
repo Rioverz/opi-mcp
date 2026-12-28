@@ -1,6 +1,7 @@
 //! Session pick for calls that name none, else refusal with choices
 
 use std::sync::Mutex;
+use std::time::Duration;
 
 use opi_client::ClientError;
 use opi_protocol::{
@@ -8,6 +9,7 @@ use opi_protocol::{
 };
 use schemars::{Schema, SchemaGenerator, json_schema};
 use serde_json::{Value, json};
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use super::poll::{Poll, heard, locked};
@@ -47,6 +49,8 @@ pub(super) struct Pick<'a> {
     read: Mutex<Option<SessionId>>,
     // Refusal when no session is open, None for a pick that attaches
     none_open: Option<&'static str>,
+    // Time an attach of this pick took, no window cuts it
+    attach_took: Mutex<Duration>,
 }
 
 impl Pick<'_> {
@@ -73,6 +77,7 @@ impl Pick<'_> {
             guard: Mutex::new(None),
             read: Mutex::new(None),
             none_open: None,
+            attach_took: Mutex::new(Duration::ZERO),
         }
     }
 
@@ -137,6 +142,17 @@ impl Pick<'_> {
     ) -> Result<Option<SessionId>, Failure> {
         let picked = self.pick(named, Some(poll)).await?;
         Ok(self.resolved(picked))
+    }
+
+    /// Pick as above, an attach it starts moves the ends of the poll
+    pub(super) async fn session_before_a_read(
+        &self,
+        named: Option<SessionId>,
+        poll: &Poll<'_>,
+    ) -> Result<Option<SessionId>, Failure> {
+        let picked = self.session_in(named, poll).await?;
+        poll.move_by(*locked(&self.attach_took));
+        Ok(picked)
     }
 
     async fn pick(
@@ -249,6 +265,7 @@ impl Pick<'_> {
     /// A change holds the session, a read only watches it
     async fn attach(&self, probe: String) -> Result<Option<SessionId>, Failure> {
         let change = self.change;
+        let start = Instant::now();
         let attached = self
             .hub
             .send_change(self.cancel, |client| async move {
@@ -261,6 +278,7 @@ impl Pick<'_> {
             })
             .await
             .map_err(no_target_named)?;
+        *locked(&self.attach_took) = start.elapsed();
         let Some(attached) = attached else {
             return Ok(None);
         };

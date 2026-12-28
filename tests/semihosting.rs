@@ -592,6 +592,22 @@ async fn after_a_dropped_link_the_next_read_goes_on_where_the_last_ended() {
     assert!(rig.mcp.close().await.success());
 }
 
+/// A read changes nothing, so its loss asks for no look at the target
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_lost_read_is_read_again_from_the_same_place() {
+    let mut rig = console().await;
+    let session = rig.session.clone();
+    let out = read(&mut rig.mcp, &session, &next_read()).await;
+    assert_eq!(out["next"], STDOUT_END, "{out}");
+    rig.frames.drop_on(READ, &session);
+    let error = failure(&mut rig.mcp, args(&session, &next_read())).await;
+    assert_eq!(error["message"], common::READ_LOST, "{error}");
+    assert_eq!(error["action"], "retry_later", "{error}");
+    let err = read(&mut rig.mcp, &session, &next_read()).await;
+    assert_eq!(err["text"], STDERR, "{err}");
+    assert!(rig.mcp.close().await.success());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_read_only_server_reads_a_session_another_client_controls() {
     let (hub, frames, mut mcp) = held_bench_with(&CONSOLE, |url| {

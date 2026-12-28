@@ -27,10 +27,11 @@ detached session or a run state this build does not know returns `halted` false;
 error. The longest wait, 60,000 ms, is a chosen bound. Every status read ends by `timeout_ms`, but gets at
 least 1 s from when the hub connection is up, so a short wait still hears a working hub. The reads and
 waits of the session pick of a call with no `session_id` are in that window, and one not ended by then
-answers the timeout error. A call with no connection connects first, for at most 2 s plus that read window.
+answers the timeout error. A call with no connection connects first, outside that window: up to 5 s for
+TCP, 2 s for TLS and the upgrade on each of at most two tries, up to 22 s for the hub's first answer, then up to
+22 s each for the status and the subscribe.
 A read still unanswered then is dropped, not completed: with a status in hand the call returns `halted`
-false and that status; with none it returns an error that names `timeout_ms` and says nothing was
-changed. With a `timeout_ms` of 1000 or more, the last status is read at most one poll before the end, so
+false and that status; with none it returns an error that names `timeout_ms`. With a `timeout_ms` of 1000 or more, the last status is read at most one poll before the end, so
 a halt in the last 100 ms can read as a timeout.
 
 ## opi_debug_stop_reason
@@ -43,9 +44,9 @@ main+0x14`. With `elf` (the ELF you flashed) it adds `function`, the function sy
 as startup handler aliases do, `function` is the first by name and `aliases` lists the others. With
 `registers` true it adds `registers`, every core register the hub lists, name to 0x hex, leaving out
 those the core cannot read. Any other run state reads no register: `halted` is false and `summary`
-names the next step (`opi_debug_halt` when running, `opi_session_attach` when detached, `opi_debug_reset` when
-locked up, call again when recovering), or the run state when opi-mcp knows no step for it. The ELF is
-read and checked before anything is sent to the hub.
+names the state and the next step (`opi_debug_halt` when running, `opi_session_attach` when detached, call again when
+recovering). When locked up the step is `opi_debug_halt`, then `opi_debug_stack_trace`; if that has no frames, call
+this tool with `registers` true. The ELF is read and checked before anything is sent to the hub.
 
 ## opi_debug_stack_trace
 
@@ -113,15 +114,35 @@ counter that wraps past its width is not handled. It works in three phases:
   hit; a halt for another reason ends the call.
 
 It returns `met`, `overshot`, `hits`, `word` (the last value read, in hex at the width), `halted`
-and the last `status`. A timeout returns `met` false and leaves the core as it was. Its status and word
+and the last `status`. A timeout returns `met` false; the core can be running or halted then, `halted` says which it was at the last read. Its status and word
 reads end as `opi_debug_wait_halt`'s do (by `timeout_ms`, at least 1 s). A start status still unanswered then
-is the same timeout error. A later dropped read returns `met` false with the last status and word read;
-that status can be from before a run or halt the call had just sent, so `halted` can be stale either way
-(`opi_debug_stop_reason` reads it again). A run, halt or breakpoint change is never dropped, so the call can end
+is the same timeout error. A later dropped read returns `met` false with the last word read, and the call reads
+the status once more for its answer, after it cleared its breakpoint; that read gets 1 s of its own. When it
+fails, `status` and `halted` are null: the state is not known (`opi_debug_stop_reason` reads it again). A run, halt or
+breakpoint change is never dropped, so the call can end
 up to two hub call time limits after the end of its reads (`timeout_ms`, at least 1 s). The breakpoint
 the fine phase set is cleared when the call ends, also one the agent had set at that address before;
 after a hub failure while the connection is up, one clear is tried; it is left when the call is
-cancelled or the hub connection is lost (`opi_breakpoint_clear` removes it). The 100 ms poll, also used by `opi_debug_run_to` and `opi_debug_run_to_text`, is the
+cancelled or the hub connection is lost (`opi_breakpoint_clear` removes it). When opi-hub refuses the
+breakpoint, a core that was running before the call halted it is run again, unless that halt found it at a breakpoint;
+any other is left halted. The error's
+`message` then says what one more status read shows (`target halted`, `target running`, or `target state not known`
+when that read fails), after `this call ran the target` when it had run a halted one; its `next_step` is the one of the refusal, unless a read of the target must come first.
+When the connection is lost or the effect of the refused change is not known, nothing more is sent. An error
+after the call ran or halted the core says the state it read then, or that it is not known; that read can add up
+to 1 s.
+When the call halts the target and finds it stopped at a breakpoint, it goes on: a breakpoint, including a BKPT
+instruction in the firmware (as asserts and panic handlers use), hit in that short gap is run past, and with
+semihosting on, a semihosting call is answered when the call runs the target, except an exit the hub has not
+served yet: the call runs past it and no `semihosting_exit` is reported. Once the call has run the target from
+there, its answer or error says `the call's halt found the target at a breakpoint or a semihosting call and ran it on`.
+When the breakpoint is refused there, nothing is run, and the error names that stop. Any other stop ends the call
+there, and the answer says whether the call had run the target, unless a later read fails. `summary` is only in the
+answers that say one of these. It tells what that halt found and what the call did; `halted` and `status` are the
+last read, and null when it failed.
+The status read after that halt gets at least 1 s from the halt. When it fails, the call ends with an
+error, nothing is set or run, and the next change waits for a read of the target's state.
+The 100 ms poll, also used by `opi_debug_run_to` and `opi_debug_run_to_text`, is the
 same value as the hub's poll; it is not measured in opi-mcp. The coarse phase's least lead
 of 200 ms is a chosen value. When the lead was always 200 ms, it was checked on one ST-LINK board (3 runs,
 no overshoot). The longer lead of a slow link has not been checked on a board.
@@ -140,12 +161,16 @@ address before. A core already halted at the address goes round once. A halt ret
 is the address) and the `opi_debug_stop_reason` fields for it, with `function` and `offset` when `elf` is
 given. An odd address counts as reached at the even pc below it (an Arm Thumb address, as `nm`
 prints it). A timeout returns `halted` false, `reached` false and a `summary` naming the next step; the
-target keeps running. When `timeout_ms` ends before the run, nothing is run and the target is left halted; the call halts a running
-target first.
+target was running at the last read. It can reach the breakpoint just before that is cleared, so read the state
+before you resume it. When a status read after the run is cut, the call reads the status once more after the
+clear, with 1 s of its own; if that fails too, `halted` is null: the state is not known. When `timeout_ms`
+ends before the run, nothing is run and the target is left halted; the call halts a running target first.
 Its status reads end as `opi_debug_wait_halt`'s do; a set, run, halt or clear is never dropped. After a hub
 failure while the connection is up, one clear is tried; a clear the hub refuses at the end adds
 `breakpoint at <address> may remain: opi_breakpoint_clear` to the summary; the breakpoint is left when the
-call is cancelled or the hub connection is lost.
+call is cancelled or the hub connection is lost. A refused breakpoint is handled as in
+[opi_debug_run_until](#opi_debug_run_until): a core that was running is run again, unless the call's halt found it
+at a breakpoint, and the `message` says the state read after it. A stop that the call's own halt finds is handled as there too; the answer has it in `summary`.
 
 ## See also
 

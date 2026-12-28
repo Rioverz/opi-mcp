@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use opi_protocol::{RttFrom, RttFromWord, RttStopped};
+use opi_protocol::{RttStopped, SessionStatus};
 use rmcp::model::JsonObject;
 use schemars::JsonSchema;
 use serde::Deserialize;
@@ -13,11 +13,11 @@ use tokio_util::sync::CancellationToken;
 
 use super::address::Address;
 use super::pick::Pick;
-use super::poll::{Poll, cancelled, millis};
-use super::reader::{self, Epoch, Opened};
+use super::poll::{Poll, cancelled, millis, status_now};
+use super::reader::{self, Epoch, Opened, RttReading};
 use super::rtt::{
-    self, Call, Floor, Gathered, READ_WAIT, check_idle, check_max_bytes, default_read_bytes,
-    idle_schema, max_bytes_schema,
+    self, Call, Floor, Gathered, READ_WAIT, ReadFrom, check_idle, check_max_bytes,
+    default_read_bytes, idle_schema, max_bytes_schema,
 };
 use super::run_to_text::{RunToText, Search, TEXT_WAIT, check_text, text_schema};
 use super::{
@@ -29,6 +29,7 @@ use crate::failure::Failure;
 use crate::hub::Hub;
 use crate::progress::Progress;
 use crate::reads::ReadFolders;
+use crate::state::state_step;
 
 /// Summary end when text was found and the core runs on
 const HALT_HINT: &str = "; halt: true stops the core on the match";
@@ -139,7 +140,8 @@ pub(super) async fn flash_and_run(
     let Some(poll) = Poll::connected(hub, wait, cancel).await? else {
         return Ok(cancelled());
     };
-    let Some(session_id) = pick.session_in(flash.session_id, &poll).await? else {
+    let picked = pick.session_before_a_read(flash.session_id, &poll).await?;
+    let Some(session_id) = picked else {
         return Ok(cancelled());
     };
     // Before the reader opens, so a refused receipt opens nothing
@@ -161,22 +163,16 @@ pub(super) async fn flash_and_run(
         Opened::Cut => unreachable!("no block is named here, so there is no change to cut"),
         Opened::Cancelled => return Ok(cancelled()),
     };
-    // With no epoch now the first read after the flash subscribes anew,
-    // and the epoch it answers is the first one taken
-    let epoch_end = Instant::now() + READ_FLOOR;
-    let floor = match reading.epoch_until(control_block, epoch_end, cancel).await {
-        Epoch::Now(epoch) => Floor::Epoch(epoch.saturating_add(1)),
-        Epoch::Unknown => Floor::Subscribed,
-        Epoch::Cancelled => {
-            reading.end(hub).await;
-            return Ok(cancelled());
-        }
+    let flashed = match ready(hub, &mut reading, control_block, cancel).await {
+        Ok(Some(floor)) => program(
+            hub, allowed, session_id, &flash, image, &guarded, cancel, progress,
+        )
+        .await
+        .map(|flashed| flashed.map(|flashed| (floor, flashed))),
+        Ok(None) => Ok(None),
+        Err(failure) => Err(failure),
     };
-    let flashed = match program(
-        hub, allowed, session_id, &flash, image, &guarded, cancel, progress,
-    )
-    .await
-    {
+    let (floor, flashed) = match flashed {
         Ok(Some(flashed)) => flashed,
         Ok(None) => {
             reading.end(hub).await;
@@ -187,16 +183,23 @@ pub(super) async fn flash_and_run(
             return Err(failure);
         }
     };
+    reading.keep_floor(floor);
     reading.name_block(control_block).await;
     let halt = args.halt.unwrap_or(false);
     let Some(text) = args.text else {
         progress.waiting(READ_WAIT, millis(wait));
         let call = Call::after_flash(session_id, args.channel, args.max_bytes, args.idle_ms, wait);
-        let gathered =
-            rtt::gather_from(hub, &mut reading, &call, reader.last(), floor, cancel).await;
+        let gathered = rtt::gather_from(hub, &mut reading, &call, reader.last(), cancel).await;
         reading.end(hub).await;
         return match gathered {
-            Ok(Some(gathered)) => Ok(read_reply(flashed, gathered)),
+            // A lost connection is not made again for the state
+            Ok(Some(gathered)) if gathered.ended_by.is_some() => {
+                Ok(read_reply(flashed, gathered, None))
+            }
+            Ok(Some(gathered)) => match status_now(hub, &poll, session_id).await {
+                Ok(status) => Ok(read_reply(flashed, gathered, status.as_ref())),
+                Err(_) => Ok(cancelled()),
+            },
             Ok(None) => Ok(cancelled()),
             Err(failure) => Err(failure.after_flash(flashed)),
         };
@@ -212,19 +215,39 @@ pub(super) async fn flash_and_run(
         args.timeout_ms,
         cancel,
     )
-    .with_halt(halt);
+    .with_halt(halt)
+    .with_running_hint(if halt { "" } else { HALT_HINT });
     let mut search = Search::new(text, args.max_bytes);
-    let first = match reader.last() {
-        Some(last) => RttFrom::Offset(last.next),
-        None => RttFrom::Word(RttFromWord::Oldest),
-    };
+    let (first, _) = ReadFrom::default().first(reader.last().map(|last| last.next));
     let end = call
         .wait_running(&mut reading, &mut search, first, floor)
         .await;
     match call.finish(&reader, reading, &search, end, false).await {
-        Ok(answer) => Ok(text_reply(flashed, answer, halt)),
+        Ok(answer) => Ok(text_reply(flashed, answer)),
         Err(failure) => Err(failure.after_flash(flashed)),
     }
+}
+
+/// Connect the reader before the flash, None once cancelled
+///
+///   return: floor of the text after the flash
+/// A failure here flashes nothing
+async fn ready(
+    hub: &Hub,
+    reading: &mut RttReading<'_>,
+    control_block: Option<u64>,
+    cancel: &CancellationToken,
+) -> Result<Option<Floor>, Failure> {
+    // With no epoch now the first read after the flash subscribes anew,
+    // and the epoch it answers is the first one taken
+    let epoch_end = Instant::now() + READ_FLOOR;
+    let floor = match reading.epoch_until(control_block, epoch_end, cancel).await {
+        Epoch::Now(epoch) => Floor::Epoch(epoch.saturating_add(1)),
+        Epoch::Unknown => Floor::Subscribed,
+        Epoch::Cancelled => return Ok(None),
+    };
+    let connected = reading.connect(hub, cancel).await?;
+    Ok(connected.map(|_| floor))
 }
 
 /// Answer when another call held the reader, nothing flashed
@@ -237,24 +260,22 @@ fn busy(channel: u32) -> Value {
 }
 
 /// Answer of a read with no text, with flash, read and skipped bytes
-fn read_reply(flashed: Value, mut gathered: Gathered) -> Value {
+///
+///   status: read after the text, None when that read failed
+fn read_reply(flashed: Value, mut gathered: Gathered, status: Option<&SessionStatus>) -> Value {
     gathered.stopped.get_or_insert(RttStopped::Timeout.into());
     let skipped = gathered.skipped;
     let Value::Object(mut reply) = json(gathered) else {
         return Value::Null;
     };
     reply.insert("skipped".into(), Value::from(skipped));
-    let summary = format!(
-        "{}; target running: opi_rtt_read from next for more",
-        flashed_summary(&flashed)
-    );
+    let state = state_step(status.map(|status| &status.run_state), true);
+    let summary = format!("{}; {state}", flashed_summary(&flashed));
     with_flash(reply, flashed, summary)
 }
 
 /// Answer of a text wait with the flash
-///
-/// Halt named when the text was seen and the core runs on
-fn text_reply(flashed: Value, answer: Value, halt: bool) -> Value {
+fn text_reply(flashed: Value, answer: Value) -> Value {
     let Value::Object(reply) = answer else {
         // A cancel answers alone
         return answer;
@@ -262,12 +283,7 @@ fn text_reply(flashed: Value, answer: Value, halt: bool) -> Value {
     let Some(waited) = reply.get("summary").and_then(Value::as_str) else {
         return Value::Object(reply);
     };
-    let running =
-        reply.get("found") == Some(&Value::Bool(true)) && !reply.contains_key("stop_reason");
-    let mut summary = format!("{}; {waited}", flashed_summary(&flashed));
-    if running && !halt {
-        summary.push_str(HALT_HINT);
-    }
+    let summary = format!("{}; {waited}", flashed_summary(&flashed));
     with_flash(reply, flashed, summary)
 }
 

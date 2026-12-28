@@ -41,6 +41,17 @@
     "target_state_uncertain": false,
     "text": "string"
   },
+  "after_run": {
+    "action": "acquire_control",
+    "case": "opi-hub refusal after this call ran the target",
+    "code": -32012,
+    "data": "object",
+    "message": "string",
+    "next_step": "string",
+    "origin": "hub",
+    "reason": "no_controller",
+    "target_state_uncertain": false
+  },
   "argument": {
     "action": "fix_request",
     "argument": "string",
@@ -199,6 +210,17 @@
     "reason": null,
     "target_state_uncertain": false
   },
+  "effect_unknown": {
+    "action": "acquire_control",
+    "case": "refused breakpoint, the run after it lost",
+    "code": -32012,
+    "data": "object",
+    "message": "string",
+    "next_step": "string",
+    "origin": "hub",
+    "reason": "no_controller",
+    "target_state_uncertain": true
+  },
   "flash.readback": {
     "action": "check_target",
     "case": "flash readback differs",
@@ -257,6 +279,15 @@
     "reason": null,
     "target_state_uncertain": true
   },
+  "read_lost": {
+    "action": "retry_later",
+    "case": "connection lost during a read",
+    "message": "string",
+    "next_step": "string",
+    "origin": null,
+    "reason": null,
+    "target_state_uncertain": false
+  },
   "read_only": {
     "action": "fix_setup",
     "case": "tool hidden by read-only mode",
@@ -285,6 +316,16 @@
     "reason": null,
     "target_state_uncertain": false
   },
+  "searching": {
+    "action": "retry_later",
+    "case": "RTT read cut in the RAM search",
+    "message": "string",
+    "note": "string",
+    "origin": null,
+    "reason": null,
+    "target_state_uncertain": false,
+    "timeout_ms": "number"
+  },
   "stopped": {
     "action": "check_target",
     "case": "Hub stop cut a change",
@@ -311,6 +352,17 @@
     "note": "string",
     "origin": null,
     "reason": null,
+    "target_state_uncertain": false
+  },
+  "with_core": {
+    "action": "acquire_control",
+    "case": "refused breakpoint, core state read after it",
+    "code": -32012,
+    "data": "object",
+    "message": "string",
+    "next_step": "string",
+    "origin": "hub",
+    "reason": "no_controller",
     "target_state_uncertain": false
   }
 }

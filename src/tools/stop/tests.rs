@@ -13,24 +13,26 @@ fn each_state_but_halted_names_its_next_step() {
         (
             "running",
             Value::Null,
-            "running: call opi_debug_halt, or opi_debug_wait_halt after a breakpoint",
+            "running: opi_debug_halt, then opi_debug_stop_reason; \
+             or opi_debug_wait_halt if a breakpoint is set",
         ),
         (
             "detached",
             json!("worker_start_failed"),
-            "detached (worker_start_failed): attach again with opi_session_attach",
+            "detached (worker_start_failed): opi_session_attach",
         ),
-        (
-            "detached",
-            Value::Null,
-            "detached: attach again with opi_session_attach",
-        ),
+        ("detached", Value::Null, "detached: opi_session_attach"),
         (
             "locked_up",
             Value::Null,
-            "locked up: opi_debug_reset restarts it",
+            "locked up: opi_debug_halt, then opi_debug_stack_trace; \
+             if it has no frames, opi_debug_stop_reason with registers true",
         ),
-        ("recovering", Value::Null, "recovering: call again shortly"),
+        (
+            "recovering",
+            Value::Null,
+            "recovering: opi_debug_stop_reason shortly",
+        ),
         ("sleeping", Value::Null, "state sleeping: no stop info"),
     ] {
         let status = status(state, &reason);
