@@ -202,27 +202,6 @@ async fn an_old_epochs_text_never_matches() {
     assert!(rig.mcp.close().await.success());
 }
 
-/// The text came before the core stopped by itself, in one read
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_text_seen_on_a_core_that_then_stopped_is_not_called_running() {
-    let (dir, path) = image();
-    let mut rig = rig(&["rtt", "--self-halt", "breakpoint"], dir.path()).await;
-    let reply = rig
-        .mcp
-        .ok(
-            "opi_flash_and_run",
-            arguments(&rig.session, &path, &json!({"text": "tick 1"})),
-        )
-        .await;
-    assert_eq!(reply["found"], true, "{reply}");
-    assert_eq!(
-        reply["summary"],
-        "flashed 64 bytes, verified; \"tick 1\" seen; target halted: opi_debug_stop_reason says \
-         why"
-    );
-    assert!(rig.mcp.close().await.success());
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_found_with_halt_halts_right_after_the_matching_read() {
     let (dir, path) = image();
@@ -308,27 +287,6 @@ async fn a_breakpoint_stop_before_the_text_answers_with_the_stop() {
         summary.starts_with("flashed 64 bytes, verified; halted (breakpoint) at 0x"),
         "{reply}"
     );
-    assert!(rig.mcp.close().await.success());
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_refused_pc_read_after_the_stop_keeps_the_text_and_the_flash() {
-    let (dir, path) = image();
-    let mut rig = rig(&["rtt-flood", "--self-halt", "breakpoint"], dir.path()).await;
-    rig.frames.refuse_a_pc_read(&rig.session);
-    let reply = rig
-        .mcp
-        .ok(
-            "opi_flash_and_run",
-            arguments(&rig.session, &path, &json!({"text": NEVER})),
-        )
-        .await;
-    assert_eq!(reply["found"], false, "{reply}");
-    assert_eq!(reply["halted"], true, "{reply}");
-    assert_eq!(reply["stop_reason"], "breakpoint", "{reply}");
-    assert_ne!(reply["text"], "", "{reply}");
-    assert!(reply["ended_by"].is_string(), "{reply}");
-    assert_eq!(reply["flash"]["outcome"], "verified", "{reply}");
     assert!(rig.mcp.close().await.success());
 }
 

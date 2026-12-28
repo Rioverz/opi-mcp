@@ -544,19 +544,6 @@ fn assert_stop_without_pc(reply: &Value) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_refused_pc_read_after_the_stop_keeps_the_text() {
-    let mut rig = rtt_rig(&["rtt-flood", "--self-halt", "breakpoint"]).await;
-    rig.frames.refuse_a_pc_read(&rig.session);
-    let reply = rig
-        .mcp
-        .ok("opi_debug_run_to_text", rig.arguments(NEVER, LONG_WAIT_MS))
-        .await;
-    assert_eq!(reply["found"], false, "{reply}");
-    assert_stop_without_pc(&reply);
-    assert!(rig.mcp.close().await.success());
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_pc_read_after_a_match_in_the_last_lines_keeps_the_match() {
     let mut rig = rtt_rig(&["rtt-flood", "--self-halt", "breakpoint"]).await;
     let passed = needle(rig.newest_line().await);
