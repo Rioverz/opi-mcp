@@ -1085,6 +1085,16 @@ impl Frames {
             .concat()
     }
 
+    /// Time from started to the first method request after it
+    pub fn first_asked(&self, started: std::time::Instant, method: &str) -> Duration {
+        let asked = format!("{method} asked");
+        let seen = self.seen.lock().unwrap();
+        seen.iter()
+            .filter(|(_, what)| *what == asked)
+            .find_map(|(at, _)| at.checked_duration_since(started))
+            .unwrap_or_else(|| panic!("no {method} sent"))
+    }
+
     /// Methods of `flash.` requests sent from the mark on
     pub fn flashes_since(&self, mark: usize) -> Vec<String> {
         self.since(mark)
