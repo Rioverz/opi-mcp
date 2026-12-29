@@ -17,6 +17,10 @@ Read this page for their exact timing and what they leave behind. RTT text waits
 
 `opi_breakpoint_set` sets a hardware breakpoint; `opi_breakpoint_clear` clears one.
 
+After opi-hub loses the link to a probe, or has to replace its worker for another reason, it attaches to the target
+again by itself. If that works, the session goes on, but its breakpoints are gone: set them again. If it fails, the
+session is detached: call `opi_session_attach`.
+
 ## opi_debug_wait_halt
 
 `opi_debug_wait_halt` asks opi-hub for the session's status every 100 ms until the run state is not `running`,
