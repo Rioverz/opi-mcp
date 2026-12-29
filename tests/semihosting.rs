@@ -134,7 +134,6 @@ async fn each_answer_holds_one_stream_and_the_next_goes_on_after_it() {
 async fn from_picks_the_start_and_next_follows_the_last_answer() {
     let mut rig = console().await;
     drained(&mut rig.mcp, &rig.session).await;
-    let quick = 300;
     for (from, text, stream, next) in [
         (json!("oldest"), STDOUT, "stdout", STDOUT_END),
         (json!("next"), STDERR, "stderr", TEXT_END),
@@ -143,7 +142,7 @@ async fn from_picks_the_start_and_next_follows_the_last_answer() {
         (json!("latest"), "", "stderr", TEXT_END),
         (json!("next"), "", "stderr", TEXT_END),
     ] {
-        let extra = json!({"from": from, "timeout_ms": quick});
+        let extra = json!({"from": from, "timeout_ms": EXIT_WAIT_MS});
         let answer = read(&mut rig.mcp, &rig.session, &extra).await;
         assert_eq!(answer["text"], text, "{from}: {answer}");
         assert_eq!(answer["stream"], stream, "{from}: {answer}");
@@ -385,14 +384,14 @@ async fn after_the_holder_lets_go_the_steps_lead_to_a_session_that_serves_the_te
 async fn any_other_refusal_has_no_step_about_the_option() {
     let mut rig = console().await;
     drained(&mut rig.mcp, &rig.session).await;
-    let past = json!({"from": PAST_THE_TEXT, "timeout_ms": 500});
+    let past = json!({"from": PAST_THE_TEXT, "timeout_ms": EXIT_WAIT_MS});
     let refusal = failure(&mut rig.mcp, args(&rig.session, &past)).await;
     assert_eq!(refusal["code"], INVALID_PARAMS, "{refusal}");
     assert_ne!(refusal["message"], OFF, "{refusal}");
     assert!(!refusal["next_step"].to_string().contains("semihosting"));
 
     // The refused start is not kept
-    let next = read(&mut rig.mcp, &rig.session, &json!({"timeout_ms": 300})).await;
+    let next = read(&mut rig.mcp, &rig.session, &next_read()).await;
     assert_eq!(next["next"], TEXT_END, "{next}");
     assert!(rig.mcp.close().await.success());
 }
@@ -558,7 +557,7 @@ async fn no_way_out_of_a_read_leaves_its_connection_open() {
     until_closed(|| rig.frames.open() == 1).await;
     assert_eq!(rig.frames.open(), 1, "after an answer");
 
-    let past = json!({"from": PAST_THE_TEXT, "timeout_ms": 500});
+    let past = json!({"from": PAST_THE_TEXT, "timeout_ms": EXIT_WAIT_MS});
     failure(&mut rig.mcp, args(&session, &past)).await;
     until_closed(|| rig.frames.open() == 1).await;
     assert_eq!(rig.frames.open(), 1, "after a refusal");
@@ -575,7 +574,7 @@ async fn no_way_out_of_a_read_leaves_its_connection_open() {
     rig.frames.open_gate();
 
     // The cancelled read moved nothing and holds nothing
-    let next = read(&mut rig.mcp, &session, &json!({"timeout_ms": 300})).await;
+    let next = read(&mut rig.mcp, &session, &next_read()).await;
     assert_eq!(next["text"], "", "{next}");
     assert_eq!(next["next"], TEXT_END, "{next}");
     unanswered(&mut rig.mcp, waiting, TOOL).await;

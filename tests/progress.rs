@@ -4,7 +4,7 @@
 mod common;
 
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use common::{
     FLASH, Frames, HOLD_LONG, Mcp, NEVER, Note, PROGRESS_INTERVAL, Progressed, RAM, SCHEDULING,
@@ -17,6 +17,9 @@ use serde_json::{Value, json};
 const VERIFY_RISING: &str = "verify-progress-past-idle";
 /// Wait timeout of eight intervals
 const WAIT_MS: u64 = 2000;
+/// Latest first question of a wait to opi-hub: room for a slow host, but a
+/// long delay in opi-mcp before its clock starts is seen
+const SETUP_BOUND: Duration = Duration::from_secs(1);
 /// Text wait of `opi_flash_and_run`, four intervals
 const RUN_WAIT_MS: u64 = 1000;
 /// `opi_flash_and_run` rounds of the finals check
@@ -51,9 +54,12 @@ fn assert_rising(notes: &[Note]) {
 
 /// Notes of a wait of `timeout_ms`: elapsed ms against the timeout, one per
 /// interval at most, the first after one interval, none after the answer
-fn assert_wait(call: &Progressed, message: &str, timeout_ms: u64) {
+///
+/// The server's clock runs when it first asks opi-hub, `setup` after the call
+fn assert_wait(call: &Progressed, setup: Duration, message: &str, timeout_ms: u64) {
     assert!(!call.result.is_error(), "{}", call.result.0);
     assert!(call.late.is_empty(), "after the answer: {:?}", call.late);
+    assert!(setup < SETUP_BOUND, "first asked at {setup:?}");
     let notes = &call.notes;
     let ticks = timeout_ms / ms(PROGRESS_INTERVAL);
     assert!(notes.len() as u64 >= ticks / 2, "too few: {notes:#?}");
@@ -66,7 +72,10 @@ fn assert_wait(call: &Progressed, message: &str, timeout_ms: u64) {
         // Server time waited, seen later by the client
         let seen = ms(note.at);
         assert!(note.progress <= seen, "{note:?}");
-        assert!(note.progress + ms(SCHEDULING) >= seen, "{note:?}");
+        assert!(
+            note.progress + ms(setup + SCHEDULING) >= seen,
+            "{note:?}, asked at {setup:?}"
+        );
     }
     // Arrivals, not sends: less the scheduling allowance
     for pair in notes.windows(2) {
@@ -90,15 +99,13 @@ fn assert_flash(notes: &[Note]) -> u64 {
     last.progress
 }
 
-/// Session on a hub of args, its MCP and folder with the image
-async fn running(args: &[&str]) -> (opi_hub::HubServerTask, Mcp, String) {
-    let hub = hub(args).await;
-    let mut mcp = Mcp::at(&url(&hub));
-    mcp.initialize().await;
+/// Running session on a hub of args: frames, MCP and session
+async fn running(args: &[&str]) -> (opi_hub::HubServerTask, Frames, Mcp, String) {
+    let (hub, frames, mut mcp) = held_bench_with(args, Mcp::at).await;
     let session = attached(&mut mcp, json!({})).await;
     mcp.ok("opi_debug_run", json!({"session_id": session}))
         .await;
-    (hub, mcp, session)
+    (hub, frames, mcp, session)
 }
 
 fn wait_halt(session: &str, timeout_ms: u64) -> Value {
@@ -158,7 +165,7 @@ async fn watched_flash(frames: &Frames, mcp: &mut Mcp, arguments: Value) -> (Pro
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn long_calls_without_a_token_send_no_progress() {
-    let (_hub, mut mcp, session) = running(&["success"]).await;
+    let (_hub, _frames, mut mcp, session) = running(&["success"]).await;
     let (calls, notes) = mcp
         .progressed(&[
             (
@@ -202,11 +209,13 @@ async fn long_calls_without_a_token_send_no_progress() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_wait_for_halt_reports_time_waited_against_its_timeout() {
-    let (_hub, mut mcp, session) = running(&["success"]).await;
+    let (_hub, frames, mut mcp, session) = running(&["success"]).await;
+    let started = Instant::now();
     let call = mcp
         .progressed_one("opi_debug_wait_halt", wait_halt(&session, WAIT_MS), "halt")
         .await;
-    assert_wait(&call, "waiting for halt", WAIT_MS);
+    let setup = frames.first_asked(started, STATUS);
+    assert_wait(&call, setup, "waiting for halt", WAIT_MS);
     assert_eq!(call.result.json()["halted"], false, "{}", call.result.0);
     assert!(mcp.close().await.success());
 }
@@ -230,20 +239,22 @@ async fn an_rtt_read_with_no_session_reports_the_time_its_pick_waits() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_run_until_reports_time_waited_against_its_timeout() {
-    let (_hub, mut mcp, session) = running(&["success"]).await;
+    let (_hub, frames, mut mcp, session) = running(&["success"]).await;
     mcp.ok("opi_debug_halt", json!({"session_id": session}))
         .await;
+    let started = Instant::now();
     let call = mcp
         .progressed_one("opi_debug_run_until", run_until(&session, WAIT_MS), "until")
         .await;
-    assert_wait(&call, "waiting for the condition", WAIT_MS);
+    let setup = frames.first_asked(started, STATUS);
+    assert_wait(&call, setup, "waiting for the condition", WAIT_MS);
     assert_eq!(call.result.json()["met"], false, "{}", call.result.0);
     assert!(mcp.close().await.success());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_quick_read_with_a_token_sends_none() {
-    let (_hub, mut mcp, session) = running(&["success"]).await;
+    let (_hub, _frames, mut mcp, session) = running(&["success"]).await;
     let (calls, notes) = mcp
         .progressed(&[("opi_memory_read", memory_read(&session), json!("read"))])
         .await;

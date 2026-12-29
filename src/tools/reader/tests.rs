@@ -69,7 +69,7 @@ async fn stub_hub() -> (Arc<Seen>, Hub) {
     (seen, Hub::new(endpoint))
 }
 
-/// Stub hub answer per request (none for a held read)
+/// Stub hub answer per request (none for a held read or an unsubscribe)
 fn answer(seen: &Seen, request: &Value) -> Option<Value> {
     match request["method"].as_str() {
         Some("hub.negotiate") => Some(negotiated()),
@@ -83,6 +83,7 @@ fn answer(seen: &Seen, request: &Value) -> Option<Value> {
             };
             Some(serde_json::to_value(subscribed).unwrap())
         }
+        Some("rtt.unsubscribe") => None,
         Some("rtt.read") if seen.hold.load(Ordering::SeqCst) => None,
         Some("rtt.read") if seen.unknown_stop.load(Ordering::SeqCst) => {
             let mut text =
@@ -173,6 +174,21 @@ async fn a_reading_dropped_without_its_end_is_closed_at_the_next_open() {
     read(&mut reading, &hub, Connection::Keep).await.unwrap();
     assert_eq!(seen.opened(), (2, 2));
     reading.end(&hub).await;
+}
+
+#[tokio::test]
+async fn an_open_whose_unsubscribe_gets_no_answer_is_cut_and_closes_the_connection() {
+    let (seen, hub) = stub_hub().await;
+    let reader = hub.rtt_reader(session(), 0);
+    let mut reading = opened(&reader).await;
+    read(&mut reading, &hub, Connection::Keep).await.unwrap();
+    reading.end(&hub).await;
+    let end = Instant::now() + CUT_AFTER;
+    let cancel = CancellationToken::new();
+    let block = Some(0x2400_0000);
+    let cut = open(&reader, end, end, block, &cancel).await;
+    assert!(matches!(cut, Opened::Cut));
+    ended_within(&seen, 1).await;
 }
 
 #[tokio::test]
