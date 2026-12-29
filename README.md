@@ -144,7 +144,7 @@ OPI.
 
 ## Known limits
 
-- opi-mcp is version 0.10.0. A 0.x release may break the tool interface in a minor update.
+- opi-mcp is version 0.11.0. A 0.x release may break the tool interface in a minor update.
 - Some features exist only in opi-cli: watchpoints, register write, a flash erase on its own, RTT input, GDB,
   `opi control force`, and starting or stopping the hub. opi-mcp erases only before a flash, with `erase`. See
   [opi-mcp or opi-cli](#opi-mcp-or-opi-cli).

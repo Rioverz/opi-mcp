@@ -1,1 +1,0 @@
-A listed probe now has `session_id`, `attaching` and `access` in place of `connection_state` and `target_voltage_mv`; a probe offered as a choice in a refusal has them in place of `connection_state`. `session_id` is left out of the probe list when no session holds the probe.
