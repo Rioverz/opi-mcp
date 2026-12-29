@@ -6,11 +6,12 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use common::{
-    BP, FLASH, Frames, HALT_BOUND, HOLD_LONG, LONG_WAIT_MS, Mcp, PROBE, RAM, READ_END_BOUND,
-    READ_WAIT_MS, TARGET, TWO_PROBES, ToolResult, WORD, attached, attached_id, client, count,
-    flash_on, held_bench, hub, hub_with_restarts, id, log_lines, logging_hub, merged, raw_image,
-    reference_read, relay_bench, session_status_of, short_and_whole_attach, short_hub,
-    short_probes, short_session, short_sessions, status, tool_named, until_recovering, url,
+    BP, FLASH, Frames, HALT_BOUND, HOLD_ALWAYS, HOLD_LONG, LONG_WAIT_MS, Mcp, PROBE, RAM,
+    READ_END_BOUND, READ_WAIT_MS, TARGET, TWO_PROBES, ToolResult, WORD, attached, attached_id,
+    client, count, flash_on, held_bench, hub, hub_with_restarts, id, log_lines, logging_hub,
+    merged, raw_image, reference_read, relay_bench, session_status_of, short_and_whole_attach,
+    short_hub, short_probes, short_session, short_sessions, status, tool_named, until_recovering,
+    url,
 };
 use opi_protocol::{
     DEFAULT_HALT_TIMEOUT_MS, ErrorCode, HubStatus, ProbeList, SessionList, max_halt_timeout_ms,
@@ -852,7 +853,7 @@ async fn a_wait_whose_first_status_is_held_ends_at_its_read_end_with_the_timeout
     let session = attached(&mut mcp, json!({})).await;
     mcp.ok("opi_debug_run", json!({"session_id": session}))
         .await;
-    frames.hold("session.status", &session, HOLD_LONG);
+    frames.hold("session.status", &session, HOLD_ALWAYS);
     let start = Instant::now();
     let waited = mcp
         .call(
@@ -861,7 +862,7 @@ async fn a_wait_whose_first_status_is_held_ends_at_its_read_end_with_the_timeout
         )
         .await;
     let took = start.elapsed();
-    assert!(took < READ_END_BOUND, "{took:?}");
+    assert!(took < READ_END_BOUND, "{took:?}{}", frames.times(start));
     assert!(waited.is_error(), "{}", waited.0);
     assert_eq!(waited.json()["timeout_ms"], READ_WAIT_MS, "{}", waited.0);
     assert!(
@@ -879,11 +880,11 @@ async fn a_wait_whose_later_status_is_held_returns_the_status_it_has() {
     let session = attached(&mut mcp, json!({})).await;
     mcp.ok("opi_debug_run", json!({"session_id": session}))
         .await;
-    frames.hold_after("session.status", &session, 1, HOLD_LONG);
+    frames.hold_after("session.status", &session, 1, HOLD_ALWAYS);
     let start = Instant::now();
     let (waited, _) = wait(&mut mcp, &session, READ_WAIT_MS).await;
     let took = start.elapsed();
-    assert!(took < READ_END_BOUND, "{took:?}");
+    assert!(took < READ_END_BOUND, "{took:?}{}", frames.times(start));
     assert_eq!(waited["halted"], false, "{waited}");
     assert_eq!(waited["status"]["run_state"], "running", "{waited}");
 }

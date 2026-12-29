@@ -6,13 +6,13 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use common::{
-    GATHER_END, HOLD_CHANGE, HOLD_LONG, IDLE_MS, LONG_WAIT_MS, MAX_TEXT_BYTES, Mcp, NEVER,
-    NEVER_TICK, NOTHING_SENT, QUIET, READ_END_BOUND, READ_FLOOR_MS, Rig, SHORT_WAIT_MS, TICKS,
-    assert_receipt_refused, attached, cancel_already_held, cancel_in_the_hold, commands, count,
-    dead_url, drained, flash_on, held_bench_with, hub, log_lines, merged,
-    next_read_on_time_and_no_answer, pick_gated_by_a_write, raw_image, refused, rtt_rig_reading,
-    rtt_rig_ticking, scenario_chip, send_into_the_hold, tool_named, unanswered, unpicked,
-    until_logged, url, without,
+    GATHER_END, HOLD_ALWAYS, HOLD_CHANGE, HOLD_LONG, IDLE_MS, LONG_WAIT_MS, MAX_TEXT_BYTES, Mcp,
+    NEVER, NEVER_TICK, NOTHING_SENT, QUIET, READ_END_BOUND, READ_FLOOR_MS, Rig, SHORT_WAIT_MS,
+    TICKS, TIMEOUT_END_BOUND, assert_receipt_refused, attached, cancel_already_held,
+    cancel_in_the_hold, commands, count, dead_url, drained, flash_on, held_bench_with, hub,
+    log_lines, merged, next_read_on_time_and_no_answer, pick_gated_by_a_write, raw_image, refused,
+    rtt_rig_reading, rtt_rig_ticking, scenario_chip, send_into_the_hold, tool_named, unanswered,
+    unpicked, until_logged, url, without,
 };
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -780,7 +780,7 @@ async fn a_slow_flash_answer_does_not_eat_the_rtt_wait() {
 /// Flash whose answer is held for `HOLD_CHANGE`, then a search for text
 ///
 /// The verified reply and the time from the send
-async fn slow_flash_searching(text: &str) -> (Value, Duration) {
+async fn slow_flash_searching(text: &str) -> (Value, Duration, String) {
     let (dir, path) = image();
     let mut rig = rig(&["rtt"], dir.path()).await;
     drained(&mut rig.mcp, &rig.session).await;
@@ -792,16 +792,16 @@ async fn slow_flash_searching(text: &str) -> (Value, Duration) {
     );
     let started = Instant::now();
     let reply = rig.mcp.ok("opi_flash_and_run", call).await;
-    let elapsed = started.elapsed();
+    let (elapsed, times) = (started.elapsed(), rig.frames.times(started));
     assert_eq!(reply["flash"]["outcome"], "verified", "{reply}");
     rig.frames.release();
     assert!(rig.mcp.close().await.success());
-    (reply, elapsed)
+    (reply, elapsed, times)
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_slow_flash_answer_does_not_eat_the_text_wait() {
-    let (reply, elapsed) = slow_flash_searching("tick 1").await;
+    let (reply, elapsed, _) = slow_flash_searching("tick 1").await;
     assert!(elapsed >= HOLD_CHANGE, "{reply}");
     assert_eq!(reply["found"], true, "{reply}");
 }
@@ -889,19 +889,18 @@ async fn held_ends_on_time(method: &str) {
     // end read after it
     let read_held = method == "rtt.read";
     if read_held {
-        rig.frames.hold(method, &rig.session, HOLD_LONG);
+        rig.frames.hold(method, &rig.session, HOLD_ALWAYS);
     } else {
         rig.frames.gate_once("rtt.read", &rig.session);
     }
+    let started = Instant::now();
     let (_, waiting) =
         send_into_the_hold(&mut rig, "opi_flash_and_run", arguments, "rtt.read").await;
     if !read_held {
-        rig.frames.hold(method, &rig.session, HOLD_LONG);
+        rig.frames.hold(method, &rig.session, HOLD_ALWAYS);
         rig.frames.open_gate();
     }
     let held_from = rig.frames.mark();
-    // The wait counts from the flash's answer, its first read follows at once
-    let started = Instant::now();
     let result = rig.mcp.call_answer(waiting, "opi_flash_and_run").await;
     let elapsed = started.elapsed();
     assert!(!result.is_error(), "{}", result.0);
@@ -915,7 +914,11 @@ async fn held_ends_on_time(method: &str) {
     } else {
         READ_END_BOUND
     };
-    assert!(elapsed < bound, "{method}: {elapsed:?}");
+    assert!(
+        elapsed < bound,
+        "{method}: {elapsed:?}{}",
+        rig.frames.times(started)
+    );
     // One reader connection through the wait, so no status of a new subscribe was held
     let sent = rig.frames.since(held_from);
     assert_eq!(count(&sent, "rtt.subscribe"), 0, "{sent:?}");
@@ -990,11 +993,15 @@ async fn a_held_epoch_query_is_cut_one_read_floor_after_the_start_and_the_flash_
     let (dir, path) = image();
     let mut rig = rig(&["rtt"], dir.path()).await;
     let (mark, started, flashing) =
-        flash_with_the_epoch_query_held(&mut rig, &path, HOLD_LONG).await;
+        flash_with_the_epoch_query_held(&mut rig, &path, HOLD_ALWAYS).await;
     until_logged(&rig.log, "flash_program", 1).await;
     let took = started.elapsed();
     assert!(took >= Duration::from_millis(READ_FLOOR_MS), "{took:?}");
-    assert!(took < READ_END_BOUND, "{took:?}");
+    assert!(
+        took < READ_END_BOUND,
+        "{took:?}{}",
+        rig.frames.times(started)
+    );
     let result = rig.mcp.call_answer(flashing, "opi_flash_and_run").await;
     assert!(!result.is_error(), "{}", result.0);
     let reply = result.json();
@@ -1014,7 +1021,7 @@ async fn a_held_epoch_query_is_cut_one_read_floor_after_the_start_and_the_flash_
 async fn a_cancel_while_the_epoch_query_is_held_flashes_nothing_and_frees_the_reader() {
     let (dir, path) = image();
     let mut rig = rig(&["rtt"], dir.path()).await;
-    let (mark, _, waiting) = flash_with_the_epoch_query_held(&mut rig, &path, HOLD_LONG).await;
+    let (mark, _, waiting) = flash_with_the_epoch_query_held(&mut rig, &path, HOLD_ALWAYS).await;
     let held = Instant::now();
     rig.mcp.cancel(waiting).await;
 
@@ -1202,7 +1209,11 @@ async fn cut_before_the_flash(rig: &mut Rig, arguments: Value) -> Value {
     let result = rig.mcp.call("opi_flash_and_run", arguments).await;
     let took = started.elapsed();
     assert!(took >= Duration::from_millis(READ_FLOOR_MS), "{took:?}");
-    assert!(took < READ_END_BOUND, "{took:?}");
+    assert!(
+        took < READ_END_BOUND,
+        "{took:?}{}",
+        rig.frames.times(started)
+    );
     assert!(result.is_error(), "{}", result.0);
     let error = result.json();
     assert_eq!(error["action"], "retry_later", "{error}");
@@ -1221,7 +1232,7 @@ async fn a_held_guard_status_is_cut_at_the_read_end_and_flashes_nothing() {
     let (dir, path) = image();
     let mut rig = rig(&["rtt"], dir.path()).await;
     rig.frames
-        .hold_once("session.status", &rig.session, HOLD_LONG);
+        .hold_once("session.status", &rig.session, HOLD_ALWAYS);
     let call = arguments(&rig.session, &path, &json!({"timeout_ms": SHORT_WAIT_MS}));
     let error = cut_before_the_flash(&mut rig, call).await;
     assert!(error.get("note").is_none(), "{error}");
@@ -1233,7 +1244,7 @@ async fn a_held_session_list_is_cut_at_the_read_end_and_acquires_nothing() {
     let (dir, path) = image();
     let (mut rig, hub_url) = unpicked(&[dir.path()]).await;
     common::unowned_session(&hub_url).await;
-    rig.frames.hold_once("session.list", "", HOLD_LONG);
+    rig.frames.hold_once("session.list", "", HOLD_ALWAYS);
     let error = cut_before_the_flash(&mut rig, picked(&path, SHORT_WAIT_MS)).await;
     assert!(error.get("note").is_none(), "{error}");
     assert!(rig.mcp.close().await.success());
@@ -1243,7 +1254,7 @@ async fn a_held_session_list_is_cut_at_the_read_end_and_acquires_nothing() {
 async fn a_held_probe_list_is_cut_at_the_read_end_and_attaches_nothing() {
     let (dir, path) = image();
     let (mut rig, _) = unpicked(&[dir.path()]).await;
-    rig.frames.hold_once("probe.list", "", HOLD_LONG);
+    rig.frames.hold_once("probe.list", "", HOLD_ALWAYS);
     let error = cut_before_the_flash(&mut rig, picked(&path, SHORT_WAIT_MS)).await;
     assert!(error.get("note").is_none(), "{error}");
     assert!(rig.mcp.close().await.success());
@@ -1377,7 +1388,7 @@ fn with_receipt(rig: &Rig, path: &str, timeout_ms: u64) -> Value {
 async fn a_held_receipt_probe_list_is_cut_at_the_read_end_and_flashes_nothing() {
     let (dir, path) = image();
     let mut rig = common::rtt_rig_accepting(&["rtt"], &[dir.path()], &[&common::pair()]).await;
-    rig.frames.hold_once("probe.list", "", HOLD_LONG);
+    rig.frames.hold_once("probe.list", "", HOLD_ALWAYS);
     let call = with_receipt(&rig, &path, SHORT_WAIT_MS);
     let error = cut_before_the_flash(&mut rig, call).await;
     assert!(error.get("note").is_none(), "{error}");
@@ -1397,14 +1408,17 @@ async fn a_cancel_in_the_receipt_probe_list_flashes_nothing() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_slow_flash_answer_leaves_a_whole_text_window_after_it() {
-    let (reply, elapsed) = slow_flash_searching(NEVER).await;
+    let (reply, elapsed, times) = slow_flash_searching(NEVER).await;
     assert_eq!(reply["found"], false, "{reply}");
     // The window starts at the flash answer, held past timeout_ms
     assert!(
         elapsed >= HOLD_CHANGE + Duration::from_millis(SHORT_WAIT_MS),
         "{elapsed:?}"
     );
-    assert!(elapsed < HOLD_CHANGE + READ_END_BOUND, "{elapsed:?}");
+    assert!(
+        elapsed < HOLD_CHANGE + TIMEOUT_END_BOUND,
+        "{elapsed:?}{times}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -6,13 +6,14 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use common::{
-    BREAKPOINTS, CHANGE_BOUND, ElfBench, FAULTS, Frames, HALT_POLL, HITS, HOLD_CHANGE, HOLD_LONG,
-    LONG_WAIT_MS, MAIN, MAIN_AT, Mcp, NOWHERE, PC, QUIET, READ_END_BOUND, READ_FLOOR_MS,
-    READ_WAIT_MS, REPLY_BUDGET, SHORT_WAIT_MS, STB_LOCAL, STT_FUNC, TEXT, ToolResult, UNKNOWN,
-    assert_refusal_with_core, attached, call_until, cancel_in_the_status_after_the_halt, client,
-    commands, count, dead_url, elf_bench, firmware, id, log_lines, once_free, outside_elf, refused,
-    refused_breakpoint, send_into_the_status_after_the_halt, session_status_of,
-    take_every_breakpoint, until_logged, url,
+    BREAKPOINTS, CHANGE_BOUND, ElfBench, FAULTS, Frames, HALT_POLL, HITS, HOLD_ALWAYS, HOLD_CHANGE,
+    HOLD_LONG, LONG_WAIT_MS, MAIN, MAIN_AT, Mcp, NOWHERE, PC, QUIET, READ_END_BOUND, READ_FLOOR_MS,
+    READ_WAIT_MS, REPLY_BUDGET, SHORT_WAIT_MS, STB_LOCAL, STT_FUNC, TEXT, TIMEOUT_END_BOUND,
+    ToolResult, UNKNOWN, assert_refusal_with_core, attached, call_until,
+    cancel_in_the_status_after_the_halt, client, commands, count, dead_url, elf_bench, firmware,
+    id, log_lines, once_free, outside_elf, refused, refused_breakpoint,
+    send_into_the_status_after_the_halt, session_status_of, take_every_breakpoint, until_logged,
+    url,
 };
 use opi_protocol::ForceApproval;
 use opi_symbols::test_elf::TestElf;
@@ -185,7 +186,7 @@ async fn a_timeout_leaves_the_target_running_and_clears() {
              or opi_debug_wait_halt if a breakpoint is set",
         })
     );
-    assert!(took < READ_END_BOUND, "{took:?}");
+    assert!(took < TIMEOUT_END_BOUND, "{took:?}");
     for command in ["breakpoint_set", "run", "breakpoint_clear"] {
         assert_eq!(commands(&bench.log, command), 1, "{command}");
     }
@@ -933,7 +934,7 @@ async fn a_refused_end_clear_answers_with_may_remain() {
 async fn a_held_status_ends_with_the_timeout_answer_and_one_clear() {
     let (mut bench, frames, session) = ElfBench::held_halted().await;
     // The start status passes, the first wait status is held
-    frames.hold_after("session.status", &session, 1, HOLD_LONG);
+    frames.hold_after("session.status", &session, 1, HOLD_ALWAYS);
     let started = Instant::now();
     let ran = bench
         .mcp
@@ -942,7 +943,11 @@ async fn a_held_status_ends_with_the_timeout_answer_and_one_clear() {
     let took = started.elapsed();
     // The read for the answer has a read floor of its own
     let read_floor = Duration::from_millis(READ_FLOOR_MS);
-    assert!(took < READ_END_BOUND + read_floor, "{took:?}");
+    assert!(
+        took < READ_END_BOUND + read_floor,
+        "{took:?}{}",
+        frames.times(started)
+    );
     assert_eq!(
         ran,
         json!({

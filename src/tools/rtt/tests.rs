@@ -7,6 +7,7 @@ use opi_protocol::{
 };
 
 use serde_json::{Value, json};
+use tokio::time::Instant;
 
 use super::{Call, Gathered, Plan, READ_FLOOR, RttReadArgs, UNKNOWN_STOP, arguments, ends, plan};
 use crate::failure::Failure;
@@ -261,6 +262,16 @@ fn a_bad_control_block_is_an_argument_error_naming_it() {
             "{block}: {refused:?}"
         );
     }
+}
+
+#[test]
+fn a_deadline_is_the_wait_from_now_and_the_read_end_one_second_later() {
+    let wait = Duration::from_millis(500);
+    let before = Instant::now();
+    let (deadline, read_end) = ends(wait);
+    let after = Instant::now();
+    assert!(before + wait <= deadline && deadline <= after + wait);
+    assert_eq!(read_end, deadline + Duration::from_secs(1));
 }
 
 #[test]
