@@ -41,17 +41,19 @@ the client can ask the user before running them. And its task tools do a job in 
 
 ## Install
 
-Linux on x86_64 is the supported platform; aarch64 is planned. The release installer puts `opi-hub`,
-`opi-probe-rs-worker`, `opi` and `opi-mcp` in `~/.opi/bin`:
+OPI supports Linux on x86_64 (aarch64 is planned) and, from 0.11.0 on, Windows 11 on x86_64. On Linux, the release
+installer puts `opi-hub`, `opi-probe-rs-worker`, `opi` and `opi-mcp` in `~/.opi/bin`:
 
 ```console
 $ curl -fsSL https://rioverz.com/opi/install.sh | sh
 ```
 
-The [install page](https://github.com/Rioverz/opi/blob/main/install/README.md) has the install command with a fixed
-version for CI, how the download is checked, and how to update and uninstall. To build from source instead, see
+The [OPI README](https://github.com/Rioverz/opi#install) and its
+[install page](https://github.com/Rioverz/opi/blob/main/install/README.md) have the install lines, also for a fixed
+version, and from 0.11.0 on those for Windows 11. The install page also says how the download is checked and how to
+update and uninstall. To build from source instead, see
 [Build from source](#build-from-source-and-test). Check the install with `opi doctor`, which starts a hub if none
-runs and reports the probes it can open.
+runs and reports the probes it finds.
 
 ## Connect a client
 
@@ -66,7 +68,9 @@ entry looks like this:
 }
 ```
 
-- Use the full path to `opi-mcp` as the command if your client does not see the shell's `PATH`.
+- Use the full path to `opi-mcp` as the command if your client does not see the shell's `PATH`. On Windows that is
+  `%USERPROFILE%\.opi\bin\opi-mcp.exe`; write your user folder out and double each backslash, as JSON needs:
+  `"C:\\Users\\you\\.opi\\bin\\opi-mcp.exe"`.
 - With no `--allow-read` folder the server reads no file, so `opi_flash_program`, `opi_flash_verify`, `opi_flash_and_run`,
   `opi_elf_symbols`, `opi_debug_stop_reason`, `opi_debug_run_to` and `opi_debug_stack_trace` fail. Name only build
   output folders.
@@ -171,7 +175,7 @@ OPI.
 
 ## Build from source and test
 
-The Rust toolchain is pinned in `rust-toolchain.toml` (1.96.0). The tests run a real hub in the test process with a
+You need Rust 1.96.0 (pinned in `rust-toolchain.toml`), Git and a C compiler. The tests run a real hub in the test process with a
 scripted worker: build `opi-scripted-worker` from the opi-hub commit pinned in `Cargo.toml` and point
 `OPI_SCRIPTED_WORKER` at it.
 
