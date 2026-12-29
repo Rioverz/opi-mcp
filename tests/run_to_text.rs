@@ -784,6 +784,10 @@ async fn a_lock_up_in_the_wait_gets_one_read() {
     assert!(rig.mcp.close().await.success());
 }
 
+/// Timeout of the call whose read after the lock-up is held: the read is cut
+/// then. No limit under test, only room for a slow start of the call
+const LOCK_UP_WAIT_MS: u64 = 2000;
+
 /// A lock-up has no last lines: its answer never says opi-hub has not read
 /// them, also when its one read is cut at the read end of the call
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -807,16 +811,13 @@ async fn a_lock_up_whose_read_is_cut_does_not_say_text_is_unread() {
         .mcp
         .send_call(
             "opi_debug_run_to_text",
-            rig.arguments(NEVER, SHORT_DEADLINE_MS),
+            rig.arguments(NEVER, LOCK_UP_WAIT_MS),
         )
         .await;
     until_statuses(&rig.frames, mark, START_STATUSES + 1).await;
     // No read is sent while the status is held, so the next one is the
-    // read after the lock-up, held past the read end of the call
-    rig.frames
-        .hold_once("rtt.read", &rig.session, READ_END + HOLD_CHANGE);
-    // Asked before the deadline of the call, answered after it
-    tokio::time::sleep(STATUS_LAG).await;
+    // read after the lock-up
+    rig.frames.hold_once("rtt.read", &rig.session, HOLD_ALWAYS);
     rig.frames.open_gate();
     let reply = rig
         .mcp
@@ -828,7 +829,10 @@ async fn a_lock_up_whose_read_is_cut_does_not_say_text_is_unread() {
     let summary = reply["summary"].as_str().unwrap();
     // The lock-up ended the call, not its deadline, and its read was cut
     assert!(!summary.contains(" not seen after "), "{reply}");
-    assert!(took >= READ_END, "{took:?} {reply}");
+    assert!(
+        took >= Duration::from_millis(LOCK_UP_WAIT_MS),
+        "{took:?} {reply}"
+    );
     assert!(
         !summary.contains("has not said that it read all text"),
         "{reply}"

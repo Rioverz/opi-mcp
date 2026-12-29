@@ -433,7 +433,7 @@ async fn a_run_to_text_whose_first_connect_finds_no_hub_answers_the_connect_fail
     assert!(bench.mcp.close().await.success());
 }
 
-// The timeout starts after the connect, and a read of a call with a timeout
+// The timeout starts after the connect, and a read of this tool with a timeout
 // above the read floor is cut at that timeout. So a hub that then goes silent
 // cannot hold the call past the connect and the timeout
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

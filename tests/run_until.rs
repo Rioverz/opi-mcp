@@ -686,8 +686,14 @@ async fn a_slow_halted_start_past_its_deadline_sends_no_run() {
     bench.close().await;
 }
 
-/// Word read hold: one fits before the read end, two in a row do not
-const HOLD_EACH_READ: Duration = Duration::from_millis(800);
+/// Timeout of the call whose word reads are held, and its read end
+const WORD_READS_WAIT_MS: u64 = 2500;
+/// Word read hold: one fits before the read end, with 0.6 s for a slow start
+/// of the call, two in a row do not
+const HOLD_EACH_READ: Duration = Duration::from_millis(1900);
+/// Latest answer, from the first word read on: the shared read end comes 2.5 s
+/// after it at the latest, one floor of 1 s for the second read alone at 3 s
+const WORD_READS_BOUND: Duration = Duration::from_millis(2900);
 
 /// Hold on each hub call of the slow-link case (a slow probe link)
 const SLOW_LINK: Duration = Duration::from_millis(300);
@@ -873,10 +879,13 @@ async fn word_reads_in_a_row_share_one_read_end() {
     let (mut bench, frames) = held_bench(&["success"], json!({})).await;
     frames.hold("debug.read_memory", &bench.session, HOLD_EACH_READ);
     let started = Instant::now();
-    let (ran, took) = bench.run_until(bench.until(AT_LEAST, READ_WAIT_MS)).await;
+    let (ran, took) = bench
+        .run_until(bench.until(AT_LEAST, WORD_READS_WAIT_MS))
+        .await;
     // The second reply comes after this, so the answer did not wait for it
+    let asked = frames.first_asked(started, "debug.read_memory");
     assert!(
-        took < 2 * HOLD_EACH_READ,
+        took < asked + WORD_READS_BOUND,
         "{took:?}{}",
         frames.times(started)
     );
