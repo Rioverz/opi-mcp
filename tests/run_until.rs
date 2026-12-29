@@ -7,11 +7,11 @@ use std::time::{Duration, Instant};
 
 use common::{
     AT_LEAST, AT_LEAST_DATA, BP, BREAKPOINTS, CHANGE_BOUND, FAULTS, Frames, HALT_BOUND, HITS,
-    HOLD_CHANGE, HOLD_LONG, LONG_WAIT_MS, Mcp, PROBE, QUIET, READ_END_BOUND, READ_WAIT_MS,
-    SHORT_WAIT_MS, TARGET, ToolResult, UNKNOWN, WORD, assert_refusal_with_core, attached,
-    cancel_in_the_status_after_the_halt, client, commands, count, id, log_lines, logged_hub,
-    once_free, relay_bench, session_status_of, short_session, take_every_breakpoint, tool_named,
-    until_logged, until_recovering, until_statuses, url, word_moves_in_the_fine_phase,
+    HOLD_ALWAYS, HOLD_CHANGE, HOLD_LONG, LONG_WAIT_MS, Mcp, PROBE, QUIET, READ_END_BOUND,
+    READ_WAIT_MS, SHORT_WAIT_MS, TARGET, ToolResult, UNKNOWN, WORD, assert_refusal_with_core,
+    attached, cancel_in_the_status_after_the_halt, client, commands, count, id, log_lines,
+    logged_hub, once_free, relay_bench, session_status_of, short_session, take_every_breakpoint,
+    tool_named, until_logged, until_recovering, until_statuses, url, word_moves_in_the_fine_phase,
 };
 use opi_hub::HubServerTask;
 use serde_json::{Value, json};
@@ -841,14 +841,14 @@ async fn fine_bench() -> (Bench, Frames) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_held_start_status_ends_at_the_read_end_with_the_timeout_error() {
     let (mut bench, frames) = held_bench(&["success"], json!({})).await;
-    frames.hold("session.status", &bench.session, HOLD_LONG);
+    frames.hold("session.status", &bench.session, HOLD_ALWAYS);
     let started = Instant::now();
     let ran = bench
         .mcp
         .call("opi_debug_run_until", bench.until(AT_LEAST, READ_WAIT_MS))
         .await;
     let took = started.elapsed();
-    assert!(took < READ_END_BOUND, "{took:?}");
+    assert!(took < READ_END_BOUND, "{took:?}{}", frames.times(started));
     assert!(ran.is_error(), "{}", ran.0);
     assert_eq!(ran.json()["timeout_ms"], READ_WAIT_MS, "{}", ran.0);
     assert_eq!(own_commands(&bench.log), 0);
@@ -858,9 +858,10 @@ async fn a_held_start_status_ends_at_the_read_end_with_the_timeout_error() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_held_word_read_ends_at_the_read_end_with_the_last_status() {
     let (mut bench, frames) = held_bench(&["success"], json!({})).await;
-    frames.hold("debug.read_memory", &bench.session, HOLD_LONG);
+    frames.hold("debug.read_memory", &bench.session, HOLD_ALWAYS);
+    let started = Instant::now();
     let (ran, took) = bench.run_until(bench.until(AT_LEAST, READ_WAIT_MS)).await;
-    assert!(took < READ_END_BOUND, "{took:?}");
+    assert!(took < READ_END_BOUND, "{took:?}{}", frames.times(started));
     assert_eq!(ran["met"], false, "{ran}");
     assert_eq!(ran["status"]["run_state"], "running", "{ran}");
     assert!(ran["word"].is_null(), "{ran}");
@@ -871,8 +872,14 @@ async fn a_held_word_read_ends_at_the_read_end_with_the_last_status() {
 async fn word_reads_in_a_row_share_one_read_end() {
     let (mut bench, frames) = held_bench(&["success"], json!({})).await;
     frames.hold("debug.read_memory", &bench.session, HOLD_EACH_READ);
+    let started = Instant::now();
     let (ran, took) = bench.run_until(bench.until(AT_LEAST, READ_WAIT_MS)).await;
-    assert!(took < READ_END_BOUND, "{took:?}");
+    // The second reply comes after this, so the answer did not wait for it
+    assert!(
+        took < 2 * HOLD_EACH_READ,
+        "{took:?}{}",
+        frames.times(started)
+    );
     assert_eq!(ran["met"], false, "{ran}");
     assert_eq!(ran["word"], "0x00000000", "{ran}");
     bench.close().await;
@@ -909,7 +916,7 @@ async fn a_breakpoint_set_that_ends_past_the_deadline_runs_nothing_and_is_cleare
 async fn a_cut_status_after_the_coarse_halt_ends_the_call() {
     let (mut bench, frames) = held_bench(&["success"], json!({})).await;
     // Start and first coarse statuses pass, every later one is held
-    frames.hold_after("session.status", &bench.session, 2, HOLD_LONG);
+    frames.hold_after("session.status", &bench.session, 2, HOLD_ALWAYS);
     let mark = frames.mark();
     let started = Instant::now();
     let ran = bench
@@ -917,7 +924,7 @@ async fn a_cut_status_after_the_coarse_halt_ends_the_call() {
         .call("opi_debug_run_until", bench.until(0, READ_WAIT_MS))
         .await;
     let took = started.elapsed();
-    assert!(took < READ_END_BOUND, "{took:?}");
+    assert!(took < READ_END_BOUND, "{took:?}{}", frames.times(started));
     assert!(ran.is_error(), "{}", ran.0);
     let error = ran.json();
     assert_eq!(error["target_state_uncertain"], true, "{error}");
@@ -1496,9 +1503,10 @@ async fn a_run_refused_on_a_session_held_before_a_drop_clears_the_breakpoint_onc
 async fn a_cut_after_a_hit_keeps_the_hit() {
     let (mut bench, frames) = fine_bench().await;
     // The start word passes, the word after the first hit is held
-    frames.hold_after("debug.read_memory", &bench.session, 1, HOLD_LONG);
+    frames.hold_after("debug.read_memory", &bench.session, 1, HOLD_ALWAYS);
+    let started = Instant::now();
     let (ran, took) = bench.run_until(bench.until(AT_LEAST, READ_WAIT_MS)).await;
-    assert!(took < READ_END_BOUND, "{took:?}");
+    assert!(took < READ_END_BOUND, "{took:?}{}", frames.times(started));
     assert_eq!(ran["met"], false, "{ran}");
     assert_eq!(hits(&ran), 1, "{ran}");
     assert_eq!(ran["word"], "0x00000009", "{ran}");

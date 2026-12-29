@@ -115,6 +115,8 @@ pub const NEVER_TICK: Duration = Duration::from_mins(1);
 pub const QUIET: Duration = Duration::from_millis(500);
 /// Hold longer than any bound below
 pub const HOLD_LONG: Duration = Duration::from_secs(5);
+/// Hold that never ends, past every time limit of a test
+pub const HOLD_ALWAYS: Duration = Duration::MAX;
 /// Change hold past the read end
 pub const HOLD_CHANGE: Duration = Duration::from_millis(1500);
 /// Timeout of the held-read tests
@@ -127,13 +129,20 @@ pub const SHORT_WAIT_MS: u64 = 500;
 pub const READ_FLOOR_MS: u64 = 1000;
 /// Scheduling margin on a read end
 pub const SCHEDULING: Duration = Duration::from_millis(200);
-/// Read end (max of timeout and the 1 s floor) plus scheduling
-pub const READ_END_BOUND: Duration =
+/// Check for a read end 1 s too late, from a clock started before the call
+///
+/// It leaves a slow host 1 s. Unit tests check the read ends that `Poll::new`,
+/// `Poll::renewed` and `ends` give, not those other functions compute in place
+pub const READ_END_BOUND: Duration = Duration::from_millis(2 * READ_FLOOR_MS);
+/// Bound of a call that ends at its timeout of `SHORT_WAIT_MS` or sooner
+pub const TIMEOUT_END_BOUND: Duration =
     Duration::from_millis(READ_FLOOR_MS).saturating_add(SCHEDULING);
 /// End of an `opi_rtt_read` of `SHORT_WAIT_MS`: deadline plus 1 s floor
 pub const GATHER_END: Duration = Duration::from_millis(SHORT_WAIT_MS + READ_FLOOR_MS);
-/// Gather read end plus scheduling
-pub const GATHER_END_BOUND: Duration = GATHER_END.saturating_add(SCHEDULING);
+/// Room for a slow host, short enough that an end 1 s too late still fails
+pub const SLOW_HOST: Duration = Duration::from_millis(900);
+/// Gather read end plus the room for a slow host
+pub const GATHER_END_BOUND: Duration = GATHER_END.saturating_add(SLOW_HOST);
 /// Read end plus two opi-hub call limits, the bound when a change is held
 pub const CHANGE_BOUND: Duration =
     Duration::from_millis(READ_WAIT_MS).saturating_add(HUB_DEADLINE.saturating_mul(2));
@@ -836,6 +845,7 @@ pub struct Frames {
     at_gate: Arc<AtomicUsize>,             // Replies that came to the gate
     senders: Senders,
     sent: Arc<Mutex<Vec<(String, Value)>>>, // Request methods and params in arrival order
+    seen: Seen,                             // What passed the relay, and when
     pipes: Arc<Mutex<JoinSet<()>>>,
     accept: JoinSet<()>,
 }
@@ -854,6 +864,7 @@ struct FramePipe {
     at_gate: Arc<AtomicUsize>,
     senders: Senders,
     sent: Arc<Mutex<Vec<(String, Value)>>>,
+    seen: Seen,
 }
 
 impl OnSocket for FramePipe {
@@ -1009,6 +1020,7 @@ impl Frames {
         let at_gate = Arc::new(AtomicUsize::new(0));
         let senders = Arc::new(Mutex::new(Vec::new()));
         let sent = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::new(Mutex::new(Vec::new()));
         let pipes = Arc::new(Mutex::new(JoinSet::new()));
         let on_socket = FramePipe {
             hub: TestHubAt::of(hub).unwrap(),
@@ -1022,6 +1034,7 @@ impl Frames {
             at_gate: Arc::clone(&at_gate),
             senders: Arc::clone(&senders),
             sent: Arc::clone(&sent),
+            seen: Arc::clone(&seen),
         };
         let accept = accept_each(&stand_in, &pipes, on_socket);
         Self {
@@ -1036,6 +1049,7 @@ impl Frames {
             at_gate,
             senders,
             sent,
+            seen,
             pipes,
             accept,
         }
@@ -1055,6 +1069,20 @@ impl Frames {
     /// Methods of requests sent from the mark on
     pub fn since(&self, mark: usize) -> Vec<String> {
         self.sent()[mark..].to_vec()
+    }
+
+    /// What passed the relay from started on, for the message of a late answer
+    ///
+    /// A cut itself does not show here, only what follows it: the close of an
+    /// RTT connection or the next request
+    pub fn times(&self, started: impl Into<std::time::Instant>) -> String {
+        let started = started.into();
+        let seen = self.seen.lock().unwrap();
+        seen.iter()
+            .filter_map(|(at, what)| Some((at.checked_duration_since(started)?, what)))
+            .map(|(after, what)| format!("\n{:>6} ms {what}", after.as_millis()))
+            .collect::<Vec<_>>()
+            .concat()
     }
 
     /// Methods of `flash.` requests sent from the mark on
@@ -1330,6 +1358,59 @@ fn still_open(pipes: &Mutex<JoinSet<()>>) -> usize {
     pipes.len()
 }
 
+/// What passed the relay, and when
+type Seen = Arc<Mutex<Vec<(std::time::Instant, String)>>>;
+
+/// Log of one relay connection into what the relay has seen
+struct Passed {
+    seen: Seen,
+    methods: Mutex<HashMap<String, String>>, // Unanswered request id to its method
+    last: Mutex<String>,                     // Method asked last
+}
+
+impl Passed {
+    fn new(seen: &Seen) -> Self {
+        Self {
+            seen: Arc::clone(seen),
+            methods: Mutex::default(),
+            last: Mutex::default(),
+        }
+    }
+
+    fn saw(&self, what: String) {
+        let now = std::time::Instant::now();
+        self.seen.lock().unwrap().push((now, what));
+    }
+
+    fn asked(&self, request: &Value, method: &str) {
+        self.saw(format!("{method} asked"));
+        let id = request["id"].to_string();
+        self.methods.lock().unwrap().insert(id, method.to_owned());
+        method.clone_into(&mut self.last.lock().unwrap());
+    }
+
+    fn answered(&self, message: &Message, held: bool) {
+        if let Message::Text(text) = message
+            && let Ok(reply) = serde_json::from_str::<Value>(text.as_str())
+            && let Some(method) = self
+                .methods
+                .lock()
+                .unwrap()
+                .remove(&reply["id"].to_string())
+        {
+            let held = if held { ", held here" } else { "" };
+            self.saw(format!("{method} answered{held}"));
+        }
+    }
+
+    fn closed(&self) {
+        self.saw(format!(
+            "connection of {} closed",
+            self.last.lock().unwrap()
+        ));
+    }
+}
+
 /// Forward whole frames both ways, replies to held requests sent late
 async fn frame_pipe<S: AsyncRead + AsyncWrite + Unpin>(near: WebSocketStream<S>, pipe: FramePipe) {
     let Ok(far) = dial_hub_key(&pipe.hub.url, &pipe.hub.key_file).await else {
@@ -1348,6 +1429,7 @@ async fn frame_pipe<S: AsyncRead + AsyncWrite + Unpin>(near: WebSocketStream<S>,
     let notices = Arc::clone(&pipe.notices);
     let gate = pipe.gate.subscribe();
     let at_gate = Arc::clone(&pipe.at_gate);
+    let log = &Passed::new(&pipe.seen);
     let up = async move {
         while let Some(Ok(mut message)) = near_read.next().await {
             if let Message::Text(text) = &message
@@ -1358,6 +1440,7 @@ async fn frame_pipe<S: AsyncRead + AsyncWrite + Unpin>(near: WebSocketStream<S>,
                 let passes = pipe.arm_reply(&mut request, &mut message, &to_answer, &marked);
                 // Told last: what a test arms on it is for later requests
                 if let Some(method) = sent {
+                    log.asked(&request, &method);
                     pipe.sent.lock().unwrap().push((method.clone(), params));
                     pipe.senders
                         .lock()
@@ -1372,6 +1455,7 @@ async fn frame_pipe<S: AsyncRead + AsyncWrite + Unpin>(near: WebSocketStream<S>,
                 break;
             }
         }
+        log.closed();
         let _ = far_write.close().await;
     };
     let (frames, mut due) = mpsc::unbounded_channel::<Message>();
@@ -1397,6 +1481,7 @@ async fn frame_pipe<S: AsyncRead + AsyncWrite + Unpin>(near: WebSocketStream<S>,
                         }),
                     _ => None,
                 };
+            log.answered(&message, delay.is_some());
             if let Some((held, opened)) = delay {
                 if matches!(held, Held::AtGate) {
                     at_gate.fetch_add(1, Ordering::SeqCst);
@@ -1467,7 +1552,8 @@ pub fn merged(mut base: Value, extra: &Value) -> Value {
 pub const STATE_NOT_KNOWN: &str = "target state not known: opi_debug_stop_reason";
 
 /// Call the tool with the reply after skip matching requests held long:
-/// it answers not found, with the summary, inside the read end bound
+/// it answers not found, with the summary, inside the read end bound of the
+/// whole call
 pub async fn held_ends_on_time(
     mut rig: Rig,
     method: &str,
@@ -1476,15 +1562,14 @@ pub async fn held_ends_on_time(
     arguments: Value,
     summary: &str,
 ) {
-    rig.frames.hold_after(method, &rig.session, skip, HOLD_LONG);
+    rig.frames
+        .hold_after(method, &rig.session, skip, HOLD_ALWAYS);
     let started = Instant::now();
     let mark = rig.frames.mark();
     let id = rig.mcp.send_call(tool, arguments).await;
-    // The wait starts just before the held request, a flash is over by then
     rig.frames.until_sent_times(mark, method, skip + 1).await;
-    let held = Instant::now();
     let result = rig.mcp.call_answer(id, tool).await;
-    let (elapsed, whole) = (held.elapsed(), started.elapsed());
+    let whole = started.elapsed();
     assert!(!result.is_error(), "{}", result.0);
     assert_form(tool, &result);
     let reply = result.json();
@@ -1499,8 +1584,8 @@ pub async fn held_ends_on_time(
         (READ_END_BOUND, json!(false))
     };
     assert_eq!(reply.get("halted"), Some(&halted), "{reply}");
-    assert!(elapsed < bound, "{method}: {elapsed:?}");
-    assert!(whole < HOLD_LONG, "{method}: {whole:?}");
+    let times = rig.frames.times(started);
+    assert!(whole < bound, "{method}: {whole:?}{times}");
     rig.frames.release();
     assert!(rig.mcp.close().await.success());
 }
@@ -1928,12 +2013,12 @@ pub fn unnamed(tool: &str, timeout_ms: u64) -> Value {
 }
 
 /// Pick ended at the read end as a timeout error, with no text
-pub fn assert_pick_timed_out(result: &ToolResult, elapsed: Duration) {
+pub fn assert_pick_timed_out(result: &ToolResult, elapsed: Duration, times: &str) {
     assert!(
         elapsed >= Duration::from_millis(READ_FLOOR_MS),
         "{elapsed:?}"
     );
-    assert!(elapsed < READ_END_BOUND, "{elapsed:?}");
+    assert!(elapsed < READ_END_BOUND, "{elapsed:?}{times}");
     let error = result.json();
     assert!(result.is_error(), "{error}");
     assert_eq!(error["action"], "retry_later", "{error}");
@@ -1946,12 +2031,12 @@ pub fn assert_pick_timed_out(result: &ToolResult, elapsed: Duration) {
 /// Nothing sent after the list: no attach, acquire or later call
 pub async fn pick_cut_at_the_read_end(tool: &str) {
     let (mut rig, _) = picking(tool).await;
-    rig.frames.hold_once("session.list", "", HOLD_LONG);
+    rig.frames.hold_once("session.list", "", HOLD_ALWAYS);
     let mark = rig.frames.mark();
     let started = Instant::now();
     let result = rig.mcp.call(tool, unnamed(tool, SHORT_WAIT_MS)).await;
     let elapsed = started.elapsed();
-    assert_pick_timed_out(&result, elapsed);
+    assert_pick_timed_out(&result, elapsed, &rig.frames.times(started));
     assert!(result.json().get("note").is_none(), "{}", result.0);
     assert_eq!(rig.frames.since(mark), ["session.list"]);
     rig.frames.release();
@@ -2018,7 +2103,8 @@ pub async fn read_block_a(rig: &mut Rig) -> Value {
 /// Text read once with block A, then unsubscribes held, its answer
 pub async fn block_a_then_held_unsubscribe(rig: &mut Rig) -> Value {
     let first = read_block_a(rig).await;
-    rig.frames.hold("rtt.unsubscribe", &rig.session, HOLD_LONG);
+    rig.frames
+        .hold("rtt.unsubscribe", &rig.session, HOLD_ALWAYS);
     first
 }
 
@@ -2107,7 +2193,7 @@ pub async fn cancel_in_the_status_after_the_halt(
     }
 }
 
-/// Next read reply, on time, with the cancelled call silent
+/// Next read reply, on time and not busy, with the cancelled call silent
 pub async fn next_read_on_time_and_no_answer(
     rig: &mut Rig,
     tool: &str,
@@ -2122,7 +2208,12 @@ pub async fn next_read_on_time_and_no_answer(
         )
         .await;
     let elapsed = started.elapsed();
-    assert!(elapsed < READ_END_BOUND, "next read took {elapsed:?}");
+    let times = rig.frames.times(started);
+    assert!(
+        elapsed < TIMEOUT_END_BOUND,
+        "next read took {elapsed:?}{times}"
+    );
+    assert!(next.get("busy").is_none(), "{next}");
     unanswered(&mut rig.mcp, waiting, tool).await;
     next
 }

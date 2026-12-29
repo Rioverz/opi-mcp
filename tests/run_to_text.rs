@@ -5,11 +5,12 @@ mod common;
 use std::time::{Duration, Instant};
 
 use common::{
-    ANSWER_BOUND, ANSWER_BYTES, BLOCK_B, CRASHES, ElfBench, FILLER, Frames, HOLD_CHANGE, HOLD_LONG,
-    LOCKS, LONG_WAIT_MS, Mcp, NEVER, NEVER_TICK, QUIET, READ_END_BOUND, READ_FLOOR_MS, Rig,
-    SHORT_WAIT_MS, TICKS, UNKNOWN, block_a_then_held_unsubscribe, call_until, cancel_already_held,
-    cancel_in_the_hold, cancel_in_the_status_after_the_halt, client, commands, count, dead_url,
-    drained, logged_rtt_hub, next_read_on_time_and_no_answer, read_block_a, refused, rtt_rig,
+    ANSWER_BOUND, ANSWER_BYTES, BLOCK_B, CRASHES, ElfBench, FILLER, Frames, HOLD_ALWAYS,
+    HOLD_CHANGE, HOLD_LONG, LOCKS, LONG_WAIT_MS, Mcp, NEVER, NEVER_TICK, QUIET, READ_END_BOUND,
+    READ_FLOOR_MS, Rig, SHORT_WAIT_MS, TICKS, TIMEOUT_END_BOUND, UNKNOWN,
+    block_a_then_held_unsubscribe, call_until, cancel_already_held, cancel_in_the_hold,
+    cancel_in_the_status_after_the_halt, client, commands, count, dead_url, drained,
+    logged_rtt_hub, next_read_on_time_and_no_answer, read_block_a, refused, rtt_rig,
     rtt_rig_ticking, scripted_session, send_into_the_hold, unanswered, until_all_text_read,
     until_closed, until_statuses, url,
 };
@@ -440,7 +441,7 @@ async fn a_held_halt_then_held_status_answers_timed_out_with_found() {
         send_into_the_hold(&mut rig, "opi_debug_run_to_text", arguments, "debug.halt").await;
     let halted = Instant::now();
     // Only the status after the halt is held, not the polls before it
-    rig.frames.hold("session.status", &rig.session, HOLD_LONG);
+    rig.frames.hold("session.status", &rig.session, HOLD_ALWAYS);
     // The halt is answered past the deadline of the call
     tokio::time::sleep(HOLD_CHANGE).await;
     rig.frames.open_gate();
@@ -461,7 +462,11 @@ async fn a_held_halt_then_held_status_answers_timed_out_with_found() {
         "{error}"
     );
     assert!(took >= HOLD_CHANGE, "{took:?}");
-    assert!(since_halt < HOLD_CHANGE + READ_END_BOUND, "{since_halt:?}");
+    assert!(
+        since_halt < HOLD_CHANGE + READ_END_BOUND,
+        "{since_halt:?}{}",
+        rig.frames.times(halted)
+    );
     assert_eq!(commands(&rig.log, "halt"), 1);
     rig.frames.release();
     assert!(rig.mcp.close().await.success());
@@ -535,7 +540,11 @@ async fn a_text_never_printed_times_out_and_leaves_it_running() {
     assert_eq!(reply["found"], false, "{reply}");
     assert_eq!(reply["halted"], false, "{reply}");
     assert_eq!(reply["summary"], timed_out_summary(NEVER, SHORT_WAIT_MS));
-    assert!(took < READ_END_BOUND, "{took:?}");
+    assert!(
+        took < TIMEOUT_END_BOUND,
+        "{took:?}{}",
+        rig.frames.times(started)
+    );
     assert_eq!(commands(&rig.log, "halt"), 0);
     assert!(rig.mcp.close().await.success());
 }
@@ -1451,7 +1460,7 @@ const READ_END: Duration = Duration::from_millis(READ_FLOOR_MS);
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_halted_start_whose_start_read_ends_late_runs_nothing() {
     // The start read cut at the read end, then answered after the timeout
-    for hold in [HOLD_LONG, HOLD_PAST_TIMEOUT] {
+    for hold in [HOLD_ALWAYS, HOLD_PAST_TIMEOUT] {
         let mut rig = rtt_rig(&["rtt-flood"]).await;
         rig.newest_line().await;
         rig.halt().await;
@@ -1474,7 +1483,11 @@ async fn a_halted_start_whose_start_read_ends_late_runs_nothing() {
             ),
             "{hold:?}"
         );
-        assert!(took < READ_END_BOUND, "{hold:?}: {took:?}");
+        assert!(
+            took < READ_END_BOUND,
+            "{hold:?}: {took:?}{}",
+            rig.frames.times(started)
+        );
         let sent = rig.frames.since(mark);
         assert_eq!(count(&sent, "rtt.read"), 1, "{hold:?}: {sent:?}");
         assert_eq!(count(&sent, "debug.run"), 0, "{hold:?}: {sent:?}");
@@ -1489,7 +1502,7 @@ async fn a_halted_start_whose_start_read_ends_late_runs_nothing() {
 async fn halted_start_with_a_held_subscribe(control_block: Option<&str>) -> Value {
     let mut rig = rtt_rig(&["rtt-flood"]).await;
     rig.halt().await;
-    rig.frames.hold("rtt.subscribe", &rig.session, HOLD_LONG);
+    rig.frames.hold("rtt.subscribe", &rig.session, HOLD_ALWAYS);
     let mark = rig.frames.mark();
     let mut arguments = rig.arguments(NEVER, SHORT_WAIT_MS);
     if let Some(block) = control_block {
@@ -1501,7 +1514,11 @@ async fn halted_start_with_a_held_subscribe(control_block: Option<&str>) -> Valu
     assert!(took >= READ_END, "{took:?}");
     assert_eq!(reply["found"], false, "{reply}");
     assert_eq!(reply["halted"], true, "{reply}");
-    assert!(took < READ_END_BOUND, "{took:?}");
+    assert!(
+        took < READ_END_BOUND,
+        "{took:?}{}",
+        rig.frames.times(started)
+    );
     let sent = rig.frames.since(mark);
     assert_eq!(count(&sent, "rtt.subscribe"), 1, "{sent:?}");
     assert_eq!(count(&sent, "debug.run"), 0, "{sent:?}");
@@ -1588,7 +1605,11 @@ async fn a_held_unsubscribe_on_a_halted_start_runs_nothing_by_the_read_end() {
         .await;
     let took = started.elapsed();
     assert!(took >= READ_END, "{took:?}: {reply}");
-    assert!(took < READ_END_BOUND, "{took:?}: {reply}");
+    assert!(
+        took < READ_END_BOUND,
+        "{took:?}: {reply}{}",
+        rig.frames.times(started)
+    );
     assert_eq!(reply["found"], false, "{reply}");
     assert_eq!(reply["halted"], true, "{reply}");
     assert_eq!(reply["summary"], no_run_summary(SHORT_WAIT_MS), "{reply}");
@@ -1611,7 +1632,11 @@ async fn a_held_unsubscribe_on_a_running_start_times_out_by_the_read_end() {
         .await;
     let took = started.elapsed();
     assert!(took >= READ_END, "{took:?}: {reply}");
-    assert!(took < READ_END_BOUND, "{took:?}: {reply}");
+    assert!(
+        took < READ_END_BOUND,
+        "{took:?}: {reply}{}",
+        rig.frames.times(started)
+    );
     assert_eq!(reply["found"], false, "{reply}");
     assert_eq!(reply["halted"], false, "{reply}");
     assert_eq!(

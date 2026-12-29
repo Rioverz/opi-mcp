@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use common::{
-    ANSWER_BOUND, Frames, HOLD_LONG, Mcp, NEVER, READ_FLOOR_MS, Relay, SCHEDULING, TICKS, attached,
+    ANSWER_BOUND, Frames, HOLD_LONG, Mcp, NEVER, READ_FLOOR_MS, Relay, SLOW_HOST, TICKS, attached,
     count, flash_on, leave_rtt, raw_image, record, rtt_hub, rtt_observer, run_dir_of, unanswered,
     url,
 };
@@ -433,8 +433,9 @@ async fn a_run_to_text_whose_first_connect_finds_no_hub_answers_the_connect_fail
     assert!(bench.mcp.close().await.success());
 }
 
-// The timeout starts after the connect, so a hub that then goes silent
-// cannot hold the call past the connect, the timeout and the read floor
+// The timeout starts after the connect, and a read of a call with a timeout
+// above the read floor is cut at that timeout. So a hub that then goes silent
+// cannot hold the call past the connect and the timeout
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_run_to_text_after_a_slow_connect_to_a_silent_hub_ends_on_time() {
     // Far above the slow connect, so the read is sent
@@ -451,7 +452,7 @@ async fn a_run_to_text_after_a_slow_connect_to_a_silent_hub_ends_on_time() {
     let result = bench.mcp.call("opi_debug_run_to_text", arguments).await;
     let took = started.elapsed();
     assert_eq!(count(&bench.frames.since(mark), "rtt.read"), 1);
-    let end = SLOW_CONNECT + Duration::from_millis(TIMEOUT_MS + READ_FLOOR_MS) + SCHEDULING;
+    let end = SLOW_CONNECT + Duration::from_millis(TIMEOUT_MS) + SLOW_HOST;
     assert!(took < end, "{took:?} past {end:?}: {}", result.0);
     bench.frames.release();
     assert!(bench.mcp.close().await.success());

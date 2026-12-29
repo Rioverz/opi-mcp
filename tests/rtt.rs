@@ -6,11 +6,11 @@ use std::path::Path;
 use std::time::Duration;
 
 use common::{
-    BLOCK_A, BLOCK_B, Frames, GATHER_END, GATHER_END_BOUND, HELD_READ_MS, HOLD_CHANGE, HOLD_LONG,
-    LONG_WAIT_MS, Mcp, PROBE, QUIET, Relay, SHORT_WAIT_MS, TARGET, TICKS, UNKNOWN, WAITING,
-    attached, block_a_read, block_a_then_held_unsubscribe, client, commands, count, drained, id,
-    logged_rtt_hub, merged, pick_gated_by_a_write, picking, read_block_a, rtt_hub, rtt_rig,
-    send_into_the_hold, status, unanswered, unowned_session, until_closed, url,
+    BLOCK_A, BLOCK_B, Frames, GATHER_END, GATHER_END_BOUND, HELD_READ_MS, HOLD_ALWAYS, HOLD_CHANGE,
+    HOLD_LONG, LONG_WAIT_MS, Mcp, PROBE, QUIET, Relay, SHORT_WAIT_MS, TARGET, TICKS, UNKNOWN,
+    WAITING, attached, block_a_read, block_a_then_held_unsubscribe, client, commands, count,
+    drained, id, logged_rtt_hub, merged, pick_gated_by_a_write, picking, read_block_a, rtt_hub,
+    rtt_rig, send_into_the_hold, status, unanswered, unowned_session, until_closed, url,
 };
 use opi_client::Client;
 use opi_protocol::{
@@ -751,7 +751,7 @@ async fn a_resubscribe_after_a_dropped_link_names_the_kept_block() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_held_read_ends_the_call_one_read_floor_after_timeout_ms() {
     let mut rig = rtt_rig(&["rtt"]).await;
-    rig.frames.hold("rtt.read", &rig.session, HOLD_LONG);
+    rig.frames.hold("rtt.read", &rig.session, HOLD_ALWAYS);
     let started = Instant::now();
     let cut = read(
         &mut rig.mcp,
@@ -761,7 +761,11 @@ async fn a_held_read_ends_the_call_one_read_floor_after_timeout_ms() {
     .await;
     let took = started.elapsed();
     assert!(took >= GATHER_END, "{took:?}: {cut}");
-    assert!(took < GATHER_END_BOUND, "{took:?}: {cut}");
+    assert!(
+        took < GATHER_END_BOUND,
+        "{took:?}: {cut}{}",
+        rig.frames.times(started)
+    );
     assert_eq!(cut["stopped"], "timeout", "{cut}");
     assert_eq!(cut["text"], "", "{cut}");
     assert!(cut.get("busy").is_none(), "{cut}");
@@ -827,7 +831,7 @@ async fn a_quiet_read_of_one_second_twice_keeps_one_connection() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_first_subscribe_held_through_the_search_answers_a_timeout_naming_control_block() {
     let mut rig = rtt_rig(&["rtt"]).await;
-    rig.frames.hold("rtt.subscribe", &rig.session, HOLD_LONG);
+    rig.frames.hold("rtt.subscribe", &rig.session, HOLD_ALWAYS);
     let started = Instant::now();
     let result = rig
         .mcp
@@ -844,7 +848,11 @@ async fn a_first_subscribe_held_through_the_search_answers_a_timeout_naming_cont
     let note = error["note"].as_str().unwrap_or_default();
     assert!(note.contains("search of RAM for the RTT block"), "{error}");
     assert!(note.contains("control_block"), "{error}");
-    assert!(took < GATHER_END_BOUND, "{took:?}");
+    assert!(
+        took < GATHER_END_BOUND,
+        "{took:?}{}",
+        rig.frames.times(started)
+    );
     rig.frames.release();
     assert!(rig.mcp.close().await.success());
 }
@@ -891,7 +899,11 @@ async fn a_held_unsubscribe_of_a_new_block_ends_the_read_one_read_floor_after_ti
     .await;
     let took = started.elapsed();
     assert!(took >= GATHER_END, "{took:?}: {cut}");
-    assert!(took < GATHER_END_BOUND, "{took:?}: {cut}");
+    assert!(
+        took < GATHER_END_BOUND,
+        "{took:?}: {cut}{}",
+        rig.frames.times(started)
+    );
     assert_eq!(cut["stopped"], "timeout", "{cut}");
     assert_eq!(cut["text"], "", "{cut}");
     assert!(cut.get("busy").is_none(), "{cut}");
@@ -941,7 +953,8 @@ async fn a_pick_held_by_another_call_is_cut_as_a_timeout_error() {
         .mcp
         .call("opi_rtt_read", json!({"timeout_ms": SHORT_WAIT_MS}))
         .await;
-    common::assert_pick_timed_out(&result, started.elapsed());
+    let took = started.elapsed();
+    common::assert_pick_timed_out(&result, took, &rig.frames.times(started));
     rig.frames.open_gate();
     let written = rig.mcp.call_answer(writing, "opi_memory_write").await;
     assert!(!written.is_error(), "{}", written.0);

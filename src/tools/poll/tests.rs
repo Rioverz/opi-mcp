@@ -98,6 +98,37 @@ async fn a_timeout_gives_the_last_value() {
     assert!(took >= timeout && took < timeout + SLACK, "{took:?}");
 }
 
+#[test]
+fn a_read_end_is_the_timeout_and_at_least_one_second_from_now() {
+    let cancel = CancellationToken::new();
+    let second = Duration::from_secs(1);
+    for (timeout_ms, reads_ms) in [(500, 1000), (1000, 1000), (3000, 3000)] {
+        let reads = Duration::from_millis(reads_ms);
+        let before = Instant::now();
+        let poll = Poll::new(Duration::from_millis(timeout_ms), &cancel);
+        let made = Instant::now();
+        let renewed = poll.renewed();
+        let after = Instant::now();
+        let end = poll.read_end();
+        assert!(before + reads <= end && end <= made + reads, "{timeout_ms}");
+        let end = renewed.read_end();
+        assert!(
+            made + second <= end && end <= after + second,
+            "{timeout_ms}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_read_is_not_started_past_the_read_end() {
+    let cancel = CancellationToken::new();
+    let past = Instant::now();
+    let poll = Poll::ending(past, past, SLACK, &cancel);
+    let read = poll.read(async { panic!("a read past the read end started") });
+    let read: Result<(), _> = read.await;
+    assert!(matches!(read, Err(Failure::TimedOut { .. })), "{read:?}");
+}
+
 #[tokio::test]
 async fn a_break_ends_the_loop_at_once() {
     let cancel = CancellationToken::new();
