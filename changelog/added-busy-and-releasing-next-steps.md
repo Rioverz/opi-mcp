@@ -1,1 +1,0 @@
-A busy probe (`busy_device`) now gets a `next_step` that says to close the other program or fix this user's access, and a probe whose last session is still stopping (`probe_releasing`) says to call again in a few seconds.
