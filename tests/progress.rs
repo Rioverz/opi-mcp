@@ -274,10 +274,13 @@ async fn a_flash_reports_its_stages_rising_to_the_end_and_one_status_call_per_op
     assert_eq!(watched, plain + STATUS_PER_WATCH, "status calls");
     let notes = &call.notes;
     assert_eq!(assert_flash(notes), VERIFY_RISING_END, "{notes:#?}");
-    // The program report at its total goes at once, before any timed one
+    // The program report at its total comes before any timed one
     assert_eq!(notes[0].message, "flash: program", "{notes:#?}");
-    // and before the first interval ends, so it did not wait for the timer
-    assert!(notes[0].at < PROGRESS_INTERVAL, "{notes:#?}");
+    // A note below its total is sent only while the flash still runs
+    assert!(
+        notes.iter().any(|note| Some(note.progress) < note.total),
+        "{notes:#?}"
+    );
     assert_eq!(
         (notes[0].progress, notes[0].total),
         (1, Some(1)),

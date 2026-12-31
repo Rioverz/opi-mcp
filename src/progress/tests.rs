@@ -1,9 +1,14 @@
+use std::sync::Mutex;
 use std::time::Duration;
 
 use opi_protocol::{FlashProgressParams, FlashProgressStage, SessionId};
+use rmcp::model::{NumberOrString, ProgressToken};
+use rmcp::{ServerHandler, ServiceExt};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::sync::{Notify, oneshot};
 use tokio::time::Instant;
 
-use super::{Report, State};
+use super::{PROGRESS_INTERVAL, Progress, Report, Sink, State};
 
 /// Timeout of the test waits
 const TIMEOUT_MS: u64 = 1000;
@@ -114,4 +119,56 @@ fn a_wait_after_a_flash_counts_on_top_with_its_total_on_top() {
     state.wait("waiting", TIMEOUT_MS, start);
     let at = start + Duration::from_millis(250);
     assert_eq!(state.next(at), Some(sent(253, 3 + TIMEOUT_MS, "waiting")));
+}
+
+/// Server end of an MCP pair in memory, whose peer takes the notifications
+struct Quiet;
+
+impl ServerHandler for Quiet {}
+
+/// Client side of the handshake, one JSON message per line
+const INITIALIZE: &str = concat!(
+    r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","#,
+    r#""capabilities":{},"clientInfo":{"name":"test","version":"0"}}}"#,
+    "\n",
+    r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+    "\n",
+);
+
+/// Bytes the pipe holds before a write waits
+const PIPE_BYTES: usize = 64 * 1024;
+
+#[tokio::test(start_paused = true)]
+async fn a_report_at_its_total_reaches_the_client_at_once_not_at_the_next_tick() {
+    let (server, client) = tokio::io::duplex(PIPE_BYTES);
+    let (read, mut write) = tokio::io::split(client);
+    let mut lines = BufReader::new(read).lines();
+    write.write_all(INITIALIZE.as_bytes()).await.unwrap();
+    let running = Quiet.serve(server).await.unwrap();
+    let answer = lines.next_line().await.unwrap().unwrap();
+    assert!(answer.contains(r#""id":1"#), "{answer}");
+    let progress = Progress {
+        sink: Some(Sink {
+            peer: running.peer().clone(),
+            token: ProgressToken(NumberOrString::Number(1)),
+        }),
+        state: Mutex::default(),
+        due: Notify::new(),
+    };
+    let (end, ended) = oneshot::channel::<()>();
+    let client = async {
+        // Mid interval, so the next tick is far
+        tokio::time::sleep(PROGRESS_INTERVAL / 2).await;
+        progress.flashed(&report(FIRST, FlashProgressStage::Program, 1, 1));
+        let flashed = Instant::now();
+        let line = tokio::time::timeout(PROGRESS_INTERVAL * 2, lines.next_line());
+        let note = line.await.expect("a report is sent").unwrap().unwrap();
+        let arrived = Instant::now();
+        end.send(()).unwrap();
+        (note, arrived - flashed)
+    };
+    let (_, (note, waited)) = tokio::join!(progress.during(ended), client);
+    assert!(note.contains("flash: program"), "{note}");
+    // The clock only moves while every task waits, so this is no wall time
+    assert_eq!(waited, Duration::ZERO, "{note}");
 }
